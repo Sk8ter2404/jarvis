@@ -343,6 +343,36 @@ SERVER_WATCH_SSH_KEY = ""
 # nothing runs unless SERVER_WATCH_HOST + SERVER_WATCH_SSH are set anyway.
 SERVER_WATCH_HEALTH_READS = True
 
+# ─── Laptop battery (skills/battery.py, v3.0.28) ─────────────────────────
+# The PC's own battery and charger. Machine-local (core/peer_settings.py):
+# only a machine with a battery uses them, and a desktop never starts the
+# monitor at all. Read live by the skill; poll and check times apply at once.
+# BATTERY_MONITOR_ENABLED - the background monitor that speaks about plug /
+#   unplug, low charge, full charge, a charger that cannot keep up and a
+#   heavy draw. False = no monitor (the actions still answer), and
+#   skills/system_pulse speaks its own low-battery line again. Turning it
+#   off applies at the next poll; False at boot starts no monitor thread, so
+#   turning it back on then takes a restart.
+# BATTERY_POLL_S - seconds between battery reads (in-process, cheap).
+# BATTERY_LOW_PCTS - warn once at each of these percentages per discharge
+#   cycle (re-armed by charging); the lowest is urgent ("save your work").
+# BATTERY_ANNOUNCE_PLUG - say plugged in / unplugged (and the charger verdict
+#   and time left that follow).
+# BATTERY_CHARGER_CHECK_S - still draining on the charger this long = "this
+#   power source may not suffice"; also when the plug-in verdict is given.
+# BATTERY_FULL_ANNOUNCE - say "fully charged" (or "charged to the limit")
+#   once per plug session, only after it really charged from below 95 %.
+# POWER_BROKER_TASK - the SYSTEM scheduled task that applies Dell charge
+#   settings for charge_mode (installed once, elevated, by
+#   tools/power_broker_setup.ps1; JARVIS never elevates).
+BATTERY_MONITOR_ENABLED = True
+BATTERY_POLL_S = 15.0
+BATTERY_LOW_PCTS = [20, 10, 5]
+BATTERY_ANNOUNCE_PLUG = True
+BATTERY_CHARGER_CHECK_S = 45.0
+BATTERY_FULL_ANNOUNCE = True
+POWER_BROKER_TASK = "JARVIS-PowerBroker"
+
 # ─── File moves (skills/file_move.py, v3 W15) ──────────────────────────
 # move_file / undo_last_move: move ONE file between the owner's folders (the
 # user profile and D:\Nextcloud), only after a spoken yes, never overwriting

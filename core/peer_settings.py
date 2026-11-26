@@ -24,7 +24,8 @@ How:
 Machine-local (never shared): devices, cameras, Kinect, hands, monitors, mic
 levels, speech-to-text hardware, folders, endpoints and tunnels, the handoff
 pair itself, the server watch (the laptop is often off the home network),
-always-on screen memory (a heavy, private feature per machine) and anything
+always-on screen memory (a heavy, private feature per machine), the battery
+monitor and power broker (only one machine has a battery) and anything
 secret-shaped.
 
 Pure stdlib, never raises; core.config imports it at import time.
@@ -56,6 +57,9 @@ LOCAL_PREFIXES = (
     "KINECT_", "HAND_", "AIR_MOUSE_", "HOLO_", "AUDIO_AUTOSWITCH_",
     "WHISPER_", "SERVER_WATCH_", "PEER_", "HANDOFF_", "CAMERA_",
     "AGENT_DESK_", "AGENT_OFFICE_",
+    # v3.0.28: the battery belongs to the machine that has one, and the power
+    # broker is a per-machine install.
+    "BATTERY_", "POWER_BROKER_",
 )
 LOCAL_SUFFIXES = (
     "_DEVICE", "_DEVICES", "_INDEX", "_CUDA", "_PATH", "_PATHS", "_DIR",

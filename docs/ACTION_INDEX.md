@@ -27,12 +27,12 @@
 
 | metric | count |
 |---|---|
-| Total registered actions (incl. aliases) | 762 |
+| Total registered actions (incl. aliases) | 768 |
 | — monolith `ACTIONS` dict | 158 |
-| — skill / core registered | 604 |
-| tested | 726 |
+| — skill / core registered | 610 |
+| tested | 732 |
 | **untested** (no test names it) | 36 |
-| spoken note: VERBATIM | 410 |
+| spoken note: VERBATIM | 416 |
 | spoken note: INFORMATIVE | 83 |
 | spoken note: SELF-VOICED | 0 |
 | **no spoken note** (neither) | 269 |
@@ -71,9 +71,9 @@ One row per action, sorted by name; aliases share their handler's location.
 | `ambient_extract_stop` | `skills/ambient_multimodal_extract.py:453` | neither | — | yes |
 | `ambient_full_start` | `skills/ambient_listen.py:2349` | neither | — | yes |
 | `ambient_full_stop` | `skills/ambient_listen.py:2358` | neither | — | yes |
-| `ambient_learning_mode` | `bobert_companion.py:43713` | neither | — | yes |
-| `ambient_learning_mode_off` | `bobert_companion.py:43713` | neither | — | yes |
-| `ambient_learning_mode_on` | `bobert_companion.py:43713` | neither | — | yes |
+| `ambient_learning_mode` | `bobert_companion.py:43743` | neither | — | yes |
+| `ambient_learning_mode_off` | `bobert_companion.py:43743` | neither | — | yes |
+| `ambient_learning_mode_on` | `bobert_companion.py:43743` | neither | — | yes |
 | `ambient_listen_start` | `skills/ambient_listen.py:2168` | neither | — | yes |
 | `ambient_listen_status` | `skills/ambient_listen.py:2378` | **VERBATIM** | yes | yes |
 | `ambient_listen_stop` | `skills/ambient_listen.py:2197` | neither | — | yes |
@@ -107,7 +107,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `audio_autoswitch_off` | `skills/audio_autoswitch.py:245` | **VERBATIM** | yes | no |
 | `audio_autoswitch_on` | `skills/audio_autoswitch.py:239` | **VERBATIM** | yes | no |
 | `audio_autoswitch_status` | `skills/audio_autoswitch.py:225` | **VERBATIM** | yes | yes |
-| `audio_check` | `bobert_companion.py:38818` | **VERBATIM** | — | yes |
+| `audio_check` | `bobert_companion.py:38848` | **VERBATIM** | — | yes |
 | `audio_devices` | `skills/audio_devices.py:314` | **VERBATIM** | yes | yes |
 | `audio_music_status` | `skills/standby_audio_detect.py:718` | **VERBATIM** | — | yes |
 | `backblaze_status` | `skills/backblaze_status.py:105` | **VERBATIM** | — | yes |
@@ -125,6 +125,9 @@ One row per action, sorted by name; aliases share their handler's location.
 | `bambu_setup` | `skills/bambu_setup.py:538` | neither | — | yes |
 | `bandwidth_hogs` | `skills/network_deco.py:741` | **VERBATIM** | — | yes |
 | `banter_status` | `skills/banter.py:710` | **VERBATIM** | yes | yes |
+| `battery_health` | `skills/battery.py:1583` | **VERBATIM** | yes | yes |
+| `battery_saver` | `skills/battery.py:1973` | **VERBATIM** | yes | yes |
+| `battery_status` | `skills/battery.py:1520` | **VERBATIM** | yes | yes |
 | `book_appointment` | `skills/browser_agent.py:1098` | *INFORMATIVE* | yes | yes |
 | `broadlink_forget` | `skills/sh_broadlink.py:326` | **VERBATIM** | — | yes |
 | `broadlink_learn` | `skills/sh_broadlink.py:314` | **VERBATIM** | — | yes |
@@ -158,6 +161,8 @@ One row per action, sorted by name; aliases share their handler's location.
 | `chappie_recall_entity` | `skills/chappie_consciousness.py:570` | **VERBATIM** | — | yes |
 | `chappie_recall_today` | `skills/chappie_consciousness.py:599` | **VERBATIM** | — | yes |
 | `chappie_status` | `skills/chappie_consciousness.py:641` | **VERBATIM** | — | yes |
+| `charge_mode` | `skills/battery.py:2376` | **VERBATIM** | yes | yes |
+| `charger_check` | `skills/battery.py:1641` | **VERBATIM** | yes | yes |
 | `check_amazon_orders` | `skills/amazon_order_tracker.py:1036` | *INFORMATIVE* | — | yes |
 | `check_budget` | `skills/disk_budget_watchdog.py:271` | **VERBATIM** | yes | yes |
 | `check_credits` | `skills/credits_monitor.py:407` | *INFORMATIVE* | yes | yes |
@@ -200,7 +205,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `device_online` | `skills/network_deco.py:719` | **VERBATIM** | — | yes |
 | `diagnostic_daemon_status` | `core/diagnostic_daemons.py:1630` | **VERBATIM** | — | yes |
 | `diagnostic_history` | `skills/self_diagnostic.py:4750` | **VERBATIM** | — | yes |
-| `diagnostic_status` | `bobert_companion.py:54905` | **VERBATIM** | yes | yes |
+| `diagnostic_status` | `bobert_companion.py:54979` | **VERBATIM** | yes | yes |
 | `disable_guest_network` | `skills/network_deco.py:809` | neither | — | yes |
 | `disable_night_owl` | `skills/night_owl_mode.py:502` | neither | — | yes |
 | `disable_voice_clone` | `skills/voice_clone.py:244` | **VERBATIM** | yes | yes |
@@ -229,10 +234,10 @@ One row per action, sorted by name; aliases share their handler's location.
 | `enroll_voice` | `skills/enroll_voice.py:312` | **VERBATIM** | yes | yes |
 | `enroll_xtts_sample` | `skills/custom_voice.py:526` | neither | — | yes |
 | `enrolled_voices` | `skills/enroll_voice.py:359` | **VERBATIM** | — | yes |
-| `enter_ambient_learning` | `bobert_companion.py:43713` | neither | — | yes |
+| `enter_ambient_learning` | `bobert_companion.py:43743` | neither | — | yes |
 | `eval_python` | `skills/code_executor.py:395` | *INFORMATIVE* | — | yes |
 | `evening_briefing` | `skills/daily_briefing/evening.py:943` | neither | yes | yes |
-| `exit_ambient_learning` | `bobert_companion.py:43713` | neither | — | yes |
+| `exit_ambient_learning` | `bobert_companion.py:43743` | neither | — | yes |
 | `exit_jarvis` | `core/actions.py:8122` | neither | — | yes |
 | `export_memory` | `core/actions.py:4147` | neither | yes | yes |
 | `face_id_status` | `skills/face_id.py:407` | **VERBATIM** | — | yes |
@@ -259,7 +264,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `forget_screen` | `core/actions.py:4621` | **VERBATIM** | yes | yes |
 | `forget_voice` | `skills/enroll_voice.py:373` | **VERBATIM** | — | yes |
 | `forget_voice_line` | `skills/voice_clone.py:286` | **VERBATIM** | yes | yes |
-| `free_memory` | `skills/system_pulse.py:1950` | **VERBATIM** | yes | yes |
+| `free_memory` | `skills/system_pulse.py:1975` | **VERBATIM** | yes | yes |
 | `full_power` | `skills/game_mode.py:2239` | **VERBATIM** | — | yes |
 | `game_mode_learn_this` | `skills/game_mode.py:2284` | **VERBATIM** | — | yes |
 | `game_mode_off` | `skills/game_mode.py:2239` | **VERBATIM** | — | yes |
@@ -289,9 +294,9 @@ One row per action, sorted by name; aliases share their handler's location.
 | `guard_off` | `skills/guard_mode.py:713` | **VERBATIM** | — | yes |
 | `guard_on` | `skills/guard_mode.py:679` | **VERBATIM** | — | yes |
 | `guard_status` | `skills/guard_mode.py:730` | **VERBATIM** | — | yes |
-| `guest_mode_off` | `bobert_companion.py:38649` | neither | yes | yes |
-| `guest_mode_on` | `bobert_companion.py:38649` | neither | yes | yes |
-| `guest_mode_status` | `bobert_companion.py:38724` | **VERBATIM** | yes | yes |
+| `guest_mode_off` | `bobert_companion.py:38679` | neither | yes | yes |
+| `guest_mode_on` | `bobert_companion.py:38679` | neither | yes | yes |
+| `guest_mode_status` | `bobert_companion.py:38754` | **VERBATIM** | yes | yes |
 | `hand_menu` | `skills/holo_mode.py:313` | **VERBATIM** | — | yes |
 | `hand_mouse_off` | `skills/hand_tracking.py:960` | **VERBATIM** | — | yes |
 | `hand_mouse_on` | `skills/hand_tracking.py:934` | **VERBATIM** | yes | yes |
@@ -490,6 +495,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `point_control_on` | `skills/kinect_pointing.py:529` | **VERBATIM** | — | yes |
 | `point_status` | `skills/kinect_pointing.py:502` | **VERBATIM** | — | yes |
 | `point_targets` | `skills/kinect_pointing.py:411` | **VERBATIM** | — | no |
+| `power_mode` | `skills/battery.py:1790` | **VERBATIM** | yes | yes |
 | `power_off_jarvis` | `core/actions.py:8122` | neither | — | yes |
 | `pre_draft_reply` | `skills/email_triage.py:1120` | *INFORMATIVE* | — | yes |
 | `predictive_morning_setup` | `skills/daily_briefing/handoff.py:754` | **VERBATIM** | yes | yes |
@@ -567,7 +573,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `ring_list_devices` | `skills/sh_ring.py:406` | *INFORMATIVE* | — | yes |
 | `robot_blocker` | `skills/repo_robot.py:233` | **VERBATIM** | yes | yes |
 | `robot_status` | `skills/repo_robot.py:194` | **VERBATIM** | yes | yes |
-| `room_noise` | `bobert_companion.py:38799` | **VERBATIM** | — | yes |
+| `room_noise` | `bobert_companion.py:38829` | **VERBATIM** | — | yes |
 | `run_diagnostic` | `core/actions.py:4168` | **VERBATIM** | — | yes |
 | `run_python` | `skills/code_executor.py:395` | *INFORMATIVE* | yes | yes |
 | `run_schedule` | `skills/schedule_manager.py:542` | **VERBATIM** | — | yes |
@@ -664,7 +670,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `status_hud_off` | `skills/holographic_overlay/__init__.py:1669` | neither | — | yes |
 | `status_hud_on` | `skills/holographic_overlay/__init__.py:1664` | neither | — | yes |
 | `status_panel` | `skills/status_panel.py:526` | **VERBATIM** | yes | yes |
-| `status_report` | `skills/system_pulse.py:1934` | **VERBATIM** | — | yes |
+| `status_report` | `skills/system_pulse.py:1959` | **VERBATIM** | — | yes |
 | `status_ring` | `skills/holographic_overlay/__init__.py:1674` | neither | — | yes |
 | `status_ring_off` | `skills/holographic_overlay/__init__.py:1669` | neither | — | yes |
 | `status_ring_on` | `skills/holographic_overlay/__init__.py:1664` | neither | — | yes |
@@ -691,7 +697,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `switch_to_speakers` | `skills/audio_autoswitch.py:272` | **VERBATIM** | — | no |
 | `switch_voice_profile` | `skills/voice_clone.py:182` | **VERBATIM** | — | yes |
 | `system_check` | `skills/self_diagnostic.py:4513` | **VERBATIM** | yes | yes |
-| `system_pulse` | `skills/system_pulse.py:1934` | **VERBATIM** | yes | yes |
+| `system_pulse` | `skills/system_pulse.py:1959` | **VERBATIM** | yes | yes |
 | `system_status` | `skills/status_panel.py:526` | **VERBATIM** | — | yes |
 | `take_the_cursor` | `skills/kinect_air_mouse.py:4030` | **VERBATIM** | — | yes |
 | `teams_unread` | `skills/ms_graph.py:870` | **VERBATIM** | yes | yes |
@@ -742,11 +748,11 @@ One row per action, sorted by name; aliases share their handler's location.
 | `wake_listener_start` | `skills/wake_listener.py:520` | neither | yes | yes |
 | `wake_listener_status` | `skills/wake_listener.py:555` | **VERBATIM** | — | yes |
 | `wake_listener_stop` | `skills/wake_listener.py:541` | neither | — | yes |
-| `wake_resume_answer_then_quiet` | `bobert_companion.py:43749` | neither | — | yes |
-| `wake_resume_stay_talkative` | `bobert_companion.py:43749` | neither | — | yes |
-| `wake_word_mode_off` | `bobert_companion.py:38583` | neither | — | yes |
-| `wake_word_mode_on` | `bobert_companion.py:38583` | neither | — | yes |
-| `wake_word_mode_status` | `bobert_companion.py:38633` | **VERBATIM** | — | yes |
+| `wake_resume_answer_then_quiet` | `bobert_companion.py:43779` | neither | — | yes |
+| `wake_resume_stay_talkative` | `bobert_companion.py:43779` | neither | — | yes |
+| `wake_word_mode_off` | `bobert_companion.py:38613` | neither | — | yes |
+| `wake_word_mode_on` | `bobert_companion.py:38613` | neither | — | yes |
+| `wake_word_mode_status` | `bobert_companion.py:38663` | **VERBATIM** | — | yes |
 | `weather_briefing` | `skills/weather_briefing.py:774` | **VERBATIM** | yes | yes |
 | `weather_forecast` | `skills/weather_briefing.py:774` | **VERBATIM** | yes | yes |
 | `web_interface_off` | `skills/web_interface.py:209` | **VERBATIM** | yes | yes |
@@ -777,7 +783,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `when_updated` | `core/actions.py:4947` | **VERBATIM** | — | yes |
 | `where_am_i` | `skills/camera_system.py:651` | **VERBATIM** | — | yes |
 | `where_is_user` | `core/actions.py:5550` | *INFORMATIVE* | — | no |
-| `where_learned` | `bobert_companion.py:38755` | **VERBATIM** | yes | yes |
+| `where_learned` | `bobert_companion.py:38785` | **VERBATIM** | yes | yes |
 | `which_mic_is_active` | `skills/audio_autoswitch.py:359` | **VERBATIM** | — | yes |
 | `which_microphone` | `skills/audio_devices.py:303` | **VERBATIM** | — | yes |
 | `which_monitor` | `core/actions.py:6322` | *INFORMATIVE* | — | yes |

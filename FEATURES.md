@@ -324,6 +324,10 @@ Every briefing below is one skill, `skills/daily_briefing/` (merged 2026-10-12 f
 - **Presence wellness** — after ~90 min of continuous desk presence, a hydration / eye-break line; 60-min snooze.
   - "am I due for a break", "how long have I been at it"
   - Action: `wellness_status`
+- **Laptop battery and power** (v3.0.28) — the PC's own battery: charge, watts, time left from a smoothed rate, health against design capacity, and whether the charger keeps up (inferred from what the battery does: still draining on the charger = "this power source may not suffice"; holding at a charge limit is not a bad charger). Windows power mode (efficiency / balanced / performance, with undo; the mode slider only works on the Balanced plan, so it moves the plan when needed) and battery saver. The Dell BIOS charge mode (standard / adaptive / express / primarily AC / custom start-stop, "limit charging to 80") reads unelevated; changing it goes through an optional SYSTEM "power broker" task with a hard-coded whitelist, installed once by an administrator with `tools/power_broker_setup.ps1` (JARVIS never elevates). On a machine with no battery it says so, with the UPS's state when apcupsd answers locally. A background monitor speaks about plug and unplug, the charger verdict, low charge (settings `BATTERY_LOW_PCTS`, `BATTERY_MONITOR_ENABLED`), full charge and heavy draw; while it runs, the system pulse leaves the low-battery line to it.
+  - "how's the battery", "is this charger good enough", "battery health", "set power mode to efficiency", "turn on battery saver", "limit charging to 80 percent", "what's my charge mode"
+  - Actions: `battery_status`, `battery_health`, `charger_check`, `power_mode`, `battery_saver`, `charge_mode`
+  - Skill: `skills/battery.py`
 
 ### Category 11: Focus / workshop / night-owl / game modes
 

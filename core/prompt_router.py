@@ -207,6 +207,17 @@ _SECTION_KEYWORDS: Dict[str, List[str]] = {
         # covers the tense variants.
         "auto switch", "auto-switch", "autoswitch", "audio status",
     ],
+    # v3.0.28 (skills/battery.py). The header words "battery" and "charger"
+    # route it too. No bare "power" (it would load on "power down") and no
+    # bare "adapter" (network and Bluetooth adapters).
+    "BATTERY AND CHARGER": [
+        "battery", "batteries", "charger", "charging", "charge mode",
+        "charge limit", "limit charging", "limit the charge", "power mode",
+        "performance mode", "efficiency mode", "power efficiency",
+        "power plan", "battery saver", "energy saver", "power saver",
+        "power adapter", "power source", "power brick", "express charge",
+        "fast charge", "unplugged", "on mains",
+    ],
     "LOCAL MODEL SELECTION": [
         "model", "which model", "local model", "your brain", "ollama", "llm",
         "what model", "running locally",

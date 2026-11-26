@@ -68,6 +68,13 @@ QUEUE_RULES = {
     # ...and its "plus 3 more" held two "Yes, listening, sir." - the ambient
     # listener's answer to his name while JARVIS slept, said minutes later.
     "wake_ack":   (60.0, False),
+    # v3.0.28 (skills/battery.py): "Mains power detected", "Battery at 10
+    # percent", "this power source may not suffice" - each true only while
+    # that power state lasts. Never a recap fragment: a folded fragment is
+    # never re-checked, while a whole line meets the skill's still_valid at
+    # drain time (a low line once he has plugged in is dropped). The urgent
+    # last-threshold line has no class (is_urgent) and is never held back.
+    "battery":    (600.0, False),
     # Anything else that waited this long is not worth a recap fragment.
     "other":      (24 * _HOUR, True),
 }
@@ -150,6 +157,8 @@ def line_class(entry) -> str:
             return "weather"
         if root == "ambient-listen":
             return "wake_ack"
+        if root == "battery":
+            return "battery"
         if root in BRIEFING_SOURCES:
             return "briefing"
         return "other"

@@ -212,6 +212,69 @@ class PulseAbnormalReasonTests(unittest.TestCase):
         plugged = {"battery_pct": 10.0, "battery_plugged": True}
         self.assertNotIn("battery", dict(self.mod._abnormal_reasons(plugged)))
 
+    # ── one owner for the low-battery line (v3.0.28, skills/battery.py) ──
+    def _with_battery_skill(self, owns):
+        fake = types.SimpleNamespace(battery_monitor_owns=owns)
+        patcher = mock.patch.dict(sys.modules, {"skill_battery": fake})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_battery_reason_left_to_a_running_battery_monitor(self):
+        self._with_battery_skill(lambda: True)
+        reasons = [("cpu", "c"), ("battery", "b")]
+        self.assertEqual(self.mod._drop_owned_battery_reason(reasons), [("cpu", "c")])
+
+    def test_battery_reason_kept_when_the_monitor_is_not_running(self):
+        self._with_battery_skill(lambda: False)
+        reasons = [("battery", "b")]
+        self.assertEqual(self.mod._drop_owned_battery_reason(reasons), reasons)
+
+    def test_battery_reason_kept_without_the_skill_or_on_a_fault(self):
+        with mock.patch.dict(sys.modules):
+            sys.modules.pop("skill_battery", None)
+            self.assertEqual(self.mod._drop_owned_battery_reason([("battery", "b")]),
+                             [("battery", "b")])
+
+        def boom():
+            raise RuntimeError("x")
+        self._with_battery_skill(boom)
+        self.assertEqual(self.mod._drop_owned_battery_reason([("battery", "b")]),
+                         [("battery", "b")])
+
+    def _one_proactive_pass(self, owns):
+        """Run _proactive_loop for exactly one pass on a low, unplugged
+        battery; the lines it queued."""
+        class _Stop(BaseException):
+            pass
+        calls = {"n": 0}
+
+        def fake_sleep(_s):
+            calls["n"] += 1
+            if calls["n"] > 1:          # the first is the initial delay
+                raise _Stop()
+        fake_time = types.SimpleNamespace(sleep=fake_sleep, time=time.time,
+                                          monotonic=time.monotonic)
+        self._with_battery_skill(lambda: owns)
+        said = []
+        with mock.patch.object(self.mod, "time", fake_time), \
+             mock.patch.object(self.mod, "_gather_pulse",
+                               return_value={"battery_pct": 9.0,
+                                             "battery_plugged": False}), \
+             mock.patch.object(self.mod, "_enqueue_speech", side_effect=said.append), \
+             mock.patch.dict(self.mod._last_abnormal_alert, clear=True), \
+             contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(_Stop):
+                self.mod._proactive_loop()
+        return said
+
+    def test_proactive_loop_leaves_low_battery_to_the_monitor(self):
+        self.assertEqual(self._one_proactive_pass(owns=True), [])
+
+    def test_proactive_loop_still_warns_without_the_monitor(self):
+        said = self._one_proactive_pass(owns=False)
+        self.assertEqual(len(said), 1)
+        self.assertIn("Battery at 9 percent", said[0])
+
     def test_failed_bambu_flagged(self):
         reasons = dict(self.mod._abnormal_reasons(
             {"bambu": {"gcode_state": "FAILED"}}))

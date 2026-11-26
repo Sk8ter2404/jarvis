@@ -1891,12 +1891,37 @@ def _hud_publish_loop() -> None:
         time.sleep(PULSE_HUD_REFRESH_SECONDS)
 
 
+def _battery_monitor_owns() -> bool:
+    """True while skills/battery.py's monitor is running (v3.0.28). It owns
+    the spoken low-battery warning then - its lines are per threshold, carry
+    the time left and are dropped when he plugs in - so this loop's own
+    "Battery at N percent" reason would be a second copy of the same news.
+    False when the skill is absent, its monitor is off (BATTERY_MONITOR_
+    ENABLED, no battery) or anything goes wrong: then this loop warns as
+    before."""
+    try:
+        mod = sys.modules.get("skill_battery")
+        owns = getattr(mod, "battery_monitor_owns", None) if mod is not None else None
+        return bool(owns()) if callable(owns) else False
+    except Exception:
+        return False
+
+
+def _drop_owned_battery_reason(reasons):
+    """The proactive reasons without "battery" while the battery monitor owns
+    it. Only the proactive line: an asked-for pulse still reports the
+    battery."""
+    if not any(k == "battery" for k, _ in reasons) or not _battery_monitor_owns():
+        return reasons
+    return [(k, lead) for k, lead in reasons if k != "battery"]
+
+
 def _proactive_loop() -> None:
     time.sleep(INITIAL_PROACTIVE_DELAY_SECONDS)
     while True:
         try:
             pulse = _gather_pulse()
-            reasons = _abnormal_reasons(pulse)
+            reasons = _drop_owned_battery_reason(_abnormal_reasons(pulse))
             # A pinned GPU during JARVIS's own inference is not news.
             pulse, reasons = _drop_self_inflicted_gpu(pulse, reasons)
             # ...nor one sample, nor the shared local model server's load.

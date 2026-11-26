@@ -37,6 +37,9 @@ class SharedKeyTests(unittest.TestCase):
                   "HANDOFF_RESUME_WHEN_PEER_STOPS", "SERVER_WATCH_HOST",
                   "WEB_INTERFACE_TOKEN", "MICROPHONE_INDEX", "AMBIENT_SCREEN_ENABLED",
                   "MACHINE_NAME",
+                  # v3.0.28: the battery and the per-machine power broker.
+                  "BATTERY_MONITOR_ENABLED", "BATTERY_LOW_PCTS",
+                  "POWER_BROKER_TASK",
                   "SOME_API_KEY", "_private", "lowercase_key", ""):
             with self.subTest(k=k):
                 self.assertFalse(S.is_shared(k))

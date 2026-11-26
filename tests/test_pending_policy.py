@@ -259,6 +259,26 @@ class FoldTests(unittest.TestCase):
         self.assertEqual(dropped, [])
         self.assertIn(ram, out)
 
+    def test_a_battery_line_is_never_folded_and_waits_ten_minutes_at_most(self):
+        # v3.0.28: "Battery at 10 percent, sir." queued, he plugs in, the
+        # drain runs 11 minutes later. Folded, it would be read as "Earlier,
+        # sir: Battery at 10 percent" with no still_valid re-check; whole, the
+        # skill's check drops it (or its age limit does).
+        low = _e("Battery at 10 percent, sir.", "battery", 660,
+                 still_valid="battery:low:10:3")
+        self.assertEqual(pp.line_class(low), "battery")
+        self.assertTrue(pp.never_fold(low))
+        out, dropped, folded = owner_presence.plan_return_drain(
+            [low], now=NOW, stale_s=600, never_fold=pp.never_fold)
+        self.assertEqual((out, dropped, folded), ([low], [], []))
+        self.assertEqual(pp.QUEUE_RULES["battery"], (600.0, False))
+        self.assertTrue(pp.too_old_reason(low, now=NOW, local_hour=MORNING))
+        fresh = _e("Battery at 10 percent, sir.", "battery", 60)
+        self.assertEqual(pp.too_old_reason(fresh, now=NOW, local_hour=MORNING), "")
+        # The urgent last-threshold line has no class: never held back.
+        urgent = _e("Sir, battery at 5 percent.", "battery", 900, urgent=True)
+        self.assertEqual(pp.line_class(urgent), "")
+
     def test_plan_return_drain_without_it_folds_as_before(self):
         ram = _e("Sir, memory usage is at 90 percent.", "system_monitor", 700)
         _out, _d, folded = owner_presence.plan_return_drain(

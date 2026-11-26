@@ -20207,6 +20207,34 @@ def _queued_mic_line_stale(item):
         return None
 
 
+# Skill-owned still_valid families (v3.0.28): a token starting with the
+# prefix is judged by the LIVE skill module named beside it (its
+# speech_still_valid). Without this the drain handed every non-mic token to
+# skills/bambu_monitor, which keeps anything that is not a print line, so a
+# battery line about a charger he has since unplugged was still said.
+_SKILL_STILL_VALID_MODULES = (("battery:", "skill_battery"),)
+
+
+def _queued_skill_line_stale(item):
+    """The speech-queue drain's check for a skill-owned queued line. None =
+    not a family judged here (the caller goes on as before); "" = still
+    true, say it; otherwise why it is stale. No live skill to ask (not
+    loaded) keeps the line. Never raises (None on a fault)."""
+    try:
+        sv = str((item or {}).get("still_valid") or "")
+        for prefix, modname in _SKILL_STILL_VALID_MODULES:
+            if not sv.startswith(prefix):
+                continue
+            mod = sys.modules.get(modname)
+            judge = getattr(mod, "speech_still_valid", None) if mod is not None else None
+            if not callable(judge):
+                return ""
+            return "" if judge(sv) else "what it says is no longer true"
+        return None
+    except Exception:
+        return None
+
+
 def _report_silent_mic(silent_age: float, now: float) -> bool:
     """Report a mic that enumerates and opens but returns only zeros.
 
@@ -52482,10 +52510,44 @@ def _set_power_plan(guid: str) -> bool:
         return False
 
 
+# The owner's own power-mode choice (v3.0.28, skills/battery.py power_mode):
+# once he picks efficiency / balanced / performance through JARVIS, the boot
+# switch below must not override it and the shutdown restore must not undo
+# it. The skill saves it in this data file (skills/battery.STATE_FILE_NAME -
+# a test pins the two names together); "undo the power mode" removes it.
+_POWER_MODE_PIN_FILE = "battery_power.json"
+_POWER_MODE_PIN_MODES = ("efficiency", "balanced", "performance")
+
+
+def _owner_power_mode_pin() -> str:
+    """The power mode the owner pinned through power_mode, or "" (none, or an
+    unreadable / malformed file - persisted state is validated like input).
+    Never raises."""
+    try:
+        from core.paths import data_file as _pm_data_file
+        with open(_pm_data_file(_POWER_MODE_PIN_FILE, create_dir=False),
+                  "r", encoding="utf-8") as f:
+            data = json.load(f)
+        pm = data.get("power_mode") if isinstance(data, dict) else None
+        mode = pm.get("mode") if isinstance(pm, dict) else None
+        return mode if mode in _POWER_MODE_PIN_MODES else ""
+    except Exception:
+        return ""
+
+
 def _activate_high_performance_plan() -> None:
-    """Switch Windows to High Performance at boot; remember prior plan for shutdown."""
+    """Switch Windows to High Performance at boot; remember prior plan for shutdown.
+
+    Not when the owner pinned a power mode himself (_owner_power_mode_pin):
+    then the plan is his, nothing is switched and nothing is restored."""
     global _prior_power_plan_guid
     try:
+        pinned = _owner_power_mode_pin()
+        if pinned:
+            _prior_power_plan_guid = None
+            print(f"  [power] sir chose the '{pinned}' power mode - leaving "
+                  f"the power plan as it is")
+            return
         prior = _get_active_power_plan_guid()
         if not prior:
             print("  [power] could not read active plan — skipping switch")
@@ -53832,6 +53894,16 @@ def _speak_pending(only_sources=None, *, asked: bool = False):
             # still true. Judged here, never by a skill's speech_still_valid.
             if _mic_stale:
                 print(f"  [pending] dropped stale announcement ({_mic_stale})"
+                      f": {msg[:80]}")
+                _rewrite_queue_snapshot(consume_path, back + items[_pos + 1:])
+                continue
+            _sv = None
+        _skill_stale = _queued_skill_line_stale(item) if _sv else None
+        if _skill_stale is not None:
+            # A skill-owned family (v3.0.28, _SKILL_STILL_VALID_MODULES):
+            # judged by that skill, never by bambu_monitor below.
+            if _skill_stale:
+                print(f"  [pending] dropped stale announcement ({_skill_stale})"
                       f": {msg[:80]}")
                 _rewrite_queue_snapshot(consume_path, back + items[_pos + 1:])
                 continue
