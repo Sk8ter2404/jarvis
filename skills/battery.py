@@ -1904,12 +1904,17 @@ def _is_negated(t):
 
 
 # ── the power-mode allow-list ──
+_PM_OBJ = (r"(?:it\s+|the\s+laptop\s+|the\s+pc\s+|the\s+computer\s+|windows\s+|"
+           r"the\s+power\s+mode\s+|power\s+mode\s+|the\s+power\s+plan\s+|"
+           r"power\s+plan\s+|the\s+mode\s+)?(?:back\s+)?")
+# "set X" names the value; "switch / change / turn / move / put / go X" names
+# the THING being changed ("change performance mode", or "turn performance
+# mode" with its "off" cut off), so those verbs need a target preposition.
 _PM_SET_VERB = (
-    r"(?:(?:set|setting|switch|switching|change|changing|put|putting|go|going|"
-    r"move|moving|turn|turning)\s+(?:it\s+|the\s+laptop\s+|the\s+pc\s+|"
-    r"the\s+computer\s+|windows\s+|the\s+power\s+mode\s+|power\s+mode\s+|"
-    r"the\s+power\s+plan\s+|power\s+plan\s+|the\s+mode\s+)?(?:back\s+)?"
+    r"(?:(?:set|setting)\s+" + _PM_OBJ +
     r"(?:to\s+|into\s+|in\s+|on\s+|onto\s+|over\s+to\s+)?"
+    r"|(?:switch|switching|change|changing|put|putting|go|going|move|moving|"
+    r"turn|turning)\s+" + _PM_OBJ + r"(?:to|into|in|on|onto|over\s+to)\s+"
     r"|(?:use|using|enable|enabling|activate|activating|turn\s+on|turning\s+on|"
     r"switch\s+on|pick|choose|select)\s+"
     r"|(?:go\s+)?back\s+to\s+)")
@@ -2422,10 +2427,12 @@ _LIM_TAIL = (r"(?:\s+(?:and\s+)?(?:no\s+(?:higher|more)(?:\s+than\s+that)?|"
 _CHARGE_LIMIT_SHAPES = tuple(re.compile(p + _PCT + _LIM_TAIL) for p in (
     r"(?:limit|limiting|cap|capping)(?:\s+" + _CW + r")?\s+(?:to|at)\s+" + _N,
     r"(?:limit|cap)\s+" + _N,
-    r"(?:set|put|make|change|lower|raise|bump|move|up|drop)\s+(?:a\s+|the\s+)?"
+    r"(?:set|put|make)\s+(?:a\s+|the\s+)?"
     r"(?:charge\s+|charging\s+|battery\s+)?(?:limit|cap|max(?:imum)?)"
     r"(?:\s+(?:to|at|of))?\s+" + _N + r"(?:\s+percent)?"
     r"(?:\s+on\s+(?:it|the\s+battery|charging|the\s+charge))?",
+    r"(?:change|lower|raise|bump|move|up|drop)\s+(?:the\s+)?"
+    r"(?:charge\s+|charging\s+|battery\s+)?(?:limit|cap|max(?:imum)?)\s+to\s+" + _N,
     r"(?:a\s+|the\s+)?(?:charge\s+|charging\s+)?(?:limit|cap|max(?:imum)?)"
     r"(?:\s+(?:of|at|to))?\s+" + _N,
     r"(?:let\s+it\s+)?(?:only\s+)?charge(?:\s+it|\s+the\s+battery)?(?:\s+only)?(?:\s+up)?"
@@ -2502,11 +2509,15 @@ _NO_LIMIT_RE = re.compile(
     + r"|(?:a\s+)?full\s+charge|fully\s+charge(?:\s+it)?"
     + r")")
 # One mode, named on its own or after a plain set verb.
+_CM_OBJ = (r"(?:it\s+|the\s+charge\s+mode\s+|charge\s+mode\s+|the\s+charging\s+mode\s+|"
+           r"charging\s+mode\s+|the\s+charging\s+|charging\s+|the\s+battery\s+|"
+           r"the\s+bios\s+)?(?:back\s+)?")
+# As for the power mode: "change express charging" names the thing, not the
+# value, so switch / change / put / go / move need "to" / "into" / "on".
 _CM_SET_VERB = (
-    r"(?:(?:set|setting|switch|switching|change|changing|put|putting|go|going|"
-    r"move|moving)\s+(?:it\s+|the\s+charge\s+mode\s+|charge\s+mode\s+|"
-    r"the\s+charging\s+mode\s+|charging\s+mode\s+|the\s+charging\s+|charging\s+|"
-    r"the\s+battery\s+|the\s+bios\s+)?(?:back\s+)?(?:to\s+|into\s+|on\s+|over\s+to\s+)?"
+    r"(?:(?:set|setting)\s+" + _CM_OBJ + r"(?:to\s+|into\s+|on\s+|over\s+to\s+)?"
+    r"|(?:switch|switching|change|changing|put|putting|go|going|move|moving)\s+"
+    + _CM_OBJ + r"(?:to|into|on|over\s+to)\s+"
     r"|(?:use|using|enable|enabling|activate|activating|turn\s+on|turning\s+on|"
     r"switch\s+on|pick|choose|select)\s+)")
 # At most one of each, in order ("express", "express charging", "express

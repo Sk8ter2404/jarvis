@@ -126,7 +126,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `bandwidth_hogs` | `skills/network_deco.py:741` | **VERBATIM** | — | yes |
 | `banter_status` | `skills/banter.py:710` | **VERBATIM** | yes | yes |
 | `battery_health` | `skills/battery.py:1597` | **VERBATIM** | yes | yes |
-| `battery_saver` | `skills/battery.py:2192` | **VERBATIM** | yes | yes |
+| `battery_saver` | `skills/battery.py:2197` | **VERBATIM** | yes | yes |
 | `battery_status` | `skills/battery.py:1525` | **VERBATIM** | yes | yes |
 | `book_appointment` | `skills/browser_agent.py:1098` | *INFORMATIVE* | yes | yes |
 | `broadlink_forget` | `skills/sh_broadlink.py:326` | **VERBATIM** | — | yes |
@@ -161,7 +161,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `chappie_recall_entity` | `skills/chappie_consciousness.py:570` | **VERBATIM** | — | yes |
 | `chappie_recall_today` | `skills/chappie_consciousness.py:599` | **VERBATIM** | — | yes |
 | `chappie_status` | `skills/chappie_consciousness.py:641` | **VERBATIM** | — | yes |
-| `charge_mode` | `skills/battery.py:2757` | **VERBATIM** | yes | yes |
+| `charge_mode` | `skills/battery.py:2768` | **VERBATIM** | yes | yes |
 | `charger_check` | `skills/battery.py:1655` | **VERBATIM** | yes | yes |
 | `check_amazon_orders` | `skills/amazon_order_tracker.py:1036` | *INFORMATIVE* | — | yes |
 | `check_budget` | `skills/disk_budget_watchdog.py:271` | **VERBATIM** | yes | yes |
@@ -495,7 +495,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `point_control_on` | `skills/kinect_pointing.py:529` | **VERBATIM** | — | yes |
 | `point_status` | `skills/kinect_pointing.py:502` | **VERBATIM** | — | yes |
 | `point_targets` | `skills/kinect_pointing.py:411` | **VERBATIM** | — | no |
-| `power_mode` | `skills/battery.py:1984` | **VERBATIM** | yes | yes |
+| `power_mode` | `skills/battery.py:1989` | **VERBATIM** | yes | yes |
 | `power_off_jarvis` | `core/actions.py:8122` | neither | — | yes |
 | `pre_draft_reply` | `skills/email_triage.py:1120` | *INFORMATIVE* | — | yes |
 | `predictive_morning_setup` | `skills/daily_briefing/handoff.py:754` | **VERBATIM** | yes | yes |

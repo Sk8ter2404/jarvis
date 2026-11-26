@@ -2056,6 +2056,39 @@ class AllowListTests(_Base):
         self.mod.charge_mode("keep it below 100")
         self.assertFalse([c for c in self.fake.calls if c[0] == "broker_run"], self.fake.calls)
 
+    def test_a_changing_verb_needs_its_target(self):
+        # Round 7: "change performance mode" / "switch express charging" name
+        # the THING being changed ("turn performance mode" may have lost its
+        # "off"); "drop the limit of 80" may mean remove that limit. Neither
+        # writes; the same requests with their target still do.
+        p, m = self.mod.parse_charge_request, self.mod._parse_mode
+        for ph in ("drop the limit of 80", "drop the cap at 80", "drop the limit 80 percent",
+                   "lower the limit of 80", "change express charging", "switch express charging",
+                   "change adaptive charging"):
+            with self.subTest(ph=ph):
+                self.assertNotEqual(p(ph)["op"], "set")
+        for ph in ("change performance mode", "switch performance mode", "turn performance mode",
+                   "turn performance", "change battery saver", "switch battery saver",
+                   "change balanced mode"):
+            with self.subTest(ph=ph):
+                self.assertEqual(m(ph), "")
+        self.assertEqual(p("drop the limit to 70")["stop"], 70)
+        self.assertEqual(p("raise the limit to 90")["stop"], 90)
+        self.assertEqual(p("set a charge limit of 80")["stop"], 80)
+        self.assertEqual(p("drop the limit")["mode"], "Standard")
+        self.assertEqual(p("change charge mode to express")["mode"], "Express")
+        self.assertEqual(p("set express charging")["mode"], "Express")
+        self.assertEqual(m("switch to performance"), "performance")
+        self.assertEqual(m("turn on performance mode"), "performance")
+        self.assertEqual(m("set performance mode"), "performance")
+        self.fake.dell = _dell("Custom", 50, 80)
+        self.mod.charge_mode("drop the limit of 80")
+        self.mod.charge_mode("change express charging")
+        self.fake.scheme = BAL
+        self.mod.power_mode("change performance mode")
+        self.assertFalse([c for c in self.fake.calls if c[0] in (
+            "broker_run", "set_active_scheme", "set_overlay")], self.fake.calls)
+
     def test_no_shape_backtracks_on_a_repetition_loop(self):
         # Round 6: an overlapping repeated tail ("charge mode" = "charge" +
         # "mode") doubled the time per repeat - minutes at 394 chars.
