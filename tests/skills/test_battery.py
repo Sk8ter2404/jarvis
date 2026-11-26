@@ -445,6 +445,37 @@ class MonitorTests(_Base):
             self.assertEqual(self.on_battery(pct), [])
         self.assertEqual(len(self.on_battery(10)), 1)
 
+    def test_a_boot_below_a_threshold_charging_then_unplugged_below_the_next_warns(self):
+        # Booted at 9 percent charging, charged to 19, unplugged: nothing was
+        # said this cycle, so the 20 line comes at once (pre-3.0.28
+        # system_pulse warned below 20 on battery too), then the 10 line.
+        self.assertEqual(self.charging(9), [])
+        for pct in range(10, 20):
+            self.assertEqual(self.charging(pct), [])
+        before = len(self.said)
+        self.on_battery(19)
+        tokens = [s[1] for s in self.said[before:]]
+        self.assertTrue(any(t.startswith("battery:low:20:") for t in tokens), tokens)
+        for pct in (18, 16, 14, 12, 11):
+            self.assertFalse([x for x in self.on_battery(pct) if "percent" in x
+                              and ("charger" in x.lower() or "plug in" in x.lower())])
+        before = len(self.said)
+        self.on_battery(10)
+        self.assertTrue(any(s[1].startswith("battery:low:10:") for s in self.said[before:]))
+
+    def test_odd_low_thresholds_never_crash_the_baseline(self):
+        from core import config
+        for levels in ([], [5], [5, 20, 10], [10, 10, 5], [150, -5, 20], [12.5, 7.5]):
+            with self.subTest(levels=levels), \
+                    mock.patch.object(config, "BATTERY_LOW_PCTS", levels):
+                mon = self.mod.Monitor(self.fake, self._say, clock=lambda: self.t[0])
+                self.t[0] += 15
+                self.fake.snap = self.snap(ac=False, discharging=True, percent=4.0,
+                                           remaining_mwh=1900, rate_mw=-40000)
+                mon.tick()
+                self.t[0] += 15
+                mon.tick()
+
     def test_a_boot_low_while_charging_warns_if_the_charger_falls_behind(self):
         # Booted at 4 percent charging on a weak charger: quiet while it
         # charges, but once the battery drains with it plugged in the armed
@@ -979,6 +1010,21 @@ class ChargerCheckTests(_Base):
         self.assertNotIn("drawing on the battery", out)
         self.assertNotIn("I'm afraid", out)
 
+    def test_battery_status_hedges_a_stalled_single_reading_too(self):
+        # Same moment, same answer: battery_status hedges like charger_check.
+        self.fake.snap = self.snap(ac=True, percent=20.0, rate_mw=0)
+        out = self.mod.battery_status()
+        self.assertIn("not charging just yet", out)
+        self.assertIn("if it stays put", out)
+
+    def test_an_unknown_charge_is_never_called_zero_percent(self):
+        self.fake.snap = self.snap(ac=True, percent=None, rate_mw=0)
+        self.assertNotIn("0 percent", self.mod.battery_status())
+        self.assertIn("can't read the charge level", self.mod.battery_status())
+        self.assertNotIn("0 percent", self.mod.charger_check())
+        s = self.mod._sample(self.t[0], self.fake.snap)
+        self.assertEqual(self.mod.judge([s], self.t[0], 45.0)[0], "unknown")
+
     def test_holding_is_a_fine_charger(self):
         self.fake.snap = self.snap(ac=True, percent=85.0, rate_mw=0)
         out = self.mod.charger_check()
@@ -1180,9 +1226,13 @@ class BatterySaverTests(_Base):
 
     def test_questions_never_switch_it(self):
         for q in ("is battery saver on?", "is it on", "is battery saver on",
-                  "don't turn it on", "what's battery saver set to"):
+                  "what's battery saver set to"):
             with self.subTest(q=q):
                 self.assertEqual(self.mod._parse_onoff(q), "status")
+        # Not a question, not an order on the allow-list: read, never set,
+        # and the reply says it was left alone.
+        self.assertEqual(self.mod._parse_onoff("don't turn it on"), "")
+        self.assertIn("I've left it as it is", self.mod.battery_saver("don't turn it on"))
         self.mod.battery_saver("is battery saver on")
         self.assertFalse([c for c in self.fake.calls if c[0] == "set_es_threshold_dc"])
 
@@ -1275,14 +1325,63 @@ class ChargeModeTests(_Base):
             with self.subTest(nl=nl):
                 self.assertEqual(p(nl)["mode"], "Standard")
         self.assertEqual(p("stop charging at 80")["stop"], 80)
-        # A negation that governs something ELSE is still the limit asked
-        # for - never Standard, which would remove it.
+        # A negation anywhere else in a sentence with a number is asked back:
+        # never Standard (which would remove a limit he wants) and never the
+        # number guessed (it may be the one he refused).
         for lim in ("limit charging to 80, not 100",
-                    "cap it at 80 so it does not hit 100"):
+                    "cap it at 80 so it does not hit 100",
+                    "dont stop at 80", "never stop charging at 80",
+                    "i dont want it to stop at 80", "dont max it at 80",
+                    "stop limiting it to 80", "stop the 80 limit",
+                    "dont charge past 80 limit it", "dont go over 80 cap it",
+                    "no more than 80 cap", "dont charge to 100 limit it to 80",
+                    "limit cut off at 80", "dont limit it to 80 make it 90",
+                    "dont cap it at 80 cap it at 90", "no, limit it to 80"):
             with self.subTest(lim=lim):
                 r = p(lim)
+                self.assertEqual(r["op"], "error")
+                self.assertIn("I'll set exactly that", r["text"])
+        # A mode he is leaving, or two named, is asked back too.
+        for two in ("switch from standard to express", "change from adaptive to express",
+                    "express or adaptive", "switch from adaptive", "express to 80",
+                    "standard limit 80"):
+            with self.subTest(two=two):
+                self.assertEqual(p(two)["op"], "error")
+        for nl in ("stop limiting it", "can you remove the limit",
+                   "can you take the limit off", "i want no limit",
+                   "remove the limit on the battery", "get rid of the cap"):
+            with self.subTest(nl=nl):
+                self.assertEqual(p(nl)["mode"], "Standard")
+        self.assertEqual(p("keep it at 80")["stop"], 80)
+        self.assertEqual(p("charge to 80")["stop"], 80)
+        # A WHOLE ceiling worded as a negation: the number is the limit.
+        for ceil, n in (("dont let it go over 80", 80), ("never charge past 90", 90),
+                        ("no more than 85 percent please", 85), ("not above 80", 80),
+                        ("dont exceed 80", 80), ("i don't want it to go above 80", 80),
+                        ("no higher than 80", 80)):
+            with self.subTest(ceil=ceil):
+                r = p(ceil)
                 self.assertEqual((r["op"], r["mode"], r["stop"], r["limit"]),
-                                 ("set", "Custom", 80, True))
+                                 ("set", "Custom", n, True))
+        # ...and a negation AFTER the limit that only reinforces it.
+        for tail in ("limit it to 80 no higher", "limit it to 80 and no more",
+                     "cap it at 80 and dont let it go higher", "cap at 80 never higher"):
+            with self.subTest(tail=tail):
+                self.assertEqual(p(tail)["stop"], 80)
+        for nl in ("remove the 80 limit", "turn off the 80 percent limit", "no more limit",
+                   "i dont want a limit", "quit limiting the battery", "charge to 100",
+                   "let it charge all the way", "can you remove the limit?",
+                   "would you mind removing the limit"):
+            with self.subTest(nl=nl):
+                self.assertEqual(p(nl)["mode"], "Standard")
+        r = p("start at 50 stop at 80")
+        self.assertEqual((r["mode"], r["start"], r["stop"]), ("Custom", 50, 80))
+        r = p("change the limit from 90 to 80")
+        self.assertEqual((r["mode"], r["stop"], r["limit"]), ("Custom", 80, True))
+        self.assertEqual(p("dont let it charge to 100")["op"], "error")
+        self.assertEqual(p("jarvis is express on")["op"], "status")
+        self.mod.charge_mode("dont stop at 80")
+        self.mod.charge_mode("dont charge past 80 limit it")
         self.mod.charge_mode("turn off express charging")
         self.mod.charge_mode("how fast is it charging")
         self.assertFalse([c for c in self.fake.calls if c[0] == "broker_run"])
@@ -1300,6 +1399,80 @@ class ChargeModeTests(_Base):
         self.assertEqual(self.mod._parse_onoff("can you tell me if battery saver is on"),
                          "status")
         self.assertEqual(p("can you tell me the charge mode")["op"], "status")
+        self.assertEqual(self.mod._parse_mode("could you maybe set performance mode"),
+                         "performance")
+        self.assertEqual(self.mod._parse_onoff("could you maybe turn on battery saver"), "on")
+        self.assertEqual(p("could you maybe limit charging to 80")["stop"], 80)
+        self.assertEqual(p("can you keep it at 80")["stop"], 80)
+        self.assertEqual(self.mod._parse_mode("how about performance mode"), "performance")
+
+    def test_a_question_led_by_the_wake_word_or_asked_indirectly_never_writes(self):
+        # The brain may copy "jarvis is battery saver on" or "tell me if
+        # it's in performance mode" into the argument word for word.
+        o, m, p = self.mod._parse_onoff, self.mod._parse_mode, self.mod.parse_charge_request
+        for q in ("jarvis is battery saver on", "hey jarvis is battery saver on",
+                  "um is battery saver on", "so is battery saver on",
+                  "and is battery saver on", "tell me if battery saver is on",
+                  "tell me whether battery saver is on", "i wonder if battery saver is on",
+                  "let me know if battery saver is on", "battery saver is on right",
+                  "jarvis is it on", "Jarvis, is battery saver on?"):
+            with self.subTest(q=q):
+                self.assertEqual(o(q), "status")
+        for q in ("jarvis am i in performance mode", "hey jarvis is it on balanced",
+                  "um is it in performance mode", "so are we in efficiency mode",
+                  "tell me if its in performance mode"):
+            with self.subTest(q=q):
+                self.assertEqual(m(q), "status")
+        for q in ("jarvis is express on", "hey jarvis what's the charge limit",
+                  "tell me if it's on adaptive"):
+            with self.subTest(q=q):
+                self.assertEqual(p(q)["op"], "status")
+        self.fake.scheme = BAL
+        self.mod.battery_saver("jarvis is battery saver on")
+        self.mod.battery_saver("tell me if battery saver is on")
+        self.mod.power_mode("jarvis am i in performance mode")
+        self.mod.power_mode("tell me if its in performance mode")
+        self.assertFalse([c for c in self.fake.calls if c[0] in (
+            "set_es_threshold_dc", "set_active_scheme", "set_overlay")], self.fake.calls)
+
+    def test_stop_exit_quit_and_leaving_a_mode_never_set_it(self):
+        m, o = self.mod._parse_mode, self.mod._parse_onoff
+        for n in ("stop performance mode", "can you stop performance mode",
+                  "please stop performance mode", "exit performance mode",
+                  "leave performance mode", "come out of performance mode",
+                  "end performance mode", "quit performance mode",
+                  "kill performance mode", "no performance mode",
+                  "switch from performance to balanced",
+                  "change from efficiency to performance",
+                  "balanced instead of performance", "performance or balanced",
+                  "switch from performance"):
+            with self.subTest(n=n):
+                self.assertEqual(m(n), "")
+        # Bare "battery" is never the efficiency mode; and a condition naming
+        # a power source is asked back (the mode would apply to the CURRENT
+        # source at once, maybe the one he excluded).
+        for perf in ("set performance mode while im on battery",
+                     "use performance mode on battery", "max performance on battery power",
+                     "performance on the charger", "efficiency while i'm on battery"):
+            with self.subTest(perf=perf):
+                self.assertEqual(m(perf), "")
+        for off in ("kill battery saver", "end battery saver", "exit battery saver",
+                    "quit battery saver", "get out of battery saver", "stop battery saver"):
+            with self.subTest(off=off):
+                self.assertEqual(o(off), "off")
+        for amb in ("turn battery saver on not off", "switch battery saver from off to on"):
+            with self.subTest(amb=amb):
+                self.assertEqual(o(amb), "")
+        self.assertEqual(o("leave it on"), "on")
+        self.assertEqual(o("keep battery saver off"), "off")
+        self.assertEqual(o("can you kill battery saver"), "off")
+        self.assertEqual(m("max battery life"), "efficiency")
+        self.assertEqual(m("tell me the power mode"), "status")
+        self.fake.scheme = BAL
+        self.mod.power_mode("stop performance mode")
+        self.mod.power_mode("switch from performance to balanced")
+        self.assertFalse([c for c in self.fake.calls if c[0] in (
+            "set_active_scheme", "set_overlay")], self.fake.calls)
 
     def test_bounds_and_gap_are_checked_against_the_live_bios(self):
         plan = self.mod.plan_charge_change
@@ -1650,6 +1823,284 @@ class PromptRoutingTests(unittest.TestCase):
     def test_low_power_mode_still_reaches_game_mode(self):
         slim = self.pr.slim_pc_control("go to low power mode", self.full)
         self.assertIn("game_mode_on", slim)
+
+
+# Phrases from the v3.0.28 adversarial review rounds: each WROTE a setting
+# under the keyword parsers (often the opposite of the request). Under the
+# allow-list parsers none may write.
+_NOWRITE_CHARGE = (
+    "stop express charging", "stop fast charging", "end express charging",
+    "pause express charging", "leave express mode", "get out of express",
+    "switch out of express", "undo express charging", "anything but express",
+    "turn of express charging", "turn express charging of",
+    "it charged to 100 last night limit it to 80", "it keeps going up to 100 cap it at 80",
+    "the limit is 80 change it to 90", "i'm only at 45 charge it to 90",
+    "limit it to 80 actually 90", "set it to 90 actually 80", "limit to 80 i mean 85",
+    "limit to 80 or 90", "keep it above 60", "keep the battery above 70 percent",
+    "only charge when it's below 50", "limit 50 to 80", "hold it at 40 to 80",
+    "my battery capacity is down to 80", "it stopped charging at 60 why",
+    "hold on is it set to 80", "the charger only does 30 watts",
+    "limit charging to 80 till 11", "i'm mostly on battery", "i'm primarily on battery this week",
+    "the battery is full stop charging", "it's full already", "battery's full",
+    "it's charging too fast slow it down", "quick question what charge mode is it on",
+    "i think it's on express", "it's stuck on express", "i hate express charging",
+    "express charging is ruining my battery", "jarvis - is the charge limit at 80",
+    "jarvis - is express charging on", "donʼt limit it to 80", "don`t limit it to 80",
+    "limit 999", "limit 1000", "charge to 1080", "custom 60-1000", "between 60 and 1000",
+    "custom 5", "custom 1000", "custom 8 0", "limit 80 90 100", "limit to 70 80",
+    "full speed charging", "charge at full speed", "full power charging", "keep it above 80",
+    "dont stop at 80", "dont limit it to 80 make it 90", "stop standard charging",
+    "leave adaptive mode", "undo express",
+)
+_NOWRITE_MODE = (
+    "turn of performance mode", "turn performance mode of", "switch of performance",
+    "the battery is draining way too fast", "battery drain is really high",
+    "fan speed is too high", "max fans", "undo performance mode", "revert performance mode",
+    "tone down the performance", "reduce performance", "less performance more battery",
+    "prioritize battery over performance", "drop performance mode", "lose the turbo",
+    "switch out of performance mode", "i hate performance mode",
+    "performance mode is draining my battery", "quick question is it on performance",
+    "i think it's on performance", "jarvis - is performance mode on",
+    "don`t switch to performance", "donʼt switch to performance mode", "normal power",
+    "go back to normal power", "get me out of performance mode", "back out of balanced mode",
+)
+_NOWRITE_SAVER = (
+    "leave it alone", "just leave it", "leave it as is", "leave battery saver alone",
+    "battery saver keeps coming on", "battery saver turned on again",
+    "battery saver came on at 20 percent", "battery saver activated itself",
+    "the screen is too dim on battery saver", "battery saver turned itself off",
+    "turn on battery saver at 20 percent", "turn it on at 50 percent",
+    "turn on battery saver only when it's low", "jarvis - is it on", "jarvis — is it on",
+    "jarvis… is it on", "jarvis? is it on", "jarvis，is it on", "donʼt turn it on",
+    "don`t turn it on", "don´t turn battery saver on", "turn of battery saver",
+)
+
+
+class AllowListTests(_Base):
+    """The parsers change a setting only for a whole request on their
+    allow-lists; everything else reads or asks back."""
+
+    def test_review_phrases_never_write(self):
+        for ph in _NOWRITE_CHARGE:
+            with self.subTest(charge=ph):
+                r = self.mod.parse_charge_request(ph)
+                # a limit above 100 may parse, but plan_charge_change refuses it
+                if r["op"] == "set":
+                    self.assertIsNone(self.mod.plan_charge_change(r, _dell())[0], r)
+        for ph in _NOWRITE_MODE:
+            with self.subTest(mode=ph):
+                self.assertIn(self.mod._parse_mode(ph), ("", "status"))
+        for ph in _NOWRITE_SAVER:
+            with self.subTest(saver=ph):
+                self.assertIn(self.mod._parse_onoff(ph), ("status", ""))
+
+    def test_end_to_end_no_write_reaches_windows_or_the_bios(self):
+        self.fake.scheme = BAL
+        for ph in ("turn of performance mode", "undo performance mode",
+                   "the battery is draining way too fast"):
+            self.mod.power_mode(ph)
+        for ph in ("battery saver keeps coming on", "leave it alone", "jarvis - is it on"):
+            self.mod.battery_saver(ph)
+        for ph in ("stop express charging", "keep it above 80", "limit it to 80 actually 90"):
+            self.mod.charge_mode(ph)
+        self.assertFalse([c for c in self.fake.calls if c[0] in (
+            "set_active_scheme", "set_overlay", "set_es_threshold_dc", "broker_run")],
+            self.fake.calls)
+
+    def test_plain_commands_still_write(self):
+        p = self.mod.parse_charge_request
+        for ph, want in (("custom 60–80", ("Custom", 60, 80)), ("８０", ("Custom", None, 80)),
+                         ("stop at 80 start at 60", ("Custom", 60, 80)),
+                         ("change the limit to 80 from 90", ("Custom", None, 80)),
+                         ("i want it to stop at 80", ("Custom", None, 80)),
+                         ("can you put a limit of 80 on it", ("Custom", None, 80)),
+                         ("let it charge to 100", ("Standard", None, None))):
+            with self.subTest(ph=ph):
+                r = p(ph)
+                self.assertEqual((r["mode"], r["start"], r["stop"]), want)
+        self.assertEqual(self.mod._parse_mode("i'd like balanced mode"), "balanced")
+        self.assertEqual(self.mod._parse_mode("max power saving"), "efficiency")
+        # A limit above 100 is never read as "no limit": the BIOS bounds refuse it.
+        r = p("limit 180")
+        self.assertEqual((r["mode"], r["stop"]), ("Custom", 180))
+        self.assertIsNone(self.mod.plan_charge_change(r, _dell())[0])
+
+    def test_a_spoken_correction_never_writes(self):
+        # Round 3: _norm drops the comma, so "No, limit charging" read as "no
+        # limit charging" and REMOVED the limit. The raw comma marks it.
+        p = self.mod.parse_charge_request
+        for c in ("No, limit charging.", "no, limit it", "no, cap it", "stop, limit charging",
+                  "no, a limit", "No, 80% limit.", "no, 85 cap", "no, the 80 limit",
+                  "no, higher than 80", "No, more than 80.", "80, no, higher", "85, no, more",
+                  "limit 80, actually 90", "performance - actually balanced"):
+            with self.subTest(c=c):
+                self.assertNotEqual(p(c)["op"], "set")
+        for c in ("no limit it", "no cap it", "no 80 limit", "no more 80 limit"):
+            with self.subTest(c=c):
+                self.assertNotEqual(p(c)["op"], "set")
+        self.assertEqual(p("jarvis, no limit")["mode"], "Standard")
+        self.assertEqual(p("Jarvis, limit charging to 80.")["stop"], 80)
+        self.assertEqual(self.mod._parse_onoff("No, battery saver."), "")
+        self.assertEqual(self.mod._parse_onoff("no battery saver"), "")
+        self.assertEqual(self.mod._parse_onoff("no more battery saver"), "off")
+        self.assertEqual(self.mod._parse_mode("No, performance."), "")
+        self.fake.dell = _dell("Custom", 70, 80)
+        self.mod.charge_mode("No, limit charging.")
+        self.mod.charge_mode("no, higher than 80")
+        self.assertFalse([c for c in self.fake.calls if c[0] == "broker_run"], self.fake.calls)
+
+    def test_more_than_one_clause_never_writes(self):
+        # Round 4: a correction-word list leaked whenever a filler, a second
+        # wake word, quotes or an interjection came first. A plain command is
+        # ONE clause; clause punctuation left inside it means no write.
+        p, o, m = self.mod.parse_charge_request, self.mod._parse_onoff, self.mod._parse_mode
+        for c in ("um no, limit", "uh no. limit.", "well no, limit", "please no, limit",
+                  "hey no, limit", "yo jarvis no, limit", "hello jarvis no, limit",
+                  "jarvis jarvis no, limit", "jarvis um no, limit", "hey jarvis um no, limit",
+                  "so jarvis no, limit", "\"No, limit.\"", "(No, limit)",
+                  "Don't. Limit charging.", "Don't! Limit it.", "Never. Cap it.",
+                  "don't, limit charging", "Um no, limit on the battery", "Uh no, limit on it",
+                  "Oh no, cap on it", "Hey no, limit on it", "Uh no. Limit on it.",
+                  "no" + " " * 900 + ", limit", "limit to 80" + "…" * 130 + " 90",
+                  "limit to 80" + "ﷺ" * 23 + " then 90"):
+            with self.subTest(c=c[:40]):
+                self.assertNotEqual(p(c)["op"], "set")
+        for c in ("um stop, battery saver", "um, stop, battery saver", "hey, stop, battery saver",
+                  "yo jarvis stop, battery saver", "jarvis um stop, battery saver",
+                  "\"Stop, battery saver\"", "Oh stop, battery saver", "Okay stop, battery saver",
+                  "So stop, battery saver", "stop" + " " * 900 + ", battery saver",
+                  "turn battery saver on" + "…" * 130 + " for an hour then off"):
+            with self.subTest(c=c[:40]):
+                self.assertIn(o(c), ("", "status"))
+        self.assertEqual(m("performance" + "…" * 135 + " not"), "")
+        self.assertEqual(m("performance… not"), "")
+        # ...while one punctuated clause is still a command.
+        self.assertEqual(p("Jarvis, limit charging to 80.")["stop"], 80)
+        self.assertEqual(p("jarvis, no limit")["mode"], "Standard")
+        self.assertEqual(p("Set charge mode to express, please.")["mode"], "Express")
+        r = p("custom 60%-80%")
+        self.assertEqual((r["start"], r["stop"]), (60, 80))
+        self.assertEqual(o("Hey Jarvis, turn on battery saver, please."), "on")
+        self.assertEqual(o("Jarvis — turn on battery saver"), "on")
+        self.assertEqual(m("Performance."), "performance")
+        # Wrapped in quotes (an LLM may quote its argument).
+        self.assertEqual(m("'performance'"), "performance")
+        self.assertEqual(m("‘performance’"), "performance")
+        self.assertEqual(o("'on'"), "on")
+        self.assertEqual(p("'limit 80'")["stop"], 80)
+        self.fake.dell = _dell("Custom", 70, 80)
+        self.mod.charge_mode("jarvis um no, limit")
+        self.mod.charge_mode("(No, limit)")
+        self.assertFalse([c for c in self.fake.calls if c[0] == "broker_run"], self.fake.calls)
+
+    def test_only_plain_characters_and_no_question_mark_can_write(self):
+        # Round 5: the one-clause check listed punctuation, so any separator
+        # not on the list was turned into a space and let two clauses through;
+        # a '?' not at the very end, or a symbol floor ('>80', '80+'), was
+        # erased too. Now only letters, digits, spaces, in-word ' and -, a
+        # decimal point and % may remain.
+        p, o, m = self.mod.parse_charge_request, self.mod._parse_onoff, self.mod._parse_mode
+        seps = ("•", "/", "。", "、", "−", "|", "&", "+", "=", "~", "*", "#",
+                "·", "・", "‧", "։", "،", "¡", "¿", "‽",
+                "⸮", "⸺", "⁓", "〜", "‹", "›", "﹑", "｡")
+        for c in seps:
+            with self.subTest(sep=ascii(c)):
+                self.assertNotEqual(p("Don't" + c + " Limit it.")["op"], "set")
+                self.assertNotEqual(p("No" + c + " limit")["op"], "set")
+                self.assertIn(o("Stop" + c + " battery saver"), ("", "status"))
+        for q in ("Battery saver on?!", "\"Battery saver on?\"", "(Battery saver on?)",
+                  "Battery saver on? Thanks.", "Battery saver on﹖", "Battery saver on⁇",
+                  "Battery saver on‽", "Battery saver on؟", "Off?!"):
+            with self.subTest(q=ascii(q)):
+                self.assertEqual(o(q), "status")
+        for q in ("Express charging?!", "No limit?!", "Limit 80?!", "Custom 60-80?!",
+                  "\"No limit?\"", "No limit? Jarvis."):
+            with self.subTest(q=q):
+                self.assertNotEqual(p(q)["op"], "set")
+        for q in ("Performance mode? Thanks.", "Undo?!"):
+            with self.subTest(q=q):
+                self.assertIn(m(q), ("", "status"))
+        for fl in ("keep it at >80", "Keep it at 80+.", "Charge to >80%", "Keep it at ≥80%",
+                   "limit >80", "limit 80+", "limit ≥80"):
+            with self.subTest(fl=ascii(fl)):
+                self.assertNotEqual(p(fl)["op"], "set")
+        # ...while plain punctuated commands, and a polite '?', still write.
+        self.assertEqual(o("Can you turn on battery saver?"), "on")
+        self.assertEqual(p("Could you limit charging to 80, please?")["stop"], 80)
+        self.assertEqual(o("Yes, turn on battery saver."), "on")
+        self.assertEqual(p("Yes, limit charging to 80.")["stop"], 80)
+        self.assertEqual(p("Set charge mode to primarily A.C.")["mode"], "PrimAcUse")
+        self.assertEqual(m("Undo that change."), "undo")
+        self.assertEqual(p("limit 80.5")["op"], "error")
+        self.fake.dell = _dell("Custom", 70, 80)
+        self.mod.charge_mode("\"No limit?\"")
+        self.mod.charge_mode("Don't• Limit it.")
+        self.mod.charge_mode("Keep it at >80")
+        self.fake.scheme = BAL
+        self.mod.battery_saver("\"Battery saver on?\"")
+        self.mod.power_mode("Performance mode? Thanks.")
+        self.assertFalse([c for c in self.fake.calls if c[0] in (
+            "broker_run", "set_es_threshold_dc", "set_active_scheme", "set_overlay")], self.fake.calls)
+
+    def test_keep_it_under_100_never_removes_the_limit(self):
+        # Round 6: "under/below 100" asks for SOME limit under 100; Standard
+        # (no limit) would charge to 100 - the opposite.
+        p = self.mod.parse_charge_request
+        for ph in ("keep it below 100", "keep it under 100", "hold the charge below 100",
+                   "keep the battery under 100", "Jarvis, keep it under 100 percent please."):
+            with self.subTest(ph=ph):
+                self.assertNotEqual(p(ph)["op"], "set")
+        self.assertEqual(p("keep it under 80")["stop"], 80)
+        self.assertEqual(p("keep it at 100")["mode"], "Standard")
+        self.fake.dell = _dell("Custom", 70, 80)
+        self.mod.charge_mode("keep it below 100")
+        self.assertFalse([c for c in self.fake.calls if c[0] == "broker_run"], self.fake.calls)
+
+    def test_no_shape_backtracks_on_a_repetition_loop(self):
+        # Round 6: an overlapping repeated tail ("charge mode" = "charge" +
+        # "mode") doubled the time per repeat - minutes at 394 chars.
+        import time
+        for s in ("standard" + " charge mode" * 32 + " x",
+                  "express" + " charging mode" * 28 + " x",
+                  "turn off the" + " battery charge" * 25 + " x",
+                  "limit" + " the charge" * 35 + " x"):
+            for f in (self.mod.parse_charge_request, self.mod._parse_mode, self.mod._parse_onoff):
+                with self.subTest(f=f.__name__, s=s[:30]):
+                    t0 = time.perf_counter()
+                    f(s)
+                    self.assertLess(time.perf_counter() - t0, 0.1)
+
+    def test_an_over_long_argument_never_writes(self):
+        self.assertEqual(self.mod._parse_mode("set it to performance" + " please" * 60
+                                              + " no wait balanced"), "")
+        self.assertNotEqual(self.mod.parse_charge_request(
+            "limit 80" + " " * 392 + " actually 90")["op"], "set")
+        self.assertEqual(self.mod._parse_onoff("um " * 130 + "turn it only when it gets low"), "")
+
+    def test_ask_back_wording_only_says_turn_off_for_a_real_negation(self):
+        self.fake.scheme = BAL
+        for neutral in ("use less power", "lower power usage please",
+                        "get the most out of the battery", "the best of both"):
+            with self.subTest(neutral=neutral):
+                self.assertNotIn("Turn it off", self.mod.power_mode(neutral))
+        self.assertIn("Turn it off in favour of which",
+                      self.mod.power_mode("turn of performance mode"))
+        for neutral in ("set it to the fastest kind of charging", "a lot of charge"):
+            with self.subTest(neutral=neutral):
+                self.assertNotIn("Instead of which", self.mod.charge_mode(neutral))
+
+    def test_odd_input_never_raises_never_writes_and_stays_fast(self):
+        import time
+        odd = (None, "", 0, 80, 80.5, b"limit 80", ["limit 80"], {"a": 1},
+               "the " * 5000 + "limit", "no " * 3000, "limit " * 2000 + "80",
+               "8" * 10000, "x" * 50000, "dont " * 4000 + "limit 80")
+        for o in odd:
+            for f in (self.mod.parse_charge_request, self.mod._parse_mode,
+                      self.mod._parse_onoff, self.mod._is_question):
+                with self.subTest(f=f.__name__, o=repr(o)[:30]):
+                    t0 = time.perf_counter()
+                    f(o)
+                    self.assertLess(time.perf_counter() - t0, 0.25)
 
 
 class AnnounceTests(unittest.TestCase):

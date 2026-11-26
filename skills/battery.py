@@ -91,6 +91,7 @@ import json
 import math
 import os
 import re
+import unicodedata
 import shutil
 import socket
 import struct
@@ -738,6 +739,10 @@ def judge(samples, now, window_s, hold_floor=HOLD_MIN_PCT):
     if _is_draining(last) or len(draining) >= 2:
         w = _watts(rates[len(rates) // 2]) if rates else None
         return "marginal", w, sustained
+    if last.percent is None and not _is_charging(last):
+        # Neither charging nor draining at an unknown charge: "stalled at 0
+        # percent" would be invented - say nothing certain.
+        return "unknown", None, sustained
     pct = last.percent if last.percent is not None else 0.0
     if _is_charging(last):
         ch = sorted(s.rate_mw for s in win if _is_charging(s) and s.rate_mw and s.rate_mw > 0)
@@ -1038,15 +1043,15 @@ class Monitor:
             self.baseline_epoch = True
             levels = _low_pcts()
             if pct is not None:
-                self.low_armed = {t for t in levels if pct > t}
-                # Booted (or restarted) at or below a threshold: keep the band
-                # it is in armed too. Draining, the next poll warns once;
-                # charging, it fires only if the charger later falls behind
-                # (_step runs _check_low only while draining or off AC). A
-                # silent baseline must never mean a silent death.
-                band = [t for t in levels if pct <= t]
-                if band:
-                    self.low_armed.add(min(band))
+                # Every threshold is armed at boot: nothing has been said this
+                # cycle. _check_low speaks only the LOWEST threshold crossed
+                # and disarms every one at or above it, so a boot at 15
+                # percent draining warns once (then at 10), a boot at 4
+                # percent once (urgent), and a boot below a threshold while
+                # charging warns when the battery is later seen draining or
+                # unplugged below the next one up. A silent baseline must
+                # never mean a silent death.
+                self.low_armed = set(levels)
             else:
                 self.low_armed = set(levels)
             self.samples.append(_sample(now, snap))
@@ -1523,6 +1528,11 @@ def battery_status(_arg=""):
         return _no_battery_line()
     if _report_cached() is None:
         _report()
+    if snap.percent is None:
+        # Never "0 percent" for a charge Windows isn't reporting.
+        where = "on the mains" if snap.ac else "on internal power"
+        return (f"I can't read the charge level just now, sir - Windows isn't "
+                f"reporting it. We're {where}.")
     pct = _pct(snap.percent)
     mon = _MON[0] if monitor_active() else None
     if not snap.ac:
@@ -1562,10 +1572,14 @@ def battery_status(_arg=""):
     elif verdict == "holding":
         line = (f"Battery at {pct} percent, sir, plugged in and holding - "
                 f"the charge limit, not the charger.")
-    elif verdict == "stalled":
+    elif verdict == "stalled" and sustained:
         line = (f"Battery at {pct} percent, sir - plugged in, but not charging. "
                 f"That low, the adapter is probably only covering the load; "
                 f"this power source may not suffice.")
+    elif verdict == "stalled":
+        line = (f"Battery at {pct} percent, sir - plugged in, but not charging "
+                f"just yet. It may only be settling after the plug-in; if it "
+                f"stays put, this power source may not suffice.")
     elif verdict in ("insufficient", "marginal"):
         w = f" about {watts} watts" if watts else ""
         if sustained:
@@ -1706,58 +1720,238 @@ def _plan_name(guid):
     return _PLAN_NAMES.get(str(guid or "").lower(), "a custom plan")
 
 
-# The small local brain often copies his words into the argument, so a
-# QUESTION ("is battery saver on?", "am I in performance mode") or a NEGATED
-# mode ("turn off express charging") must never read as an order to set the
-# mode it names.
+# The small local brain often copies his words into the argument, so these
+# parsers are the safety backstop, built as an ALLOW-LIST: a setting is
+# CHANGED only when the whole request (after the wake word, filler and a
+# polite lead are removed) is one of a small set of plain command shapes -
+# "performance", "set it to balanced", "turn battery saver on", "limit
+# charging to 80". Anything else - a question, a remark ("the battery is
+# draining too fast"), a negation ("stop express charging", "turn of
+# performance mode"), a self-correction ("80 actually 90"), a floor ("keep it
+# above 80") - matches no shape, so it is a status read or a question back,
+# never a write. (v3.0.28: two review rounds showed that reading free text
+# by keywords keeps writing the opposite of what was asked.)
+
+# Every apostrophe look-alike speech-to-text or an LLM may emit.
+_APOSTROPHES_RE = re.compile("[‘’‚‛ʻʼʽ`´′＇]")
+_NORM_MAX = 400          # longer arguments are cut: no pattern ever sees more
+
+# Wake word, filler and politeness that can lead a copied utterance.
+_LEAD_FILLER_RE = re.compile(
+    r"^(?:(?:hey|hi|hello|ok|okay|so|and|um+|uh+|uhm|er+|erm|hm+|well|right|"
+    r"oh|alright|all\s+right|jarvis|please|now|then|also|actually|just|yo|"
+    r"yes|yeah|yep|sure|certainly)"
+    r"(?:\s+|$))+")
+_TAIL_FILLER_RE = re.compile(
+    r"(?:\s+(?:please|now|thanks|thank\s+you|for\s+me|jarvis|sir|right\s+now|"
+    r"if\s+you\s+can|if\s+you\s+could|when\s+you\s+can|ok|okay))+$")
+
+
+def _norm(t):
+    """Lower-case, NFKC (full-width digits and punctuation become ASCII),
+    apostrophe look-alikes straightened, a dash between two numbers read as
+    'to', every other non-word character a space, then a leading wake word
+    or filler ('hey jarvis', 'um', 'so', 'please') removed. Never raises."""
+    if not isinstance(t, str):
+        t = "" if t is None else str(t)
+    # Whitespace collapsed BEFORE the cap, so padding can never push the
+    # end of a request ("... actually 90") past the cut.
+    s = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", t[:_NORM_MAX * 4]))
+    s = s.strip()[:_NORM_MAX].lower()
+    s = _APOSTROPHES_RE.sub("'", s)
+    s = re.sub(r"(?<=\d)\s*[-‐-―]\s*(?=\d)", " to ", s)
+    s = s.replace("%", " percent ")
+    s = re.sub(r"[^a-z0-9' ]+", " ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    return _LEAD_FILLER_RE.sub("", s).strip()
+
+
+_POLITE_FILLER = (r"(?:(?:please|kindly|just|maybe|perhaps|possibly|"
+                  r"go\s+ahead\s+and)\s+)*")
+# A polite or wanting lead: "can you", "could you maybe", "would you mind",
+# "i want", "i'd like", "how about", "go ahead and", "let's".
+_REQ_PREFIX_RE = re.compile(
+    r"^(?:(?:would|do)\s+you\s+mind\s+"          # before "would you ..."
+    r"|(?:can|could|will|would)\s+(?:you|u|ya)\s+" + _POLITE_FILLER +
+    r"|i(?:\s+(?:want|need|would\s+like|d\s+like|wanna)|'d\s+like)\s+(?:you\s+)?(?:to\s+)?"
+    r"|id\s+like\s+(?:you\s+)?(?:to\s+)?"
+    r"|how\s+about\s+|go\s+ahead\s+and\s+|let'?s\s+)")
+
+
+# ONE CLAUSE ONLY. A plain command is a single clause: "limit charging to
+# 80", "turn battery saver on". Speech-to-text punctuates a correction or a
+# second thought - "No, limit charging", "um, stop, battery saver", "Don't!
+# Limit it.", "limit 80, actually 90", "performance - actually balanced" - so
+# once the wake word / filler lead (with its own punctuation) and a trailing
+# ", please" are gone, the request may hold ONLY letters, digits, spaces, an
+# in-word apostrophe or hyphen, a decimal point and '%'. ANY other character
+# - a comma, a bullet, '/', '>', '+', an ideographic full stop, a minus sign
+# - means it is not a plain command: never a write. A '?' anywhere is a
+# question (never a write), except one '?' ending a polite request ("can you
+# turn on battery saver?"). An allow-list of characters, not a list of
+# punctuation: v3.0.28 review rounds 3-5 showed every list leaked.
+_NEVER = "\x00"          # a core no shape can match
+_LEAD_WORDS = (r"(?:hey|hi|hello|ok|okay|so|and|um+|uh+|uhm|er+|erm|hm+|well|"
+               r"right|oh|alright|all\s+right|jarvis|please|now|then|also|just|yo|"
+               r"yes|yeah|yep|sure|certainly)")
+_SEP = r"[\s,.;:!…‐-―-]"      # what may follow a lead word
+_PUNCT_LEAD_RE = re.compile(r"^(?:" + _LEAD_WORDS + r"(?:" + _SEP + r"+|$))+")
+_PUNCT_TAIL_RE = re.compile(
+    r"(?:[\s,;:‐-―-]+(?:please|now|thanks|thank\s+you|for\s+me|jarvis|"
+    r"sir|right\s+now|if\s+you\s+can|if\s+you\s+could|when\s+you\s+can|ok|okay))+"
+    r"[\s.!…]*$")
+# The ONLY characters a plain command may keep once the allowed joiners
+# (decimal point, letter-hyphen-letter) are taken out.
+_PLAIN_CHARS_RE = re.compile(r"[a-z0-9' %]*")
+
+
+def _clean(t):
+    """NFKC, lower-case, apostrophe look-alikes straightened, whitespace
+    collapsed - with NO length cut (the caller judges the length), and a
+    wrapping quote (any quote that is not an apostrophe inside a word) or a
+    round / square / curly bracket made a space. Never raises."""
+    if not isinstance(t, str):
+        t = "" if t is None else str(t)
+    s = unicodedata.normalize("NFKC", t[:_NORM_MAX * 4]).lower()
+    s = _APOSTROPHES_RE.sub("'", s)
+    s = re.sub(r"'(?![a-z])|(?<![a-z])'|[\"()\[\]{}\u00ab\u00bb\u201c\u201d\u201e]", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _core(t):
+    """The request with its wake word, filler, polite lead and trailing
+    'please' / 'now' / 'thanks' removed - what the allow-lists match. More
+    than one clause, any character outside the plain set, a question mark,
+    or more than _NORM_MAX characters after NFKC gives _NEVER: never a
+    write."""
+    s = _clean(t)
+    if len(s) > _NORM_MAX:
+        return _NEVER
+    if "?" in s:
+        # Only one '?', at the very end, on a polite request.
+        if not (s.count("?") == 1 and s.endswith("?")
+                and _POLITE_LEAD_RE.search(_norm(s))):
+            return _NEVER
+        s = s[:-1].rstrip()
+    s = re.sub(r"\ba\.\s?c\.?(?=\s|$)", "ac", s)                       # "A.C."
+    s = re.sub(r"(?<=\d)\s*%?\s*[-‐-―]\s*(?=\d)", " to ", s)   # 60-80, 60%-80%
+    s = _PUNCT_LEAD_RE.sub("", s).strip()
+    s = _PUNCT_TAIL_RE.sub("", s).strip()
+    s = re.sub(r"[.!…\s]+$", "", s)                                 # one final stop
+    joined = re.sub(r"(?<=\d)\.(?=\d)|(?<=[a-z])-(?=[a-z])", " ", s)
+    if not _PLAIN_CHARS_RE.fullmatch(joined):
+        return _NEVER
+    s = joined.replace("%", " percent ")
+    s = re.sub(r"\s+", " ", s).strip()
+    prev = None
+    while prev != s:
+        prev = s
+        s = _REQ_PREFIX_RE.sub("", s).strip()
+        s = _LEAD_FILLER_RE.sub("", s).strip()
+    return _TAIL_FILLER_RE.sub("", s).strip()
+
+
+# A question asked inside a sentence ("tell me if...", "let me know
+# whether..."), or a tag question at the end ("...is on, right").
+_EMBEDDED_QUESTION_RE = re.compile(
+    r"\b(?:tell\s+me|let\s+me\s+know|i\s+wonder|wondering|curious|any\s+idea|"
+    r"check|see|find\s+out|know|ask|confirm|show\s+me)\s+(?:if|whether)\b"
+    r"|\b(?:right|correct|isn'?t\s+it|is\s+it|aren'?t\s+we|am\s+i|yeah)$")
 _QUESTION_RE = re.compile(
-    r"^\s*(?:is|are|am|was|does|do|did|has|have|what|what'?s|whats|which|how|"
-    r"how'?s|why|when|where|who|can|could|will|would|should)\b|\?\s*$")
-_NEGATION_RE = re.compile(
-    r"\b(?:off|disable\w*|deactivate\w*|stop\s+using|don'?t|do\s+not|"
-    r"no\s+more|not|never|cancel|get\s+rid\s+of|get\s+out\s+of)\b")
-
-
-# "can you set performance mode?", "could you limit charging to 80" and
-# "would you mind switching to efficiency" are polite REQUESTS for the
-# change, so they must never be read as a status question.
-_POLITE_REQUEST_RE = re.compile(
-    r"^\s*(?:please\s+)?(?:(?:can|could|will|would)\s+(?:you|u)\s+"
-    r"(?:please\s+|kindly\s+|just\s+)?(?:set|switch|turn|put|change|limit|"
-    r"cap|make|enable|disable|activate|deactivate|go|move|use|stop|start|"
-    r"charge|flip|bump|drop)\b|(?:would|do)\s+you\s+mind\s+\w+ing\b)")
+    r"^(?!do\s+not\b|have\s+it\b|how\s+about\b)"
+    r"(?:is|isn'?t|are|aren'?t|am|was|were|does|doesn'?t|do|did|has|have|had|"
+    r"what|what'?s|whats|which|how|how'?s|hows|why|when|where|who|can|could|"
+    r"will|would|should|shall|may|might)\b")
+# A polite request is a request even with a question mark on it.
+_POLITE_LEAD_RE = re.compile(
+    r"^(?:(?:would|do)\s+you\s+mind\s+\w+ing\b"
+    r"|(?:can|could|will|would)\s+(?:you|u|ya)\s+" + _POLITE_FILLER +
+    r"(?:set|switch|turn|put|change|limit|cap|make|enable|disable|activate|"
+    r"deactivate|go|move|use|stop|start|charge|flip|bump|drop|remove|take|get|"
+    r"keep|hold|lower|raise|give|bring|swap|restore|undo|revert|reset|apply|"
+    r"let|kill|end|exit|quit|cancel)\b)")
 
 
 def _is_question(t):
-    s = str(t or "").strip().lower()
-    if _POLITE_REQUEST_RE.search(s):
+    """A status question. Chooses between a status read and a question back
+    only - _core never lets a '?' write either way. A '?' ANYWHERE (after
+    NFKC: U+FE56, U+2047 ... become '?') is a question, except one '?' that
+    ends a polite request."""
+    c = _clean(t)
+    s = _norm(t)
+    if _EMBEDDED_QUESTION_RE.search(s):
+        return True
+    polite = bool(_POLITE_LEAD_RE.search(s))
+    if "?" in c or re.search("[‽؟⸮¿]", c):
+        return not (polite and c.count("?") == 1 and c.endswith("?"))
+    if polite:
         return False
     return bool(_QUESTION_RE.search(s))
 
 
+# Words that name what he does NOT want (only to word the question back).
+_NEGATION_RE = re.compile(
+    r"\b(?:off|disable\w*|deactivate\w*|stop\w*|quit\w*|exit\w*|leave|"
+    r"leaving|end|ending|kill\w*|cancel\w*|abort\w*|don'?t|dont|do\s+not|"
+    r"doesn'?t|not|never|nope|no\s+more|get\s+rid\s+of|undo|revert|drop|ditch|"
+    r"pause|done\s+with|enough|hate)\b"
+    r"|\b(?:get|take|come|switch|move|go|back)\s+(?:me\s+|it\s+)?out\s+of\b"
+    r"|\b(?:turn|switch|shut)\s+(?:\w+\s+){0,3}?of\b")   # "turn of" = "turn off"
+
+
 def _is_negated(t):
-    return bool(_NEGATION_RE.search(str(t or "").strip().lower()))
+    return bool(_NEGATION_RE.search(_norm(t)))
+
+
+# ── the power-mode allow-list ──
+_PM_SET_VERB = (
+    r"(?:(?:set|setting|switch|switching|change|changing|put|putting|go|going|"
+    r"move|moving|turn|turning)\s+(?:it\s+|the\s+laptop\s+|the\s+pc\s+|"
+    r"the\s+computer\s+|windows\s+|the\s+power\s+mode\s+|power\s+mode\s+|"
+    r"the\s+power\s+plan\s+|power\s+plan\s+|the\s+mode\s+)?(?:back\s+)?"
+    r"(?:to\s+|into\s+|in\s+|on\s+|onto\s+|over\s+to\s+)?"
+    r"|(?:use|using|enable|enabling|activate|activating|turn\s+on|turning\s+on|"
+    r"switch\s+on|pick|choose|select)\s+"
+    r"|(?:go\s+)?back\s+to\s+)")
+_PM_WORDS = (
+    ("efficiency", r"(?:best\s+)?(?:power\s+)?efficiency|efficient|eco|"
+                   r"battery\s+saver|saver|"
+                   r"(?:max(?:imum)?\s+)?(?:power|battery)\s+saving|"
+                   r"(?:max(?:imum)?|best)\s+battery"
+                   r"(?:\s+life)?|(?:max(?:imum)?\s+)?battery\s+life"),
+    ("balanced", r"balanced|balance|recommended|default"),
+    ("performance", r"(?:best\s+|high\s+|max(?:imum)?\s+|full\s+|top\s+)?"
+                    r"performance|turbo"),
+)
+# No "... while I'm on battery" / "... on the charger": the mode is applied
+# at once to the current source, so a condition naming another is asked back.
+_PM_TAIL = r"(?:\s+(?:mode|plan|power\s+mode|power\s+plan|setting|profile))?"
+_PM_SHAPES = tuple(
+    (mode, re.compile(r"(?:" + _PM_SET_VERB + r")?(?:the\s+)?(?:" + words + r")"
+                      + _PM_TAIL))
+    for mode, words in _PM_WORDS)
+_PM_UNDO_RE = re.compile(
+    r"(?:undo|revert|reset|restore)(?:\s+(?:the\s+)?(?:power\s+(?:mode|plan)|"
+    r"that|it|the\s+change|the\s+last\s+change|my\s+change|that\s+change|"
+    r"this\s+change|that\s+last\s+change))?"
+    r"|put\s+(?:the\s+)?(?:power\s+(?:mode|plan)|it)\s+back"
+    r"|(?:go|set\s+it|put\s+it|switch)\s+back(?:\s+to\s+(?:how|what)\s+it\s+was)?"
+    r"|back|undo")
 
 
 def _parse_mode(arg):
     """status / efficiency / balanced / performance / undo, or "" (ask).
-    A question reads the mode; "turn off performance mode" names a mode he
-    does NOT want, so it is "" (which one instead?), never a set."""
-    t = str(arg or "").strip().lower()
-    if not t or _is_question(t) or re.search(r"\b(status|current|check)\b", t):
+    A change only for a whole request on the allow-list (_PM_SHAPES,
+    _PM_UNDO_RE); a question reads the mode; anything else asks which."""
+    t = _norm(arg)
+    if not t or _is_question(arg) or re.search(
+            r"\b(?:status|current|check|tell\s+me|show\s+me)\b", t):
         return "status"
-    if _is_negated(t):
-        return ""
-    # A named mode wins over "back" ("set it back to balanced"). Not "low"
-    # or "quiet": "low power mode" is game mode (skills/game_mode).
-    if re.search(r"\b(efficien\w*|saver|saving|battery|eco)\b", t):
-        return "efficiency"
-    # Not "full" either: "full power" is game mode off.
-    if re.search(r"\b(perform\w*|max\w*|turbo|high|fast)\b", t):
-        return "performance"
-    if re.search(r"\b(balanced|balance|normal|default|recommended)\b", t):
-        return "balanced"
-    if re.search(r"\b(undo|revert|restore|previous|back|reset)\b", t):
+    core = _core(arg)
+    for mode, rx in _PM_SHAPES:
+        if rx.fullmatch(core):
+            return mode
+    if _PM_UNDO_RE.fullmatch(core):
         return "undo"
     return ""
 
@@ -1924,19 +2118,44 @@ def _power_undo(prov):
 
 # ── battery_saver ───────────────────────────────────────────────────────────
 
+# ── the battery-saver allow-list ──
+_SAVER_NAMED = r"(?:the\s+)?(?:battery|energy|power)\s+saver(?:\s+mode)?|(?:the\s+)?saver"
+_SAVER_OBJ = r"(?:" + _SAVER_NAMED + r"|it)"
+_SAVER_SWITCH = r"(?:turn|turning|switch|switching|flip|flipping|put|putting)"
+_SAVER_ON_RE = re.compile(
+    r"on"
+    r"|" + _SAVER_SWITCH + r"\s+on\s+" + _SAVER_OBJ +
+    r"|" + _SAVER_SWITCH + r"\s+" + _SAVER_OBJ + r"\s+(?:back\s+)?on"
+    r"|(?:enable|enabling|activate|activating|start|starting|use|using)\s+" + _SAVER_OBJ +
+    r"|(?:" + _SAVER_NAMED + r")\s+on"
+    r"|(?:keep|leave)\s+" + _SAVER_OBJ + r"\s+on")
+_SAVER_OFF_RE = re.compile(
+    r"off"
+    r"|(?:" + _SAVER_SWITCH + r"|shut|shutting)\s+off\s+" + _SAVER_OBJ +
+    r"|(?:" + _SAVER_SWITCH + r"|shut|shutting)\s+" + _SAVER_OBJ + r"\s+off"
+    r"|(?:disable|disabling|deactivate|deactivating|stop|stopping|kill|end|exit|"
+    r"quit|cancel)\s+" + _SAVER_OBJ +
+    r"|(?:get|come)\s+out\s+of\s+(?:" + _SAVER_NAMED + r")"
+    r"|(?:" + _SAVER_NAMED + r")\s+off"
+    r"|no\s+more\s+(?:" + _SAVER_NAMED + r")"
+    r"|(?:keep|leave)\s+" + _SAVER_OBJ + r"\s+off")
+
+
 def _parse_onoff(arg):
-    """status / on / off. A question ("is battery saver on?") is status, and
-    so is "don't turn it on" - never a set."""
-    t = str(arg or "").strip().lower()
-    if not t or _is_question(t) or re.search(r"\b(status|what|check)\b", t):
+    """status / on / off, or "" (not understood: read it, say it was left).
+    A change only for a whole request on the allow-list (_SAVER_ON_RE /
+    _SAVER_OFF_RE: "on", "turn battery saver on", "disable it" ...). A
+    question is status; anything else - "keeps coming on", "turn it on at 20
+    percent", "leave it alone", "no, battery saver" - is "", never a set."""
+    if not _norm(arg) or _is_question(arg) or re.search(
+            r"\b(?:status|check|tell\s+me|show\s+me)\b", _norm(arg)):
         return "status"
-    if re.search(r"\b(don'?t|do\s+not|never)\b", t):
-        return "status"
-    if re.search(r"\b(off|disable\w*|stop|deactivate\w*|no)\b", t):
-        return "off"
-    if re.search(r"\b(on|enable\w*|start|activate\w*|yes)\b", t):
+    core = _core(arg)
+    if _SAVER_ON_RE.fullmatch(core):
         return "on"
-    return "status"
+    if _SAVER_OFF_RE.fullmatch(core):
+        return "off"
+    return ""
 
 
 def _saver_when(thr):
@@ -1977,17 +2196,22 @@ def battery_saver(arg=""):
     op = _parse_onoff(arg)
     prov = provider()
     thr = prov.es_threshold_dc()
-    if op == "status":
+    if op in ("status", ""):
         on = snap.saver
         state = "on" if on else ("off" if on is False else "in an unknown state")
         if thr is None:
-            return f"Battery saver is {state}, sir."
-        if thr >= 100:
-            return (f"Battery saver is {state}, sir, and set to come on whenever "
+            line = f"Battery saver is {state}, sir."
+        elif thr >= 100:
+            line = (f"Battery saver is {state}, sir, and set to come on whenever "
                     f"you're on battery.")
-        if thr <= 0:
-            return f"Battery saver is {state}, sir, and never comes on by itself."
-        return f"Battery saver is {state}, sir; it comes on by itself at {thr} percent."
+        elif thr <= 0:
+            line = f"Battery saver is {state}, sir, and never comes on by itself."
+        else:
+            line = f"Battery saver is {state}, sir; it comes on by itself at {thr} percent."
+        if op == "":
+            line += (" I've left it as it is - say 'battery saver on' or 'battery "
+                     "saver off' to change it.")
+        return line
     plan = _guid_or_none(prov.active_scheme())
     with _state_lock:
         state = _load_state()
@@ -2182,67 +2406,224 @@ def _broker_send(target):
     return {"ok": False, "error": "no answer from the broker"}
 
 
-def _negated_charge(t):
-    """'turn off express charging', 'don't use adaptive', 'disable the
-    charge limit': the words name what he does NOT want."""
-    return bool(re.search(r"\boff\b|\b(?:disable\w*|deactivate\w*|stop\s+using|"
-                          r"don'?t|do\s+not|no\s+more|not|never|cancel)\b", t))
+# ── the charge-mode allow-list ──
+# Every shape is matched against the WHOLE request (wake word, filler and a
+# polite lead removed). A number is (\d{2,3}) with nothing around it, and a
+# shape must use every number in the request, so "limit 80 actually 90",
+# "it charged to 100 limit it to 80" or "1000" can never match.
+_N = r"(\d{2,3})"
+_PCT = r"(?:\s+percent)?"
+_CW = (r"(?:(?:the\s+)?battery\s+charging|(?:the\s+)?battery\s+charge|"
+       r"(?:the\s+)?charging|(?:the\s+)?charge|(?:the\s+)?battery|it)")
+# A tail that only reinforces a limit: "... no higher", "... and no more".
+_LIM_TAIL = (r"(?:\s+(?:and\s+)?(?:no\s+(?:higher|more)(?:\s+than\s+that)?|"
+             r"never\s+(?:higher|more)|not\s+(?:higher|more|above)|"
+             r"(?:don'?t|dont|do\s+not)\s+let\s+it\s+go\s+(?:any\s+)?higher))?")
+_CHARGE_LIMIT_SHAPES = tuple(re.compile(p + _PCT + _LIM_TAIL) for p in (
+    r"(?:limit|limiting|cap|capping)(?:\s+" + _CW + r")?\s+(?:to|at)\s+" + _N,
+    r"(?:limit|cap)\s+" + _N,
+    r"(?:set|put|make|change|lower|raise|bump|move|up|drop)\s+(?:a\s+|the\s+)?"
+    r"(?:charge\s+|charging\s+|battery\s+)?(?:limit|cap|max(?:imum)?)"
+    r"(?:\s+(?:to|at|of))?\s+" + _N + r"(?:\s+percent)?"
+    r"(?:\s+on\s+(?:it|the\s+battery|charging|the\s+charge))?",
+    r"(?:a\s+|the\s+)?(?:charge\s+|charging\s+)?(?:limit|cap|max(?:imum)?)"
+    r"(?:\s+(?:of|at|to))?\s+" + _N,
+    r"(?:let\s+it\s+)?(?:only\s+)?charge(?:\s+it|\s+the\s+battery)?(?:\s+only)?(?:\s+up)?"
+    r"\s+(?:to|till|until)\s+" + _N,
+    r"(?:(?:make|have|let)\s+it\s+|it\s+to\s+|set\s+it\s+(?:so\s+(?:that\s+)?)?(?:it\s+)?)?"
+    r"stops?(?:\s+it)?(?:\s+charging)?\s+at\s+" + _N,
+    r"(?:keep|hold)\s+(?:it|the\s+battery|the\s+charge|charging)\s+at\s+" + _N,
+    r"set\s+it\s+(?:to|at)\s+" + _N,
+    _N,
+))
+# A WHOLE ceiling worded as a negation: "don't let it go over 80", "never
+# charge past 90", "no more than 80", "not above 80", "don't exceed 80".
+_CEILING_RE = re.compile(
+    r"(?:(?:i\s+(?:don'?t|dont|do\s+not)\s+want\s+it\s+(?:to\s+)?"
+    r"|(?:don'?t|dont|do\s+not|never)\s+(?:let\s+it\s+)?)"
+    r"(?:(?:charge|charging|go|get|fill|fill\s+up)\s+)?(?:it\s+|up\s+)?"
+    r"(?:past|over|above|beyond|higher\s+than|more\s+than)\s+" + _N +
+    r"|(?:no|not)\s+(?:more|higher)\s+than\s+" + _N +
+    r"|(?:not|never)\s+(?:above|over|past|beyond)\s+" + _N +
+    r"|(?:don'?t|dont|do\s+not|never)\s+exceed\s+" + _N + r")" + _PCT)
+# "change the limit from 90 to 80": the old limit, then the new one.
+_LIMIT_CHANGE_RE = re.compile(
+    r"(?:change|move|lower|raise|bump|drop|set)\s+(?:the\s+)?(?:charge\s+)?"
+    r"(?:limit|cap)\s+from\s+" + _N + r"(?:\s+percent)?\s+to\s+" + _N + _PCT)
+# ...and the same said new-first: "change the limit to 80 from 90".
+_LIMIT_CHANGE_NEW_FIRST_RE = re.compile(
+    r"(?:change|move|lower|raise|bump|drop|set)\s+(?:the\s+)?(?:charge\s+)?"
+    r"(?:limit|cap)\s+to\s+" + _N + r"(?:\s+percent)?\s+from\s+" + _N + _PCT)
+# Two numbers: a custom range (start, stop).
+_CHARGE_RANGE_SHAPES = tuple(re.compile(p + _PCT) for p in (
+    r"(?:(?:set\s+(?:it\s+)?(?:to\s+)?)?custom\s+)?(?:range\s+)?(?:from\s+)?"
+    + _N + r"(?:\s+percent)?\s+to\s+" + _N,
+    r"(?:charge|keep\s+it|keep\s+the\s+battery|set\s+it|custom)?\s*between\s+"
+    + _N + r"(?:\s+percent)?\s+and\s+" + _N,
+    r"charge(?:\s+it)?\s+from\s+" + _N + r"(?:\s+percent)?\s+to\s+" + _N,
+    r"start(?:s|ing)?(?:\s+charging)?\s+at\s+" + _N + r"(?:\s+percent)?"
+    r"(?:\s+and)?\s+stop(?:s|ping)?(?:\s+charging)?\s+at\s+" + _N,
+))
+_CHARGE_RANGE_REVERSED_RE = re.compile(
+    r"stop(?:s|ping)?(?:\s+charging)?\s+at\s+" + _N + r"(?:\s+percent)?"
+    r"(?:\s+and)?\s+start(?:s|ing)?(?:\s+charging)?\s+at\s+" + _N + _PCT)
+# A WHOLE request for no limit (Standard). A bare "no" takes only the noun
+# phrase ("no limit", "no charge limit", "no more limits"): "no limit it" /
+# "no 80 limit" are asked back, never read as "no limit". A number may sit
+# only after a verb that removes ("remove the 80 limit", "turn off the 80
+# percent limit"). "don't limit charging", "stop limiting it" are the verb.
+_NL_FILL = (r"(?:(?:the|a|any|my|its|it|that|this|battery|charge|charging|"
+            r"laptop|laptop's)\s+)*")
+_NL_FILL_NUM = (r"(?:(?:the|a|any|my|its|it|that|this|battery|charge|charging|"
+                r"laptop|laptop's|percent|\d{2,3})\s+)*")
+_NL_NOUN = r"(?:limit|limits|cap|caps)"
+_NL_NOUN_TAIL = (r"(?:\s+(?:on\s+(?:it|the\s+battery|charging|the\s+charge|my\s+battery)|"
+                 r"anymore|any\s+more|at\s+all|altogether|completely|entirely))*")
+_NL_VERB_TAIL = (r"(?:\s+(?:it|the\s+battery|my\s+battery|the\s+charge|charging|"
+                 r"the\s+charging|battery\s+charging))?"
+                 r"(?:\s+(?:anymore|any\s+more|at\s+all))?")
+_NL_OFF_VERB = r"(?:turn|turning|switch|switching|take|taking|shut|shutting)"
+_NL_REMOVE_VERB = (r"(?:remove|removing|disable|disabling|deactivate|deactivating|"
+                   r"cancel|cancelling|canceling|clear|clearing|lift|lifting|drop|"
+                   r"dropping|kill|killing|delete|deleting|get\s+rid\s+of|"
+                   r"getting\s+rid\s+of)")
+_NO_LIMIT_RE = re.compile(
+    r"(?:" + _NL_OFF_VERB + r"\s+off\s+" + _NL_FILL_NUM + _NL_NOUN + _NL_NOUN_TAIL
+    + r"|" + _NL_OFF_VERB + r"\s+" + _NL_FILL_NUM + _NL_NOUN + r"\s+off" + _NL_NOUN_TAIL
+    + r"|" + _NL_REMOVE_VERB + r"\s+" + _NL_FILL_NUM + _NL_NOUN + _NL_NOUN_TAIL
+    + r"|(?:(?:don'?t|dont|do\s+not|never)\s+(?:limit|cap)|(?:stop|quit)\s+(?:limiting|capping))"
+    + _NL_VERB_TAIL
+    + r"|no(?:\s+more)?\s+(?:(?:charge|charging|battery)\s+)?" + _NL_NOUN + _NL_NOUN_TAIL
+    + r"|i\s+(?:don'?t|dont|do\s+not)\s+want\s+(?:a\s+|any\s+|the\s+)?"
+      r"(?:(?:charge|charging|battery)\s+)?" + _NL_NOUN + _NL_NOUN_TAIL
+    + r"|" + _NL_FILL + _NL_NOUN + r"\s+off"
+    + r"|unlimit(?:ed)?(?:\s+charging)?"
+    + r"|(?:let\s+it\s+)?charge(?:\s+it)?\s+(?:all\s+the\s+way|to\s+full|fully)"
+    + r"|(?:a\s+)?full\s+charge|fully\s+charge(?:\s+it)?"
+    + r")")
+# One mode, named on its own or after a plain set verb.
+_CM_SET_VERB = (
+    r"(?:(?:set|setting|switch|switching|change|changing|put|putting|go|going|"
+    r"move|moving)\s+(?:it\s+|the\s+charge\s+mode\s+|charge\s+mode\s+|"
+    r"the\s+charging\s+mode\s+|charging\s+mode\s+|the\s+charging\s+|charging\s+|"
+    r"the\s+battery\s+|the\s+bios\s+)?(?:back\s+)?(?:to\s+|into\s+|on\s+|over\s+to\s+)?"
+    r"|(?:use|using|enable|enabling|activate|activating|turn\s+on|turning\s+on|"
+    r"switch\s+on|pick|choose|select)\s+)")
+# At most one of each, in order ("express", "express charging", "express
+# charge mode"): a repeating tail whose words overlap ("charge mode" = "charge"
+# + "mode") backtracks exponentially on a speech-to-text repetition loop.
+_CM_TAIL = r"(?:\s+(?:charging|charge))?(?:\s+(?:mode|setting))?"
+# "keep it under / below N" (a ceiling, checked apart from "keep it at N").
+_CHARGE_UNDER_RE = re.compile(
+    r"(?:keep|hold)\s+(?:it|the\s+battery|the\s+charge|charging)\s+(?:under|below)\s+"
+    + _N + _PCT + _LIM_TAIL)
+_CM_WORDS = (
+    ("Standard", r"standard|normal|regular"),
+    ("Adaptive", r"adaptive"),
+    ("Express", r"express|fast|rapid|quick"),
+    ("PrimAcUse", r"primarily\s+(?:ac|a\s+c)(?:\s+use)?|primacuse|prim\s+ac\s+use|"
+                  r"(?:primarily|mostly)\s+plugged\s+in|ac\s+use"),
+    ("Custom", r"custom"),
+)
+_CM_SHAPES = tuple(
+    (mode, re.compile(r"(?:" + _CM_SET_VERB + r")?(?:the\s+)?(?:" + words + r")" + _CM_TAIL))
+    for mode, words in _CM_WORDS)
+# Words that name what he does NOT want (only to word the question back).
+_CHARGE_NEGATION_RE = re.compile(
+    r"\b(?:off|disable\w*|deactivate\w*|stop\w*|end|leave|quit\w*|exit\w*|"
+    r"kill\w*|cancel\w*|abort\w*|remove\w*|undo|revert|drop|ditch|pause|"
+    r"don'?t|dont|do\s+not|doesn'?t|not|never|no|nope|no\s+more|get\s+rid\s+of|"
+    r"instead\s+of|rather\s+than|other\s+than|except|without|besides|"
+    r"anything\s+but|done\s+with|enough)\b"
+    r"|\b(?:get|take|come|switch|move|go)\s+(?:me\s+|it\s+)?out\s+of\b"
+    r"|\b(?:turn|switch|shut)\s+(?:\w+\s+){0,3}?of\b"
+    r"|\b(?:above|at\s+least|no\s+less\s+than|over)\s+\d")
+_CHARGE_ASK_INSTEAD = (
+    "Instead of which, sir - standard, adaptive, express or primarily AC? "
+    "I'll leave the charge mode as it is until you say.")
+_CHARGE_ASK_LIMIT = (
+    "Just so I don't get it backwards, sir - say 'limit charging to' and the "
+    "number you want, or 'no charge limit', and I'll set exactly that. I've "
+    "left the charge mode as it is.")
+_CHARGE_ASK_ONE = (
+    "Which one, sir - standard, adaptive, express, primarily AC, or a limit "
+    "such as 'limit charging to 80'? I've left the charge mode as it is.")
 
 
-# A negation that governs the LIMIT itself ("turn off the charge limit",
-# "don't limit charging", "no limit", "take the cap off") - unlike one
-# elsewhere in the sentence ("limit charging to 80, not 100").
-_LIMIT_NEGATED_RE = re.compile(
-    r"\b(?:don'?t|do\s+not|never|no|cancel|remove|disable\w*|deactivate\w*|"
-    r"get\s+rid\s+of|(?:turn|switch|take)\s+off)\s+(?:\w+\s+){0,3}?"
-    r"(?:limit\w*|cap\w*)\b"
-    r"|\b(?:limit\w*|cap)\b(?:\s+\w+){0,3}?\s+off\b")
+def _charge_set(mode, start=None, stop=None, limit=False):
+    return {"op": "set", "mode": mode, "start": start, "stop": stop, "limit": limit}
+
+
+def _charge_limit(stop):
+    """A charge limit of ``stop`` percent; exactly 100 is no limit at all
+    (Standard). Anything else - 101 or more included - stays Custom so
+    plan_charge_change checks it against the bounds the BIOS reports."""
+    if stop == 100:
+        return _charge_set("Standard")
+    return _charge_set("Custom", None, stop, True)
 
 
 def parse_charge_request(arg):
     """{"op": "status"} / {"op": "set", "mode": M, "start": s|None,
     "stop": t|None, "limit": bool} / {"op": "error", "text": line}.
-    A question ("how fast is it charging", "is express on?") is status; a
-    negated mode ("turn off express charging") is a question back, never a
-    set of the mode it names - except "turn off the limit", which is a plain
-    ask for no limit (Standard)."""
-    t = str(arg or "").strip().lower().replace("%", " ")
-    if (not t or _is_question(t)
-            or re.fullmatch(r"(status|what|which|current|check|read)\b.*", t)):
+    A change only for a whole request on the allow-list: a no-limit request
+    (Standard), a limit or ceiling with one number, a range with two, or one
+    mode named on its own or after a plain set verb. A question is status;
+    anything else - "stop express charging", "keep it above 80", "80
+    actually 90", "i'm mostly on battery" - is asked back, never a set."""
+    t = _norm(arg)
+    if (not t or _is_question(arg)
+            or re.fullmatch(r"(?:status|what|which|current|check|read|tell\s+me|"
+                            r"show\s+me)\b.*", t)):
         return {"op": "status"}
-    if _negated_charge(t):
-        names_mode = re.search(r"\b(express|fast|quick|rapid|adaptive|standard|"
-                               r"primacuse|primarily|custom)\b", t)
-        if not names_mode and _LIMIT_NEGATED_RE.search(t):
-            # "turn off the charge limit", "don't limit charging", "no limit"
-            return {"op": "set", "mode": "Standard", "start": None, "stop": None,
-                    "limit": False}
-        if names_mode or not (re.search(r"\b\d{2,3}\b", t) and re.search(
-                r"\b(limit\w*|cap|stop|max\w*|only|up|between|from)\b", t)):
-            return {"op": "error", "text": (
-                "Instead of which, sir - standard, adaptive, express or primarily AC? "
-                "I'll leave the charge mode as it is until you say.")}
-        # The negation governs something else ("limit charging to 80, not
-        # 100", "cap it at 80 so it does not hit 100"): parse the numbers.
-    m = re.search(r"(\d{2,3})\s*(?:-|to|and|through|until)\s*(\d{2,3})", t)
-    if m and re.search(r"\b(custom|between|from|start|charge)\b|-", t):
-        return {"op": "set", "mode": "Custom", "start": int(m.group(1)),
-                "stop": int(m.group(2)), "limit": False}
-    m = (re.search(r"\b(?:limit|cap|stop|max(?:imum)?|only|up)\b\D{0,24}(\d{2,3})", t)
-         or re.fullmatch(r"\s*(\d{2,3})\s*(?:percent)?\s*", t))
+    core = _core(arg)
+    if core == _NEVER:
+        return {"op": "error",
+                "text": _CHARGE_ASK_LIMIT if re.search(r"\d", t) else _CHARGE_ASK_ONE}
+    if _NO_LIMIT_RE.fullmatch(core):
+        return _charge_set("Standard")
+    m = _CEILING_RE.fullmatch(core)
     if m:
-        return {"op": "set", "mode": "Custom", "start": None,
-                "stop": int(m.group(1)), "limit": True}
-    if re.search(r"\b(no limit|remove|unlimit\w*|full|standard|normal)\b", t):
-        return {"op": "set", "mode": "Standard", "start": None, "stop": None, "limit": False}
-    if re.search(r"\badaptive\b", t):
-        return {"op": "set", "mode": "Adaptive", "start": None, "stop": None, "limit": False}
-    if re.search(r"\b(express|fast|quick|rapid)\b", t):
-        return {"op": "set", "mode": "Express", "start": None, "stop": None, "limit": False}
-    if re.search(r"\b(primacuse|primarily|mostly|plugged|ac use|desk)\b", t):
-        return {"op": "set", "mode": "PrimAcUse", "start": None, "stop": None, "limit": False}
-    if re.search(r"\bcustom\b", t):
-        return {"op": "set", "mode": "Custom", "start": None, "stop": None, "limit": False}
+        return _charge_limit(int(next(g for g in m.groups() if g)))
+    m = _LIMIT_CHANGE_RE.fullmatch(core)
+    if m:
+        return _charge_limit(int(m.group(2)))
+    m = _LIMIT_CHANGE_NEW_FIRST_RE.fullmatch(core)
+    if m:
+        return _charge_limit(int(m.group(1)))
+    m = _CHARGE_UNDER_RE.fullmatch(core)
+    if m:
+        # "keep it under 80" caps at 80; "under 100" asks for SOME limit
+        # below 100 - never Standard, which would charge to 100.
+        n = int(m.group(1))
+        return (_charge_limit(n) if n < 100
+                else {"op": "error", "text": _CHARGE_ASK_LIMIT})
+    for rx in _CHARGE_LIMIT_SHAPES:
+        m = rx.fullmatch(core)
+        if m:
+            return _charge_limit(int(m.group(1)))
+    pair = None
+    for rx in _CHARGE_RANGE_SHAPES:
+        m = rx.fullmatch(core)
+        if m:
+            pair = (int(m.group(1)), int(m.group(2)))
+            break
+    if pair is None:
+        m = _CHARGE_RANGE_REVERSED_RE.fullmatch(core)
+        if m:
+            pair = (int(m.group(2)), int(m.group(1)))
+    if pair is not None:
+        if pair[0] >= pair[1]:
+            return {"op": "error", "text": _CHARGE_ASK_ONE}
+        return _charge_set("Custom", pair[0], pair[1])
+    for mode, rx in _CM_SHAPES:
+        if rx.fullmatch(core):
+            return _charge_set(mode)
+    has_num = bool(re.search(r"\d", t))
+    if _CHARGE_NEGATION_RE.search(t):
+        return {"op": "error", "text": _CHARGE_ASK_LIMIT if has_num else _CHARGE_ASK_INSTEAD}
+    if has_num:
+        return {"op": "error", "text": _CHARGE_ASK_ONE}
     return {"op": "error", "text": (
         "Which charge mode, sir - standard, adaptive, express, primarily AC, or "
         "a limit such as 'limit charging to 80'?")}
