@@ -2089,6 +2089,27 @@ class AllowListTests(_Base):
         self.assertFalse([c for c in self.fake.calls if c[0] in (
             "broker_run", "set_active_scheme", "set_overlay")], self.fake.calls)
 
+    def test_whitespace_padding_never_hides_a_correction(self):
+        # Round 8: the cut came BEFORE the whitespace collapse, so 1,600
+        # spaces pushed "- no, wait, leave it off" out of sight.
+        self.assertIn(self.mod._parse_onoff("turn it on" + " " * 1600 + "- no, wait, leave it off"),
+                      ("", "status"))
+        self.assertNotEqual(self.mod.parse_charge_request(
+            "limit it to 80" + "\n" * 1600 + "actually no, 90")["op"], "set")
+        self.assertNotEqual(self.mod.parse_charge_request(
+            "limit it to 80" + "　" * 1700 + ", no")["op"], "set")
+        self.assertEqual(self.mod._parse_mode("performance" + " " * 25000 + ", no"), "")
+        self.fake.dell = _dell("Custom", 50, 80)
+        self.mod.charge_mode("limit it to 80" + "\n" * 1600 + "actually no, 90")
+        self.assertFalse([c for c in self.fake.calls if c[0] == "broker_run"], self.fake.calls)
+
+    def test_keep_charging_at_n_is_asked_back(self):
+        # "keep charging at 90" may mean "don't stop at 90" - never a cap.
+        p = self.mod.parse_charge_request
+        self.assertNotEqual(p("keep charging at 90")["op"], "set")
+        self.assertEqual(p("hold charging at 90")["stop"], 90)
+        self.assertEqual(p("keep it at 90")["stop"], 90)
+
     def test_no_shape_backtracks_on_a_repetition_loop(self):
         # Round 6: an overlapping repeated tail ("charge mode" = "charge" +
         # "mode") doubled the time per repeat - minutes at 394 chars.

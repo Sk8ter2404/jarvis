@@ -1735,6 +1735,7 @@ def _plan_name(guid):
 # Every apostrophe look-alike speech-to-text or an LLM may emit.
 _APOSTROPHES_RE = re.compile("[‘’‚‛ʻʼʽ`´′＇]")
 _NORM_MAX = 400          # longer arguments are cut: no pattern ever sees more
+_RAW_MAX = 20000         # a longer raw argument is never a plain command
 
 # Wake word, filler and politeness that can lead a copied utterance.
 _LEAD_FILLER_RE = re.compile(
@@ -1754,9 +1755,10 @@ def _norm(t):
     or filler ('hey jarvis', 'um', 'so', 'please') removed. Never raises."""
     if not isinstance(t, str):
         t = "" if t is None else str(t)
-    # Whitespace collapsed BEFORE the cap, so padding can never push the
-    # end of a request ("... actually 90") past the cut.
-    s = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", t[:_NORM_MAX * 4]))
+    # Whitespace is collapsed over the WHOLE argument before any cut, so
+    # padding can never push the end of a request ("... actually 90") past it.
+    s = re.sub(r"\s+", " ", t[:_RAW_MAX])
+    s = re.sub(r"\s+", " ", unicodedata.normalize("NFKC", s[:_NORM_MAX * 4]))
     s = s.strip()[:_NORM_MAX].lower()
     s = _APOSTROPHES_RE.sub("'", s)
     s = re.sub(r"(?<=\d)\s*[-‐-―]\s*(?=\d)", " to ", s)
@@ -1812,7 +1814,10 @@ def _clean(t):
     round / square / curly bracket made a space. Never raises."""
     if not isinstance(t, str):
         t = "" if t is None else str(t)
-    s = unicodedata.normalize("NFKC", t[:_NORM_MAX * 4]).lower()
+    # Whitespace collapsed over the whole argument BEFORE the cut (round 8:
+    # 1,600 spaces pushed "- no, wait, leave it off" past it).
+    s = re.sub(r"\s+", " ", t[:_RAW_MAX])
+    s = unicodedata.normalize("NFKC", s[:_NORM_MAX * 4]).lower()
     s = _APOSTROPHES_RE.sub("'", s)
     s = re.sub(r"'(?![a-z])|(?<![a-z])'|[\"()\[\]{}\u00ab\u00bb\u201c\u201d\u201e]", " ", s)
     return re.sub(r"\s+", " ", s).strip()
@@ -1824,6 +1829,8 @@ def _core(t):
     than one clause, any character outside the plain set, a question mark,
     or more than _NORM_MAX characters after NFKC gives _NEVER: never a
     write."""
+    if isinstance(t, str) and len(t) > _RAW_MAX:
+        return _NEVER
     s = _clean(t)
     if len(s) > _NORM_MAX:
         return _NEVER
@@ -2439,7 +2446,9 @@ _CHARGE_LIMIT_SHAPES = tuple(re.compile(p + _PCT + _LIM_TAIL) for p in (
     r"\s+(?:to|till|until)\s+" + _N,
     r"(?:(?:make|have|let)\s+it\s+|it\s+to\s+|set\s+it\s+(?:so\s+(?:that\s+)?)?(?:it\s+)?)?"
     r"stops?(?:\s+it)?(?:\s+charging)?\s+at\s+" + _N,
-    r"(?:keep|hold)\s+(?:it|the\s+battery|the\s+charge|charging)\s+at\s+" + _N,
+    # Not "keep charging at 90": that may mean "don't stop at 90".
+    r"(?:keep\s+(?:it|the\s+battery|the\s+charge)|"
+    r"hold\s+(?:it|the\s+battery|the\s+charge|charging))\s+at\s+" + _N,
     r"set\s+it\s+(?:to|at)\s+" + _N,
     _N,
 ))
