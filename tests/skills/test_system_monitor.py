@@ -333,8 +333,14 @@ class SystemMonitorTopProcessTests(unittest.TestCase):
         # info has no name falls back to "pid <n>".
         NoSuch = type("NoSuchProcess", (Exception,), {})
         Denied = type("AccessDenied", (Exception,), {})
+        # Fake pids are never this interpreter's own: _top_processes names
+        # the process with os.getpid() "__jarvis__", and a fresh Linux
+        # container's test process can itself be pid 7 (CI read
+        # ['__jarvis__', 'pid 999'] with no "ok.exe").
+        own = os.getpid()
+        free_pid, noname_pid = own + 1007, own + 1999
 
-        def _proc(name, warmup_exc=None, rated_exc=None, cpu=0.0, pid=7):
+        def _proc(name, warmup_exc=None, rated_exc=None, cpu=0.0, pid=free_pid):
             p = mock.MagicMock()
             p.pid = pid
             p.info = {"name": name}
@@ -347,7 +353,7 @@ class SystemMonitorTopProcessTests(unittest.TestCase):
         gone_warmup = _proc("ghost.exe", warmup_exc=NoSuch())
         gone_rated = _proc("dying.exe", rated_exc=Denied())
         survivor = _proc("ok.exe", cpu=42.0)
-        noname = _proc(None, cpu=5.0, pid=999)   # name None → "pid 999"
+        noname = _proc(None, cpu=5.0, pid=noname_pid)   # name None → "pid <n>"
         fake = mock.MagicMock()
         fake.process_iter.return_value = [gone_warmup, gone_rated, survivor, noname]
         fake.NoSuchProcess = NoSuch
@@ -358,7 +364,8 @@ class SystemMonitorTopProcessTests(unittest.TestCase):
             top = self.mod._top_processes(5)
         names = [n for n, _ in top]
         self.assertIn("ok.exe", names)
-        self.assertIn("pid 999", names)
+        self.assertIn(f"pid {noname_pid}", names)
+        self.assertNotIn(self.mod._SELF_KEY, names)
         self.assertNotIn("ghost.exe", names)
         self.assertNotIn("dying.exe", names)
 

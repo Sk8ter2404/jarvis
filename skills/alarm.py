@@ -127,8 +127,10 @@ _next_id = [1]
 _ringing: list = [None]
 _actions_ref: list = [None]
 # When set_alarm last asked "What time should it ring" (monotonic), so the
-# next bare time can be read as the answer.
-_asked_when_at: list = [0.0]
+# next bare time can be read as the answer. None = no question open. Not
+# 0.0: a fresh machine's monotonic clock starts near 0, so "now - 0.0" read
+# as a question asked moments ago for the first 90 s after boot.
+_asked_when_at: list = [None]
 
 
 # ── machine hooks (tests replace these) ─────────────────────────────────
@@ -1161,7 +1163,10 @@ def handle_ringing(text: str):
 def asked_when_recently() -> bool:
     """True while set_alarm's own "What time should it ring" is unanswered
     and fresh: the next bare time is the answer."""
-    return 0.0 < time.monotonic() - _asked_when_at[0] < ALARM_ASKED_WHEN_S
+    at = _asked_when_at[0]
+    if at is None:
+        return False
+    return 0.0 <= time.monotonic() - at < ALARM_ASKED_WHEN_S
 
 
 def _same_ask(a: dict, at: float, label: str, kind: str) -> bool:
@@ -1194,7 +1199,7 @@ def set_alarm(args: str = "") -> str:
         # A question, with no failure word in it, so it is said as written.
         return ("What time should it ring, sir? Say 'at 7 AM' or "
                 "'in 20 minutes'.")
-    _asked_when_at[0] = 0.0
+    _asked_when_at[0] = None
     at = time.time() + secs
     with _lock:
         same = next((a for a in _alarms.values()

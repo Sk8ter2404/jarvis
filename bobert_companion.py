@@ -54832,7 +54832,11 @@ def _alarm_question_open() -> bool:
         mod = sys.modules.get("skill_alarm")
         if mod is not None and mod.asked_when_recently():
             return True
-        if time.monotonic() - _last_turn_ctx_at[0] > _ALARM_ANSWER_WINDOW_S:
+        # 0.0 = no owner turn stamped yet (a restored history is not a turn
+        # this session): closed. Not "now - 0.0", which reads as inside the
+        # window for the first two minutes after the machine boots.
+        at = float(_last_turn_ctx_at[0] or 0.0)
+        if at <= 0.0 or time.monotonic() - at > _ALARM_ANSWER_WINDOW_S:
             return False
         if len(conversation_history) < 2:
             return False

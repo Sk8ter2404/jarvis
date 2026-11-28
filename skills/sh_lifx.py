@@ -28,7 +28,9 @@ from typing import Any
 
 _DISCOVERY_TTL = 30.0
 _lock = threading.Lock()
-_state: dict[str, Any] = {"by_name": {}, "by_mac": {}, "fetched_at": 0.0}
+# fetched_at -inf = never discovered (not 0.0: a fresh machine's monotonic
+# clock starts near 0, and the empty cache read as fresh for _DISCOVERY_TTL).
+_state: dict[str, Any] = {"by_name": {}, "by_mac": {}, "fetched_at": float("-inf")}
 
 
 _DISCOVERY_TIMEOUT = 3.0

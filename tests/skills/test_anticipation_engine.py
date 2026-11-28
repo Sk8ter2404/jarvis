@@ -1083,9 +1083,20 @@ class AnticipationSchedulerLoopTests(_EngineTestBase):
         import core.arrival_quiet as aq
         import core.config as cfg
         enqueue = mock.MagicMock()
-        now = time.monotonic()
-        with self._loop_env(),              mock.patch.object(cfg, "ARRIVAL_QUIET_MINUTES", quiet_minutes),              mock.patch.object(aq, "_arrived_at", [now - arrived_ago_s]),              mock.patch.object(self.mod, "_load_state", return_value={}),              mock.patch.object(self.mod, "_try_pattern_offer",
-                               return_value="Your Monday routine, sir?"),              mock.patch.object(self.mod, "_enqueue_speech", enqueue),              mock.patch.object(self.mod, "_save_state"):
+        # arrival_quiet's clock pinned well past boot: "real monotonic - 45"
+        # is below zero on a machine up under 45 s, which arrival_quiet reads
+        # as "no arrival" (CI red on v3.0.29 on a freshly booted runner).
+        now = 100_000.0
+        with self._loop_env(), \
+             mock.patch.object(aq, "time",
+                               types.SimpleNamespace(monotonic=lambda: now)), \
+             mock.patch.object(cfg, "ARRIVAL_QUIET_MINUTES", quiet_minutes), \
+             mock.patch.object(aq, "_arrived_at", [now - arrived_ago_s]), \
+             mock.patch.object(self.mod, "_load_state", return_value={}), \
+             mock.patch.object(self.mod, "_try_pattern_offer",
+                               return_value="Your Monday routine, sir?"), \
+             mock.patch.object(self.mod, "_enqueue_speech", enqueue), \
+             mock.patch.object(self.mod, "_save_state"):
             with self.assertRaises(_StopLoop):
                 self.mod._scheduler_loop()
         return enqueue

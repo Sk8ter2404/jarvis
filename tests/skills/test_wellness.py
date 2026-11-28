@@ -37,6 +37,10 @@ class _LoopBreak(BaseException):
     the loop's own `except Exception`."""
 
 
+# The monotonic "now" _present() pins the skill's clock to.
+_NOW = 100_000.0
+
+
 def _fake_bc(*, input_age=float("inf"), voice_at=0.0, room_talk=False):
     """A bobert_companion stand-in exposing exactly what wellness reads."""
     bc = types.ModuleType("bobert_companion")
@@ -53,7 +57,18 @@ class WellnessPresenceTests(unittest.TestCase):
         self.mod, self.actions = load_skill_isolated("wellness")
 
     def _present(self, bc, *, face=None):
+        # The skill's monotonic clock pinned at _NOW, well past boot: "real
+        # monotonic - 60" is below zero on a machine up under a minute, which
+        # the skill reads as "he never spoke". Other time functions are real.
+        class _Pinned:
+            def monotonic(self):
+                return _NOW
+
+            def __getattr__(self, name):
+                return getattr(time, name)
+
         with mock.patch.dict(sys.modules, {"bobert_companion": bc}), \
+             mock.patch.object(self.mod, "time", _Pinned()), \
              mock.patch.object(self.mod, "_face_tracker_at_desk",
                                return_value=face):
             return self.mod._user_present()
@@ -66,12 +81,12 @@ class WellnessPresenceTests(unittest.TestCase):
 
     def test_user_present_via_owner_voice(self):
         self.assertTrue(self._present(
-            _fake_bc(voice_at=time.monotonic() - 60)))
+            _fake_bc(voice_at=_NOW - 60)))
 
     def test_user_absent_when_all_signals_negative(self):
         self.assertFalse(self._present(
             _fake_bc(input_age=self.mod.RECENT_INPUT_WINDOW + 1,
-                     voice_at=time.monotonic() - self.mod.RECENT_VOICE_WINDOW - 1),
+                     voice_at=_NOW - self.mod.RECENT_VOICE_WINDOW - 1),
             face=False))
 
     def test_live_19_05_injected_input_is_not_presence(self):

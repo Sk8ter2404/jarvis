@@ -264,7 +264,7 @@ class _GoveeBase(unittest.TestCase):
         self.mod._state.update(self._saved_state)
 
     def _stale_caches(self):
-        self.mod._state["lan_fetched"] = 0.0
+        self.mod._state["lan_fetched"] = float("-inf")
         self.mod._state["cloud_fetched"] = 0.0
         self.mod._state["cloud_devices"] = []
 
@@ -366,6 +366,18 @@ class GoveeRefreshLanTests(_GoveeBase):
             out2 = self.mod._refresh_lan()
         self.assertEqual(out1, found)
         self.assertEqual(out2, found)
+        scan.assert_called_once()
+
+    def test_first_scan_runs_on_a_machine_that_just_booted(self):
+        # The module's own "never scanned" seed, machine up 5 s: the empty
+        # LAN cache is not fresh. With a 0.0 seed, "5 - 0 < 60" returned {}
+        # with no scan for the first minute after boot.
+        found = {"10.0.0.7": {"ip": "10.0.0.7", "sku": "H6159"}}
+        with mock.patch.object(self.mod, "time",
+                               types.SimpleNamespace(monotonic=lambda: 5.0)), \
+             mock.patch.object(self.mod, "_lan_scan", return_value=found) as scan:
+            self.assertEqual(self.mod._refresh_lan(), found)
+            self.assertEqual(self.mod._refresh_lan(), found)   # now cached
         scan.assert_called_once()
 
 

@@ -1232,13 +1232,28 @@ class BanterSchedulerLoopTests(_BanterTestBase):
         enqueue.assert_called_once()
 
     def test_no_joke_inside_a_conversation(self):
+        # The skill's monotonic clock pinned well past boot: "real monotonic
+        # - 20" is below zero on a machine up under 20 s, which the skill
+        # reads as "no turn yet". Every other time function stays real.
+        now = 100_000.0
+
+        class _Pinned:
+            def monotonic(self):
+                return now
+
+            def __getattr__(self, name):
+                return getattr(time, name)
+
+        p = mock.patch.object(self.mod, "time", _Pinned())
+        p.start()
+        self.addCleanup(p.stop)
         bc = sys.modules["bobert_companion"]
-        bc._last_owner_turn_at = [time.monotonic() - 20.0]
+        bc._last_owner_turn_at = [now - 20.0]
         self.assertEqual(self.mod._owner_wants_quiet(), "mid-conversation")
         enqueue = mock.MagicMock()
         self._would_fire(enqueue)
         enqueue.assert_not_called()
-        bc._last_owner_turn_at = [time.monotonic()
+        bc._last_owner_turn_at = [now
                                   - self.mod.BANTER_AFTER_TURN_QUIET_S - 5.0]
         self.assertEqual(self.mod._owner_wants_quiet(), "")
         self._would_fire(enqueue)

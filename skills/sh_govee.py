@@ -68,7 +68,10 @@ _LAN_TTL_SECS   = 60.0
 _lock = threading.Lock()
 _state: dict[str, Any] = {
     "lan_devices":   {},     # ip → {model, sku}
-    "lan_fetched":   0.0,
+    # -inf = never scanned (not 0.0: a fresh machine's monotonic clock starts
+    # near 0, and the empty LAN cache read as fresh for _LAN_TTL_SECS). The
+    # cloud stamp may stay 0.0: its cache is also gated on cloud_devices.
+    "lan_fetched":   float("-inf"),
     "cloud_devices": [],     # raw cloud device dicts
     "cloud_fetched": 0.0,
 }

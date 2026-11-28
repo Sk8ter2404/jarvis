@@ -294,7 +294,7 @@ class _KasaBase(unittest.TestCase):
     def _use_kasa(self, fake):
         """Patch _kasa() to return our fake module for the duration of a test
         and force the discovery cache stale so a refresh actually runs."""
-        self.mod._state["fetched_at"] = 0.0
+        self.mod._state["fetched_at"] = float("-inf")
         p = mock.patch.object(self.mod, "_kasa", return_value=fake)
         p.start()
         self.addCleanup(p.stop)
@@ -415,7 +415,7 @@ class KasaDiscoveryTests(_KasaBase):
         self.assertIn("10.0.0.9", found)
 
     def test_discover_returns_empty_when_kasa_absent(self):
-        self.mod._state["fetched_at"] = 0.0
+        self.mod._state["fetched_at"] = float("-inf")
         with mock.patch.object(self.mod, "_kasa", return_value=None):
             self.assertEqual(self.mod._refresh_discovery(force=True), {})
 
@@ -429,6 +429,19 @@ class KasaDiscoveryTests(_KasaBase):
         mod = types.ModuleType("kasa")  # no Discover at all
         self._use_kasa(mod)
         self.assertEqual(self.mod._refresh_discovery(force=True), {})
+
+    def test_first_discovery_runs_on_a_machine_that_just_booted(self):
+        # The module's own "never discovered" seed, machine up 5 s: the
+        # empty cache is not fresh. With a 0.0 seed, "5 - 0 < 30" skipped
+        # discovery and every plug read "not found" for the first 30 s.
+        dev = FakeKasaDevice(alias="Desk Plug")
+        fake = make_fake_kasa(discover_result={"10.0.0.5": dev})
+        with mock.patch.object(self.mod, "_kasa", return_value=fake), \
+             mock.patch.object(self.mod, "time",
+                               types.SimpleNamespace(monotonic=lambda: 5.0)):
+            out = self.mod._refresh_discovery()
+        self.assertEqual(out, {"10.0.0.5": dev})
+        self.assertEqual(self.mod._state["fetched_at"], 5.0)
 
     def test_discovery_cache_hit_skips_rescan(self):
         dev = FakeKasaDevice(alias="Cached")
@@ -1094,7 +1107,7 @@ class KasaBoundedCallTests(_KasaBase):
             await asyncio.sleep(30)
 
         buf = io.StringIO()
-        self.mod._state["fetched_at"] = 0.0
+        self.mod._state["fetched_at"] = float("-inf")
         with mock.patch.object(self.mod, "_discover_async",
                                side_effect=_hang), \
              mock.patch.object(self.mod, "_DISCOVERY_TIMEOUT_SECS", 0.05), \

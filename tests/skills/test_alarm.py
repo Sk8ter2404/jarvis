@@ -16,6 +16,7 @@ import shutil
 import tempfile
 import threading
 import time
+import types
 import unittest
 from datetime import datetime
 from unittest import mock
@@ -467,6 +468,23 @@ class SetListCancelTests(_AlarmCase):
         self.assertTrue(self.mod.asked_when_recently())
         self.actions["set_alarm"]("20 minutes")
         self.assertFalse(self.mod.asked_when_recently())
+
+    def test_no_question_is_open_on_a_machine_that_just_booted(self):
+        # CI red on v3.0.29: "never asked" was the stamp 0.0, and with the
+        # machine up 5 s, "now - 0.0" sat inside ALARM_ASKED_WHEN_S, so the
+        # next bare time he said would answer a question never asked.
+        clock = [5.0]
+        with mock.patch.object(self.mod, "time", types.SimpleNamespace(
+                monotonic=lambda: clock[0], time=time.time, sleep=time.sleep)):
+            self.assertFalse(self.mod.asked_when_recently())
+            self.assertIn("What time should it ring",
+                          self.actions["set_alarm"]("loud"))
+            self.assertTrue(self.mod.asked_when_recently())
+            clock[0] = 5.0 + self.mod.ALARM_ASKED_WHEN_S + 1.0
+            self.assertFalse(self.mod.asked_when_recently())
+            clock[0] = 6.0
+            self.actions["set_alarm"]("20 minutes")
+            self.assertFalse(self.mod.asked_when_recently())
 
     def test_cancel_both_is_all_and_cancel_while_ringing_is_the_one_ringing(self):
         self.actions["set_alarm"]("20 minutes")

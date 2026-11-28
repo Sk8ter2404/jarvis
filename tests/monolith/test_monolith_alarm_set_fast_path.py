@@ -235,16 +235,50 @@ class AlarmSetFastPathTests(MonolithGlobalsTestCase):
             with self.subTest(ask=ask):
                 self._asked(ask, reply)
                 self.assertFalse(self.bc._run_alarm_set_shortcut(said))
-        # An old question is not open any more.
+        # An old question is not open any more. On a fixed clock: "real
+        # monotonic - 600" is below zero on a machine up under ten minutes,
+        # which is the never-stamped case, not an old turn.
         self._asked()
-        self.bc._last_turn_ctx_at[0] = _time.monotonic() - 600
-        self.assertFalse(self.bc._run_alarm_set_shortcut("7 am"))
+        with self._monotonic_at(100_000.0):
+            self.bc._last_turn_ctx_at[0] = 100_000.0 - 600
+            self.assertFalse(self.bc._run_alarm_set_shortcut("7 am"))
         # After the question, anything that is not just a time is the brain's.
         for said in ("never mind", "7 dollars", "I have 2 dogs", "no",
                      "the one at 7 that we talked about earlier today please"):
             with self.subTest(said=said):
                 self._asked()
                 self.assertFalse(self.bc._run_alarm_set_shortcut(said))
+        self.assertEqual(self.set_calls, [])
+
+    @contextlib.contextmanager
+    def _monotonic_at(self, now):
+        """The monolith's time.monotonic() pinned to ``now``; every other
+        time function is the real one."""
+        real = self.bc.time
+
+        class _Pinned:
+            def monotonic(self):
+                return now
+
+            def __getattr__(self, name):
+                return getattr(real, name)
+
+        with mock.patch.object(self.bc, "time", _Pinned()):
+            yield
+
+    def test_a_question_from_before_a_fresh_boot_is_not_open(self):
+        # The history ends on a when-question (restored after a restart),
+        # but no turn was stamped this session (_last_turn_ctx_at 0.0). With
+        # the machine up 5 s, "now - 0.0" sat inside _ALARM_ANSWER_WINDOW_S
+        # and the bare "7 am" became an alarm.
+        self._asked()
+        self.bc._last_turn_ctx_at[0] = 0.0
+        with self._monotonic_at(5.0):
+            self.assertFalse(self.bc._alarm_question_open())
+            self.assertFalse(self.bc._run_alarm_set_shortcut("7 am"))
+            # The same history with his turn just stamped is open.
+            self.bc._last_turn_ctx_at[0] = 4.0
+            self.assertTrue(self.bc._alarm_question_open())
         self.assertEqual(self.set_calls, [])
 
     def test_the_skills_own_question_opens_it_whatever_the_history_says(self):
@@ -291,7 +325,7 @@ class AlarmSetFastPathTests(MonolithGlobalsTestCase):
                 self.assertFalse(self.bc._run_alarm_set_shortcut(said))
         self.assertEqual(self.set_calls, [])
         # And with no question open, "set it for 7" is not an alarm.
-        self.alarm._asked_when_at[0] = 0.0
+        self.alarm._asked_when_at[0] = None
         self.assertFalse(self.bc._run_alarm_set_shortcut("set it for 7"))
 
     def test_set_heard_as_send_or_sent_along_still_sets_it(self):

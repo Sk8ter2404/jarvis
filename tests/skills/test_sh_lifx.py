@@ -117,7 +117,7 @@ class _LifxBase(unittest.TestCase):
     def _reset_state(self):
         self.mod._state["by_name"] = {}
         self.mod._state["by_mac"] = {}
-        self.mod._state["fetched_at"] = 0.0
+        self.mod._state["fetched_at"] = float("-inf")
 
 
 # ─── graceful degradation / dependency resolution ────────────────────────
@@ -226,6 +226,21 @@ class LifxRefreshTests(_LifxBase):
         disc.assert_not_called()
         self.assertEqual(out, {"cached": bulb})
 
+    def test_first_refresh_discovers_on_a_machine_that_just_booted(self):
+        # The module's own "never discovered" seed, machine up 5 s: the
+        # empty cache is not fresh. With a 0.0 seed, "5 - 0 < 30" returned
+        # {} with no discovery for the first 30 s after boot.
+        bulb = _FakeBulb(label="Desk", mac="d0:73:d5:00:00:09")
+        with mock.patch.object(self.mod, "time",
+                               types.SimpleNamespace(monotonic=lambda: 5.0)), \
+             mock.patch.object(self.mod, "_lifxlan",
+                               return_value=make_fake_lifxlan()), \
+             mock.patch.object(self.mod, "_discover_bulbs",
+                               return_value=[bulb]) as disc:
+            out = self.mod._refresh()
+        disc.assert_called_once()
+        self.assertEqual(out, {"desk": bulb})
+
     def test_refresh_builds_name_and_mac_maps(self):
         b1 = _FakeBulb(label="Kitchen", mac="D0:73:D5:00:00:01")
         b2 = _FakeBulb(label="Bedroom", mac="d0:73:d5:00:00:02")
@@ -238,7 +253,7 @@ class LifxRefreshTests(_LifxBase):
         # MAC keys are lower-cased.
         self.assertIn("d0:73:d5:00:00:01", self.mod._state["by_mac"])
         self.assertIn("d0:73:d5:00:00:02", self.mod._state["by_mac"])
-        # fetched_at advanced off the 0.0 default.
+        # fetched_at advanced off the -inf (never) default to a real stamp.
         self.assertGreater(self.mod._state["fetched_at"], 0.0)
 
     def test_refresh_skips_bulb_whose_attrs_raise(self):

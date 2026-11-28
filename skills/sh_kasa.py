@@ -54,7 +54,9 @@ _CONFIG_PATH = os.path.join(_DATA_DIR, "sh_kasa_config.json")
 
 _DISCOVERY_TTL = 30.0
 _lock = threading.Lock()
-_state: dict[str, Any] = {"by_ip": {}, "by_name": {}, "fetched_at": 0.0}
+# fetched_at -inf = never discovered (not 0.0: a fresh machine's monotonic
+# clock starts near 0, and the empty cache read as fresh for _DISCOVERY_TTL).
+_state: dict[str, Any] = {"by_ip": {}, "by_name": {}, "fetched_at": float("-inf")}
 
 
 # ── dep import ─────────────────────────────────────────────────────
