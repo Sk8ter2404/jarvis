@@ -51,7 +51,8 @@ the single source of truth; nothing is re-derived here)
   TWO HANDS   while the webcam two-hand window grab (core/hand_two_hand.py) is
               active the hand mouse stands down: it disengages, releasing any
               button, and cannot engage (the Kinect air mouse does the same).
-  NOT DONE    right click (not trivial and safe), multi-monitor spanning.
+  NOT DONE    right click (not trivial and safe). (Multi-monitor: v3.0.32
+              REACH below.)
 
 RECOGNITION RULES (2026-10-20, owner: "I don't want false triggers" - typing,
 talking with his hands, scratching his face, a classmate's hand in frame).
@@ -85,16 +86,68 @@ Every threshold is a Params field (named, commented, tunable):
     the first one from Params.from_config(camera=...). HAND_MOUSE_SIDE limits
     who may ENGAGE to one hand; HAND_MOUSE_ENGAGE_HOLD_S is engage_pinch_s.
 
+INTENT GATES (v3.0.32; live 2026-11-27/28 on the Kinect: 44 engages, ~35 of
+them the owner's hand resting on the REAL mouse, read as a still pinch). Off in
+a plain Params(), on through Params.from_config (GATE_KEYS / core/config.py):
+  G1  every frame and tick, in every phase, the real cursor is compared with
+      where the hand mouse left it (or where it was at the engage): moved by
+      more than yield_px = "you moved the mouse". A key or a real click (input
+      newer than our own latest injection, by idle_s) pauses air clicks, drags
+      and scroll for real_input_pause_s and ends a scroll; real input that
+      keeps up (real_input_letgo_s of real_input_window_s) lets go.
+  G2  the engaging pinch still closed engage_release_max_s after "engaged" is a
+      grip: cancelled before the cursor moves; that pinch cannot re-engage.
+  G3  the desk band (desk_band "log" | "on", engage_max_y / per camera): a pinch
+      low in the frame is at desk height; "log" (shipped) only logs.
+  G4  a scroll needs scroll_arm_s of following, a fist held still
+      (scroll_still_hs) for scroll_hold_s away from the frame edge
+      (scroll_edge), no real input for scroll_quiet_s, and never comes from a
+      pinch that turned straight into a fist (scroll_not_from_pinch).
+  G6  the Kinect's quiet window is at least input_quiet_kinect_s, and a pinch
+      hold refused by the quiet window or the band is retried while that pinch
+      is held (engage_retry_s).
+  click arm: no click / drag in the first click_arm_s of following.
+  T6  numbers-only lines: the engage, each episode end, each injected click /
+      press / release, each scroll end; a 'gate:' line per refusal.
+
 RETICLE: reticle() describes what the on-screen reticle (hud/
 jarvis_air_cursor.py, the Kinect air mouse's overlay) should show; the skill
 publishes it (skills/hand_tracking.py). This module never writes files.
 
-MULTI-MONITOR: the box maps to the PRIMARY monitor. To use another one set
+MULTI-MONITOR: in a plain Params() (monitor "primary") the box maps to the
+PRIMARY monitor, exactly as before v3.0.32. To use another one set
 core.config.HAND_MOUSE_SCREEN_RECT = (left, top, width, height) in virtual
 desktop pixels, e.g. (-1920, 0, 1920, 1080) for a 1080p monitor left of the
 primary. (Windows reports those through the same coordinate space SetCursorPos
 uses.) DPI: the numbers are in the same pixel space SetCursorPos takes, so a
 DPI-aware JARVIS gets physical pixels.
+
+REACH (v3.0.32, owner 2026-11-28: "stretch over all for now and we'll tune
+it"; live, every engage teleported the cursor to the primary and pinned it
+there). Through Params.from_config (REACH_KEYS / core/config.py):
+  monitor     "span" (shipped): the box maps to the box around EVERY monitor
+              (MouseOutput.monitors(), read from the OS at each engage; no
+              layout is ever written down), monitors above / below included;
+              "cursor": the monitor under the cursor at the engage; "primary":
+              exactly the behaviour before v3.0.32 (none of the below).
+              HAND_MOUSE_SCREEN_RECT set to a rect still wins ("span" = unset).
+  holes       every target is clamped to the NEAREST POINT ON A REAL MONITOR
+              (nearest_on), never into a gap between monitors, so Windows never
+              has to move the cursor itself and the real-mouse yield (G1),
+              which compares with where the hand mouse put it, cannot mistake
+              a gap for "you moved the mouse". If the OS did move it because a
+              monitor went away mid-use, the fresh list explains it (no yield).
+  no teleport start_at_cursor: the first placement after engaging is where the
+              cursor already is; that start offset bleeds off only with the
+              hand's travel (offset_bleed of it, past a short rope that tracking
+              noise never stretches) or by pushing past the edge, so the whole
+              desktop stays reachable and a still hand never drifts. What a
+              drag or a scroll leaves (the cursor stays, the hand moved) joins
+              it and fades the same way; a gap's depth never does.
+  precision   scale_deadzone: the span maps one hand movement to more pixels
+              (x3 over three monitors side by side), so the dead zone and the
+              filter's speed gain work in one-monitor units (per axis); a still
+              hand stays as still as on one monitor.
 """
 from __future__ import annotations
 
@@ -163,11 +216,152 @@ def side_setting(v) -> str:
     return {"right": "Right", "left": "Left"}.get(t, "")
 
 
+# G3: the Kinect's desk band starts this far down the box (0.72 on the live
+# box [0.25, 0.40, 0.75, 0.98]: 56 of 68 live pinch_holds were lower).
+DESK_BAND_FRACTION = 0.55
+DESK_BAND_MODES = ("off", "log", "on")
+
+# v3.0.32 intent gates: (config key, Params attribute, SHIPPED value). A plain
+# Params() keeps every gate off; Params.from_config takes the key's value and,
+# for an unset key (None) or a bad value, the shipped one here. A test pins
+# core/config.py's defaults equal to these.
+GATE_KEYS = (
+    ("HAND_MOUSE_YIELD_EVERY_FRAME", "yield_every_frame", True),
+    ("HAND_MOUSE_REAL_INPUT_PAUSE_S", "real_input_pause_s", 1.0),
+    ("HAND_MOUSE_REAL_INPUT_LETGO_S", "real_input_letgo_s", 3),
+    ("HAND_MOUSE_REAL_INPUT_WINDOW_S", "real_input_window_s", 5.0),
+    ("HAND_MOUSE_ENGAGE_RELEASE_MAX_S", "engage_release_max_s", 1.5),
+    ("HAND_MOUSE_DESK_BAND", "desk_band", "log"),
+    ("HAND_MOUSE_ENGAGE_MAX_Y", "engage_max_y", None),
+    ("HAND_MOUSE_SCROLL_ARM_S", "scroll_arm_s", 1.5),
+    ("HAND_MOUSE_SCROLL_HOLD_S", "scroll_hold_s", 0.40),
+    ("HAND_MOUSE_SCROLL_STILL_HS", "scroll_still_hs", 0.35),
+    ("HAND_MOUSE_SCROLL_EDGE", "scroll_edge", 0.08),
+    ("HAND_MOUSE_SCROLL_QUIET_S", "scroll_quiet_s", 2.0),
+    ("HAND_MOUSE_SCROLL_NOT_FROM_PINCH", "scroll_not_from_pinch", True),
+    ("HAND_MOUSE_INPUT_QUIET_KINECT_S", "input_quiet_kinect_s", 2.5),
+    ("HAND_MOUSE_ENGAGE_RETRY_S", "engage_retry_s", 1.5),
+    ("HAND_MOUSE_CLICK_ARM_S", "click_arm_s", 0.5),
+    ("HAND_MOUSE_EPISODE_LOG", "episode_log", True),
+)
+
+
+# v3.0.32 multi-monitor REACH (see the module docstring): (config key, Params
+# attribute, SHIPPED value), the same pattern as GATE_KEYS. A plain Params()
+# keeps monitor "primary" and the rest off: exactly the behaviour before.
+MONITOR_MODES = ("span", "primary", "cursor")
+REACH_KEYS = (
+    ("HAND_MOUSE_MONITOR", "monitor", "span"),
+    ("HAND_MOUSE_START_AT_CURSOR", "start_at_cursor", True),
+    ("HAND_MOUSE_OFFSET_BLEED", "offset_bleed", 0.5),
+    ("HAND_MOUSE_SCALE_DEADZONE", "scale_deadzone", True),
+)
+
+
+def _rects(rects) -> list:
+    """Valid (left, top, width, height) int tuples from ``rects``. Never raises."""
+    out = []
+    try:
+        for r in list(rects or ()):
+            try:
+                l, t, w, h = (int(v) for v in tuple(r)[:4])
+            except Exception:
+                continue
+            if w > 0 and h > 0:
+                out.append((l, t, w, h))
+    except Exception:
+        return []
+    return out
+
+
+def nearest_on(x: float, y: float, rects) -> Tuple[float, float]:
+    """The point nearest (x, y) that lies ON one of ``rects`` (monitor rects
+    (left, top, width, height); the last column / row is width - 1 /
+    height - 1, as Windows' own rcMonitor right / bottom are exclusive).
+    (x, y) itself when it is on one already, or when there are none."""
+    best, bd = (x, y), None
+    for l, t, w, h in _rects(rects):
+        cx = min(l + w - 1, max(l, x))
+        cy = min(t + h - 1, max(t, y))
+        d = (cx - x) ** 2 + (cy - y) ** 2
+        if bd is None or d < bd:
+            best, bd = (cx, cy), d
+            if d == 0:
+                break
+    return best
+
+
+def monitor_near(x: float, y: float, rects) -> Optional[Tuple[int, int, int, int]]:
+    """The rect holding (x, y), else the nearest one; None when there are none."""
+    best, bd = None, None
+    for r in _rects(rects):
+        cx, cy = nearest_on(x, y, [r])
+        d = (cx - x) ** 2 + (cy - y) ** 2
+        if bd is None or d < bd:
+            best, bd = r, d
+    return best
+
+
+def bounding_rect(rects) -> Optional[Tuple[int, int, int, int]]:
+    """(left, top, width, height) of the box around ``rects`` (None = none)."""
+    rs = _rects(rects)
+    if not rs:
+        return None
+    l = min(r[0] for r in rs)
+    t = min(r[1] for r in rs)
+    return (l, t, max(r[0] + r[2] for r in rs) - l, max(r[1] + r[3] for r in rs) - t)
+
+
+def clip_rects(rect, rects) -> list:
+    """The parts of ``rects`` inside ``rect`` (each one clipped)."""
+    out = []
+    try:
+        L, T, W, H = (int(v) for v in tuple(rect)[:4])
+    except Exception:
+        return []
+    for l, t, w, h in _rects(rects):
+        x0, y0 = max(l, L), max(t, T)
+        x1, y1 = min(l + w, L + W), min(t + h, T + H)
+        if x1 > x0 and y1 > y0:
+            out.append((x0, y0, x1 - x0, y1 - y0))
+    return out
+
+
+def _gate_value(v, shipped, choices=DESK_BAND_MODES):
+    """A config value for a GATE_KEYS / REACH_KEYS entry, coerced to the
+    shipped value's type (a word must be one of ``choices``); the shipped
+    value for None or anything unusable. Never raises."""
+    try:
+        if v is None:
+            return shipped
+        if isinstance(shipped, bool):
+            if isinstance(v, bool):
+                return v
+            if isinstance(v, str):
+                return v.strip().lower() in ("1", "true", "yes", "on", "y")
+            return bool(v)
+        if isinstance(shipped, str):
+            t = str(v).strip().lower()
+            return t if t in choices else shipped
+        if isinstance(v, bool):
+            return shipped
+        if shipped is None:            # engage_max_y: a frame fraction
+            f = float(v)
+            return f if 0.0 < f <= 1.0 else shipped
+        if isinstance(shipped, int):
+            n = int(v)
+            return n if n >= 0 else shipped
+        f = float(v)
+        return f if f >= 0 and f == f else shipped
+    except Exception:
+        return shipped
+
+
 @dataclass
 class Params:
     """Every tunable, in one place (defaults are the documented thresholds)."""
     box: Tuple[float, float, float, float] = (0.20, 0.15, 0.80, 0.75)
-    screen_rect: Optional[Tuple[int, int, int, int]] = None   # None = primary
+    screen_rect: Optional[Tuple[int, int, int, int]] = None   # None = `monitor` decides
     min_cutoff: float = 1.0        # One Euro: cutoff (Hz) for a still hand
     # 2026-10-20: 0.008 -> 0.015. Simulated at 18 fps with tracking noise this
     # cuts the follow lag by about a third (8/12/16 -> 6/8/10 px at 150/500/
@@ -289,6 +483,120 @@ class Params:
     scroll_max_rate: float = 2400.0    # wheel units/s at most (20 notches/s)
     scroll_min_step: int = 20      # smaller wheel steps are held back until they add up
     scroll_natural: bool = True    # True: the page follows the hand (hand down = wheel up)
+    # ── v3.0.32 INTENT GATES (the Kinect desk false triggers) ───────────────
+    # Live 2026-11-27/28 (a Kinect under the monitor, looking at the desk): 44
+    # engages, ~35 of them accidental. A hand resting on the REAL mouse reads
+    # as a still pinch (thumb on the flank, index on the button: their 4-7 cm
+    # gap lies along the camera axis and collapses in 2D), a curled hand on the
+    # keys or the mouse reads as a fist, and nothing checked the real mouse
+    # until the cursor had moved. Each gate below is OFF in a plain Params()
+    # (exactly the behaviour before v3.0.32); Params.from_config applies the
+    # config value, an unset key the shipped value in GATE_KEYS, so the live
+    # path (skills/hand_tracking.py) always has them on.
+    # G1 the real mouse / keyboard while engaged. yield_every_frame: compare
+    # the real cursor with where the hand mouse last put it (or where it was
+    # at the engage) on EVERY frame and tick, in every phase (ENGAGING, a
+    # scroll, a hand clamped at the box edge: _place alone never looked
+    # there); more than yield_px away = "you moved the mouse". Keys and real
+    # clicks cannot move the cursor: input that GetLastInputInfo (idle_s)
+    # dates after our own latest injection (real_input_tol_s) pauses air
+    # clicks, drags and scroll for real_input_pause_s and ends a scroll; real
+    # input in real_input_letgo_s distinct seconds of the last
+    # real_input_window_s lets go. A key does not let go at once (owner,
+    # 2026-11-28): a Ctrl-click or a key with the other hand is normal use.
+    yield_every_frame: bool = False
+    real_input_pause_s: float = 0.0
+    real_input_letgo_s: int = 0
+    real_input_window_s: float = 5.0
+    # Ours vs real: MouseOutput.injected_idle_s() stamps each of OUR inputs on
+    # the same tick clock as idle_s(), so the two differ by at most one tick
+    # step (15.6 ms) for our own input; this must stay well under a frame
+    # interval (40 ms at 25 fps), or a key between two cursor moves would hide.
+    # Known blind window: a real key or click that lands within this
+    # tolerance AFTER any of our own injections reads as ours. While the hand
+    # moves the cursor every frame that hides about half of single keys at
+    # 25 fps (a quarter at 12.5 fps); a key held or typed for longer is still
+    # seen on a later frame. It is mostly forced by the 15.6 ms tick. If a
+    # live probe shows SetCursorPos does NOT bump GetLastInputInfo, stamping
+    # only SendInput (button / wheel) would remove most of it. Under heavy
+    # load the other way round: when Windows handles our SendInput more than
+    # one tick late, our own wheel / click can read as real input (a scroll
+    # ends, air clicks pause; sustained for N - 1 s it lets go).
+    real_input_tol_s: float = 0.02
+    # G2 a grip, not a gesture: the engaging pinch still closed this long
+    # after "engaged" cancels the engage before the cursor ever moves (live:
+    # 9 engages held their "pinch" 3-48 s; a deliberate release takes
+    # 0.2-0.8 s). That hand cannot engage again until that pinch ends.
+    engage_release_max_s: float = 0.0
+    # G3 the desk band: a pinch point LOWER in the frame than engage_max_y
+    # (normalised, 1 = the bottom) is at desk height (live: median engage
+    # y 0.836). "log" only logs what it would refuse (shipped: shadow first,
+    # the threshold still needs live data), "on" refuses the engage and a new
+    # scroll start. engage_max_y None = per camera: the Kinect's is the box
+    # top + DESK_BAND_FRACTION of the box height; a webcam has none.
+    desk_band: str = "off"             # "off" | "log" | "on"
+    engage_max_y: Optional[float] = None
+    # G4 scroll only from a deliberate, settled fist: not within scroll_arm_s
+    # of following starting; the fist held still within scroll_still_hs hand
+    # sizes for scroll_hold_s; its palm not within scroll_edge of the frame
+    # edge (the live flicker sat at y 0.95); no real input within
+    # scroll_quiet_s; and (scroll_not_from_pinch) a pinch that turns straight
+    # into a fist never scrolls until the hand opens once.
+    scroll_arm_s: float = 0.0
+    scroll_still_hs: float = 0.0
+    scroll_edge: float = 0.0
+    scroll_quiet_s: float = 0.0
+    scroll_not_from_pinch: bool = False
+    # G6 on the Kinect the engage quiet window is at least input_quiet_kinect_s
+    # (None = input_quiet_s for every camera), and a pinch_hold refused by the
+    # quiet window or the desk band is RETRIED on every frame of that same
+    # pinch for engage_retry_s (pinch_hold is one-shot: a refusal used to
+    # waste the pinch).
+    input_quiet_kinect_s: Optional[float] = None
+    engage_retry_s: float = 0.0
+    # click arm: no air click or drag in the first click_arm_s after following
+    # starts (a pinch begun then never clicks).
+    click_arm_s: float = 0.0
+    # T6: numbers-only log lines - the engage's pinch x / y, size, score,
+    # label and idle; one line per episode end; one per injected click /
+    # press / release; one per scroll end with its wheel total.
+    episode_log: bool = False
+    # ── v3.0.32 multi-monitor REACH (module docstring; REACH_KEYS) ──────────
+    # monitor: what the box maps to when screen_rect is None. "primary" (a
+    # plain Params(); exactly the behaviour before v3.0.32: the primary, the
+    # first move jumps to where the hand points, no monitor list) | "span"
+    # (shipped: the box around every monitor the OS reports at the engage,
+    # holes clamped to the nearest real monitor) | "cursor" (the monitor
+    # under the cursor at the engage). A later mode plugs in here.
+    monitor: str = "primary"
+    # start_at_cursor: (not "primary") the first placement after engaging is
+    # where the cursor already is, not where the hand maps (live: 37 of 44
+    # episodes yanked the cursor to the primary). The difference is a start
+    # offset that bleeds off by offset_bleed (0-1) of the hand's travel (so
+    # the cursor moves at 0.5-1.5x the hand while it does) and whenever the
+    # hand pushes past the mapped area's edge: the whole desktop stays
+    # reachable. The travel is measured on a rope 2 dead zones long per axis,
+    # so tracking noise on a still hand never bleeds it: no drift.
+    # In every mode but "primary" the difference a drag or a scroll leaves
+    # (the cursor stays while the hand moves) joins that offset and fades the
+    # same way (offset_bleed applies to it whatever start_at_cursor is).
+    start_at_cursor: bool = False
+    offset_bleed: float = 0.5
+    # scale_deadzone: (not "primary") the span maps the same hand motion to
+    # more pixels (live box: 216 -> 648 px per hand size in x over three
+    # monitors side by side), so a still hand's tracking noise would pass the
+    # 8 px dead zone (sim: 0 -> 61 moves in 6 s at 0.02 hand sizes of noise).
+    # The dead zone and the One Euro speed gain (beta) are taken per axis in
+    # units of the monitor under the cursor: mapped size / that monitor's
+    # size (never below 1), so still-hand jitter stays what it was on one
+    # monitor. Aim is in hand-space the same; on screen a step is that much
+    # bigger (an absolute span cannot do better: relative mode is later).
+    # With it, a hand pushed past the mapped area's edge also puts that axis
+    # exactly ON the edge (the bigger dead zone would leave it short).
+    # The edge is reached at once (the filter is restarted on it, not left to
+    # crawl there for 1.4-1.7 s), and a target the hole clamp moved onto a
+    # monitor's edge beside a gap is pinned there too.
+    scale_deadzone: bool = False
     # ── camera + engage hand (v3.0.29, the Kinect as the main camera) ───────
     # side: only this hand may ENGAGE ("" = either). HAND_MOUSE_SIDE.
     # "Right" / "Left" are the TRACKER's handedness labels, compared as sent;
@@ -343,6 +651,28 @@ class Params:
     def limits_text(self) -> str:
         return (f"{self.camera}: hand size {self.min_size_on:g}/{self.min_size_off:g}, "
                 f"score {self.min_score_on:g}/{self.min_score_off:g}")
+
+    def band_max_y(self) -> Optional[float]:
+        """G3: the lowest pinch-point y (normalised, 1 = the frame bottom) that
+        is not at desk height, or None (no band: a webcam with engage_max_y
+        unset). Never raises."""
+        try:
+            if self.engage_max_y is not None:
+                return float(self.engage_max_y)
+            if self.camera == "kinect":
+                x0, y0, x1, y1 = self.box
+                return y0 + DESK_BAND_FRACTION * (y1 - y0)
+        except Exception:
+            pass
+        return None
+
+    def quiet_s(self) -> float:
+        """G6: the engage quiet window for the current camera (the Kinect's
+        is at least input_quiet_kinect_s)."""
+        q = self.input_quiet_s
+        if self.camera == "kinect" and self.input_quiet_kinect_s is not None:
+            q = max(q, self.input_quiet_kinect_s)
+        return q
 
     @classmethod
     def from_config(cls, get: Callable[[str, object], object],
@@ -401,11 +731,32 @@ class Params:
         except Exception:
             pass
         rect = get("HAND_MOUSE_SCREEN_RECT", None)
+        span_word = False
         try:
-            if rect is not None and len(rect) == 4 and int(rect[2]) > 0 and int(rect[3]) > 0:
+            if isinstance(rect, str):
+                span_word = rect.strip().lower() == "span"   # = unset, and span
+            elif rect is not None and len(rect) == 4 and int(rect[2]) > 0 and int(rect[3]) > 0:
                 p.screen_rect = tuple(int(v) for v in rect)
         except Exception:
             pass
+        # v3.0.32 intent gates: the config value, else the shipped one
+        for key, attr, shipped in GATE_KEYS:
+            try:
+                v = get(key, None)
+            except Exception:
+                v = None
+            setattr(p, attr, _gate_value(v, shipped))
+        # v3.0.32 multi-monitor reach: the same, HAND_MOUSE_MONITOR one of
+        # MONITOR_MODES; HAND_MOUSE_SCREEN_RECT "span" means span
+        for key, attr, shipped in REACH_KEYS:
+            try:
+                v = get(key, None)
+            except Exception:
+                v = None
+            setattr(p, attr, _gate_value(v, shipped, MONITOR_MODES))
+        p.offset_bleed = min(1.0, p.offset_bleed)
+        if span_word:
+            p.monitor = "span"
         return p
 
 
@@ -438,10 +789,32 @@ class MouseOutput:
         (None = unknown). Engaging is refused right after real input."""
         return None
 
+    def injected_idle_s(self) -> Optional[float]:
+        """v3.0.32: seconds since THIS output's own latest move / button /
+        wheel, on the same clock as idle_s() (None = unknown: the hand mouse
+        then uses the frame time of its own last injection). Input newer than
+        that is real (a key, a real click)."""
+        return None
+
+    def monitors(self) -> Optional[list]:
+        """v3.0.32: every monitor as (left, top, width, height) in the same
+        virtual-desktop pixels move() takes, read from the OS now (None =
+        unknown: the hand mouse then uses screen_rect() alone)."""
+        return None
+
 
 class WindowsMouse(MouseOutput):
     """ctypes SetCursorPos / GetCursorPos / SendInput. Constructing it touches
-    nothing; each call does one OS call. Windows only."""
+    nothing; each call does one OS call. Windows only.
+
+    v3.0.32: every cursor / monitor call (SetCursorPos, GetCursorPos,
+    GetSystemMetrics, EnumDisplayMonitors) runs inside a per-monitor-aware V2
+    THREAD DPI context (SetThreadDpiAwarenessContext, restored right after),
+    so all of them speak physical pixels whatever the process awareness is
+    (mss flips it at its first screenshot) and on scaled monitors too. On a
+    Windows without that call they run as before."""
+
+    _DPI_PMV2 = -4        # DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
 
     _LEFTDOWN = 0x0002
     _LEFTUP = 0x0004
@@ -470,17 +843,68 @@ class WindowsMouse(MouseOutput):
 
         self._MOUSEINPUT, self._INPUT = MOUSEINPUT, INPUT
         self._pt = wintypes.POINT
+        self._inj_tick: Optional[int] = None    # GetTickCount after our latest input
+        # A private prototype (pointer-sized handle in and out), so the
+        # shared user32 function's argtypes are never changed for others.
+        self._dpi_fn = None
+        try:
+            proto = ctypes.WINFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p)
+            self._dpi_fn = proto(("SetThreadDpiAwarenessContext", self._user32))
+        except Exception:
+            self._dpi_fn = None                 # older Windows: no thread context
+
+    def _dpi_call(self, fn, *args):
+        """fn(*args) inside the per-monitor-aware V2 thread DPI context, the
+        thread's previous context restored after. Without the call (older
+        Windows, or a test double) just fn(*args)."""
+        dpi = getattr(self, "_dpi_fn", None)
+        old = None
+        if dpi is not None:
+            try:
+                old = dpi(self._DPI_PMV2)
+            except Exception:
+                old = None
+        try:
+            return fn(*args)
+        finally:
+            if dpi is not None and old:
+                try:
+                    dpi(old)
+                except Exception:
+                    pass
+
+    def _tick(self) -> int:
+        return self._ct.windll.kernel32.GetTickCount() & 0xFFFFFFFF
+
+    def _stamp(self) -> None:
+        try:
+            self._inj_tick = self._tick()
+        except Exception:
+            pass
+
+    def injected_idle_s(self) -> Optional[float]:
+        # Same tick clock as GetLastInputInfo's dwTime: our own input reads
+        # at most one 15.6 ms step apart from it.
+        if self._inj_tick is None:
+            return None
+        try:
+            return ((self._tick() - self._inj_tick) & 0xFFFFFFFF) / 1000.0
+        except Exception:
+            return None
 
     def move(self, x: int, y: int) -> None:
-        self._user32.SetCursorPos(int(x), int(y))
+        self._dpi_call(self._user32.SetCursorPos, int(x), int(y))
+        self._stamp()
 
     def button(self, down: bool) -> None:
         flag = self._LEFTDOWN if down else self._LEFTUP
         self._send(flag, 0)
+        self._stamp()
 
     def wheel(self, delta: int) -> None:
         # mouseData is a DWORD carrying a SIGNED wheel amount.
         self._send(self._WHEEL, int(delta) & 0xFFFFFFFF)
+        self._stamp()
 
     def _send(self, flag: int, data: int) -> None:
         inp = self._INPUT(type=0, u=self._INPUT._fields_[1][1](
@@ -501,13 +925,42 @@ class WindowsMouse(MouseOutput):
 
     def position(self) -> Optional[Tuple[int, int]]:
         pt = self._pt()
-        if self._user32.GetCursorPos(self._ct.byref(pt)):
+        if self._dpi_call(self._user32.GetCursorPos, self._ct.byref(pt)):
             return int(pt.x), int(pt.y)
         return None
 
     def screen_rect(self) -> Tuple[int, int, int, int]:
-        return (0, 0, int(self._user32.GetSystemMetrics(0)),
-                int(self._user32.GetSystemMetrics(1)))
+        return self._dpi_call(lambda: (0, 0, int(self._user32.GetSystemMetrics(0)),
+                                       int(self._user32.GetSystemMetrics(1))))
+
+    def monitors(self) -> Optional[list]:
+        try:
+            return self._dpi_call(self._enum_monitors)
+        except Exception:
+            return None
+
+    def _enum_monitors(self) -> Optional[list]:
+        """EnumDisplayMonitors with no DC: each callback's rect is that
+        monitor's rcMonitor in virtual-desktop pixels (right / bottom
+        exclusive). Read-only."""
+        ct = self._ct
+        from ctypes import wintypes
+        found = []
+        proto = ct.WINFUNCTYPE(ct.c_int, ct.c_void_p, ct.c_void_p,
+                               ct.POINTER(wintypes.RECT), ct.c_void_p)
+
+        def _cb(_hmon, _hdc, rc, _lp):
+            try:
+                r = rc.contents
+                found.append((int(r.left), int(r.top), int(r.right - r.left),
+                              int(r.bottom - r.top)))
+            except Exception:
+                pass
+            return 1
+        cb = proto(_cb)
+        if not self._user32.EnumDisplayMonitors(None, None, cb, None):
+            return None
+        return _rects(found) or None
 
 
 # ── the One Euro filter ───────────────────────────────────────────────────
@@ -953,6 +1406,13 @@ class HandMouse:
         self.contested = 0             # frames where a hand in the owner's gate was another's
         self._last_block_log = -1e9
         self._quiet_until = -1e9       # no engage before this (after "you moved the mouse")
+        # v3.0.32 intent gates (live in IDLE, so not part of a run):
+        self.grips_cancelled = 0       # G2 engages cancelled (the pinch was a grip)
+        self.real_yields = 0           # G1 let-goes (real cursor moved / real input kept up)
+        self.gate_lines = 0            # 'gate:' lines logged
+        self._grip_block = None        # G2: (track, pinch start) that may not re-engage
+        self._pending = None           # G6: a refused pinch_hold being retried
+        self._clock_t = 0.0            # the latest time any input came in
         self._reset_run()
 
     # ── lifecycle ────────────────────────────────────────────────────────
@@ -963,6 +1423,8 @@ class HandMouse:
                 self._hands = {}
                 self._tracks = {}
                 self._frame_at = None
+                self._pending = None
+                self._grip_block = None
             self.enabled = bool(on)
 
     def _reset_run(self) -> None:
@@ -1009,6 +1471,33 @@ class HandMouse:
         self._scroll_hs = 0.0
         self._scroll_sent = 0.0         # wheel units sent this scroll (signed)
         self._scroll_t: Optional[float] = None
+        # v3.0.32 intent gates, per run
+        self._engaged_t = 0.0            # when "engaged" came
+        self._follow_t: Optional[float] = None   # when following began (ENGAGED)
+        self._inj_t = -1e9               # our own latest injection (move / button / wheel)
+        self._real_last = -1e9           # the latest unexplained real input (its time)
+        self._pause_until = -1e9         # G1: no air click / drag / scroll before this
+        self._real_marks: deque = deque()    # times of unexplained real input
+        self._prev_state = "pinch"       # G4: the confirmed state on the previous frame
+        self._from_pinch = False         # G4: this fist came straight from a pinch
+        self._spent = None               # a pinch (its start) that may no longer click
+        self._pinch_since = None         # the start of the pinch held in PENDING
+        self._palm_hist: deque = deque()     # G4: (t, x, y) of the owner's palm, 2 s
+        self._gates_said: set = set()    # gate lines logged this run (once each)
+        self._ep: dict = {}              # T6: the engage's numbers
+        self._ep_clicks = 0
+        self._ep_drags = 0
+        self._ep_scrolls = 0
+        self._ep_wheel = 0
+        self._ep_travel = 0.0
+        self._scroll_steps = 0
+        # v3.0.32 multi-monitor reach, per run (set by _setup_reach)
+        self._legacy = True              # "primary": exactly the behaviour before
+        self._mons_all: Optional[list] = None    # the OS's monitors at the engage
+        self._mons: Optional[list] = None        # ...those inside _rect: the clamp pieces
+        self._gain = (1.0, 1.0)          # mapped size / one monitor, per axis (>= 1)
+        self._seed = (0.0, 0.0)          # the no-teleport start offset (bleeds off)
+        self._bleed_ref: Optional[Tuple[float, float]] = None   # ...its travel rope's end
 
     def engaged(self) -> bool:
         return self.phase != IDLE
@@ -1023,7 +1512,9 @@ class HandMouse:
                     "clicks": self.clicks, "engagements": self.engagements,
                     "scrolls": self.scrolls, "stale_dropped": self.stale_dropped,
                     "relabels": self.relabels, "jumps": self.jumps,
-                    "reverts": self.reverts, "contested": self.contested}
+                    "reverts": self.reverts, "contested": self.contested,
+                    "grips_cancelled": self.grips_cancelled,
+                    "real_yields": self.real_yields, "gate_lines": self.gate_lines}
 
     # Late frames are counted, and the count is logged at most once a minute
     # and only when it moved, so a live check can see whether the backlog
@@ -1094,7 +1585,38 @@ class HandMouse:
             idle = self.out.idle_s()
         except Exception:
             idle = None
-        return idle is not None and idle < self.p.input_quiet_s
+        return idle is not None and idle < self.p.quiet_s()
+
+    def _idle_text(self) -> str:
+        try:
+            idle = self.out.idle_s()
+            return "?" if idle is None else f"{float(idle):.1f}s"
+        except Exception:
+            return "?"
+
+    def _gate(self, key, text: str) -> None:
+        """One numbers-only 'gate:' line per refusal (``key`` None = always;
+        else once per run and key, so a held pinch or fist logs it once)."""
+        if key is not None:
+            if key in self._gates_said:
+                return
+            if len(self._gates_said) > 256:      # a long idle spell of refusals
+                self._gates_said.clear()
+            self._gates_said.add(key)
+        self.gate_lines += 1
+        self._log(f"gate: {text}")
+
+    def _desk_band(self, pt) -> Optional[Tuple[float, float]]:
+        """G3: (y, limit) when the point ``pt`` is below the desk band (the
+        band on, or logging), else None."""
+        if self.p.desk_band not in ("log", "on") or pt is None:
+            return None
+        lim = self.p.band_max_y()
+        try:
+            y = float(pt[1])
+        except Exception:
+            return None
+        return (y, lim) if lim is not None and y > lim else None
 
     def _emit_cue(self, kind: str, reason: str = "") -> None:
         if self.cue is None:
@@ -1113,50 +1635,210 @@ class HandMouse:
                 now = time.monotonic() if now is None else now
                 if not self.enabled or ev.get("name") != "pinch_hold":
                     return ""
+                self._clock_t = now
                 if self.phase != IDLE:
                     return "ignored: already engaged"
-                why = self._blocked()
-                if why:
-                    if now - self._last_block_log > 10.0:
-                        self._last_block_log = now
-                        self._log(f"pinch hold ignored: {why}")
-                    return f"ignored: {why}"
-                if self._two_hand_on():
-                    return "ignored: two-hand mode"
-                side = str(ev.get("side", ""))
-                if self.p.side and side != self.p.side:
-                    return f"ignored: not the {self.p.side.lower()} hand"
-                h = self._hands.get(side)
-                st = self._tracks.get(side)
-                if (h is None or st is None or self._frame_at is None
-                        or now - self._frame_at > 0.5 or st.raw != "pinch"):
-                    return "ignored: not pinching in a live frame"
-                if not st.ready(now, self.p):
-                    return "ignored: hand too small, unsure or just arrived"
-                if st.state != "pinch" or now - st.conf.since < self.p.engage_pinch_s:
-                    return "ignored: pinch not held long enough"
-                if self._recent_input(now):
-                    return "ignored: you are using the keyboard or mouse"
-                self._reset_run()
-                self.side = side
-                self._owner = st
-                self._path = (_Path(st.pos, st.last, st.size, 0, st.id)
-                              if st.pos is not None else None)
-                self._last_seen = now
-                self._rect = self._screen_rect()
-                try:
-                    pos = self.out.position()
-                    self._engage_pos = (int(pos[0]), int(pos[1])) if pos else None
-                except Exception:
-                    self._engage_pos = None
-                self.phase, self.sub = ENGAGING, FREE
-                self._next_block_check = now + self.p.block_check_s
-                self.engagements += 1
-                self._log(f"engaged ({side} hand) - release the pinch, then move")
-                self._emit_cue("engage", "")
-                return "engaged"
+                self._pending = None        # a new pinch_hold replaces a retried one
+                return self._try_engage(str(ev.get("side", "")), now, ev.get("pos"))
         except Exception:
             return "ignored: error"
+
+    QUIET_REFUSAL = "ignored: you are using the keyboard or mouse"
+    BAND_REFUSAL = "ignored: hand at desk height"
+
+    def _try_engage(self, side: str, now: float, ev_pos=None, retry: bool = False) -> str:
+        """Every engage test, in order, for the pinch of the hand labelled
+        ``side``; engages when all pass. ``retry``: G6 is re-trying a pinch
+        that the quiet window or the desk band refused."""
+        why = self._blocked()
+        if why:
+            if now - self._last_block_log > 10.0:
+                self._last_block_log = now
+                self._log(f"pinch hold ignored: {why}")
+            return f"ignored: {why}"
+        if self._two_hand_on():
+            return "ignored: two-hand mode"
+        if self.p.side and side != self.p.side:
+            return f"ignored: not the {self.p.side.lower()} hand"
+        h = self._hands.get(side)
+        st = self._tracks.get(side)
+        if (h is None or st is None or self._frame_at is None
+                or now - self._frame_at > 0.5 or st.raw != "pinch"):
+            return "ignored: not pinching in a live frame"
+        if not st.ready(now, self.p):
+            return "ignored: hand too small, unsure or just arrived"
+        if st.state != "pinch" or now - st.conf.since < self.p.engage_pinch_s:
+            return "ignored: pinch not held long enough"
+        if self._grip_held(st, now):
+            return "ignored: the cancelled pinch is still held"
+        pt = pinch_point(h.get("lm"))
+        if pt is None:
+            try:
+                pt = (float(ev_pos[0]), float(ev_pos[1]))
+            except Exception:
+                pt = st.pos
+        key = ("engage", id(st), st.conf.since)
+        if self._recent_input(now):
+            if self.p.episode_log or self.p.engage_retry_s > 0:
+                more = (f"; retried for {self.p.engage_retry_s:g}s while the pinch is held"
+                        if self.p.engage_retry_s > 0 else "")
+                self._gate(key + ("quiet",),
+                           f"refused engage (real input, idle {self._idle_text()} < quiet "
+                           f"{self.p.quiet_s():g}s){more}")
+            self._hold_pending(st, now, retry)
+            return self.QUIET_REFUSAL
+        band = self._desk_band(pt)
+        if band is not None:
+            if self.p.desk_band == "on":
+                self._gate(key + ("band",), f"refused engage (desk band y {band[0]:.2f} "
+                                            f"> {band[1]:.2f})")
+                self._hold_pending(st, now, retry)
+                return self.BAND_REFUSAL
+        self._engage(side, h, st, pt, now)
+        if band is not None:
+            self._gate(key + ("band",), f"would refuse engage (desk band y {band[0]:.2f} "
+                                        f"> {band[1]:.2f}; log only)")
+        return "engaged"
+
+    def _engage(self, side: str, h: dict, st: "_SideTrack", pt, now: float) -> None:
+        idle = self._idle_text()
+        self._pending = None
+        self._reset_run()
+        self.side = side
+        self._owner = st
+        self._path = (_Path(st.pos, st.last, st.size, 0, st.id)
+                      if st.pos is not None else None)
+        self._last_seen = now
+        self._legacy = self.p.screen_rect is None and self.p.monitor == "primary"
+        if self._legacy:
+            self._rect = self._screen_rect()
+        try:
+            pos = self.out.position()
+            self._engage_pos = (int(pos[0]), int(pos[1])) if pos else None
+        except Exception:
+            self._engage_pos = None
+        if not self._legacy:
+            self._setup_reach()
+        self.phase, self.sub = ENGAGING, FREE
+        self._next_block_check = now + self.p.block_check_s
+        self._engaged_t = now
+        self.engagements += 1
+        try:
+            score = float(h.get("score", 0.0) or 0.0)
+        except Exception:
+            score = 0.0
+        self._ep = {"side": side, "x": pt[0] if pt else None, "y": pt[1] if pt else None,
+                    "size": st.size, "score": score}
+        self._log(f"engaged ({side} hand) - release the pinch, then move")
+        if self.p.episode_log:
+            xy = (f"x {pt[0]:.2f} y {pt[1]:.2f}" if pt else "x ? y ?")
+            self._log(f"engage: {side} pinch {xy} size {st.size:.3f} "
+                      f"score {score:.2f} idle {idle}")
+        if not self._legacy:
+            self._log(self._reach_text())
+        self._emit_cue("engage", "")
+
+    # ── v3.0.32 multi-monitor reach ──────────────────────────────────────
+    def _read_monitors(self) -> Optional[list]:
+        """The OS's monitors now (MouseOutput.monitors), or None."""
+        try:
+            fn = getattr(self.out, "monitors", None)
+            mons = _rects(fn()) if fn is not None else []
+        except Exception:
+            mons = []
+        return mons or None
+
+    def _setup_reach(self) -> None:
+        """At the engage (not "primary"): what the box maps to (_rect), the
+        real-monitor pieces every target is clamped onto (_mons), and the
+        per-axis gain the dead zone and filter are scaled by (_gain)."""
+        p, ep = self.p, self._engage_pos
+        mons = self._read_monitors()
+        self._mons_all = mons
+        rect = None
+        if p.screen_rect is not None:
+            rect = tuple(p.screen_rect)
+        elif mons and p.monitor == "cursor":
+            rect = (monitor_near(ep[0], ep[1], mons) if ep is not None
+                    else (monitor_near(0, 0, mons)))
+        elif mons and p.monitor == "span":
+            rect = bounding_rect(mons)
+        if rect is None:
+            rect = self._screen_rect()           # no monitor list: the primary
+        self._rect = rect
+        self._mons = (clip_rects(rect, mons) or None) if mons else None
+        gx = gy = 1.0
+        if p.scale_deadzone:
+            ref = None
+            if mons:
+                ref = (monitor_near(ep[0], ep[1], mons) if ep is not None
+                       else monitor_near(0, 0, mons))
+            if ref is None:
+                ref = self._screen_rect()
+            try:
+                gx = max(1.0, float(rect[2]) / float(ref[2]))
+                gy = max(1.0, float(rect[3]) / float(ref[3]))
+            except Exception:
+                gx = gy = 1.0
+        self._gain = (gx, gy)
+        self._fx.beta = p.beta / gx
+        self._fy.beta = p.beta / gy
+
+    def _reach_text(self) -> str:
+        l, t, w, h = self._rect
+        how = ("a set rect" if self.p.screen_rect is not None else
+               f"{self.p.monitor} over {len(self._mons_all or [])} monitor(s)")
+        start = (f"starting at the cursor {self._engage_pos[0]},{self._engage_pos[1]}"
+                 if self.p.start_at_cursor and self._engage_pos is not None
+                 else "starting where the hand points")
+        return (f"reach: {how}, box -> {l},{t} {w}x{h}, gain x {self._gain[0]:.1f} "
+                f"y {self._gain[1]:.1f}, {start}")
+
+    def _hold_pending(self, st: "_SideTrack", now: float, retry: bool) -> None:
+        """G6: keep a refused pinch for a retry on the next frames."""
+        if self.p.engage_retry_s > 0 and not retry:
+            self._pending = {"st": st, "since": st.conf.since, "t": now}
+
+    def _retry_pending(self, now: float) -> None:
+        """G6: a pinch_hold the quiet window or the desk band refused is tried
+        again on each frame while the SAME pinch is held, for engage_retry_s.
+        The cheap refusals are re-checked first, so a pinch that is still
+        refused costs no blocker call."""
+        pend = self._pending
+        if pend is None:
+            return
+        st = pend["st"]
+        side = next((sd for sd, t in self._tracks.items() if t is st), None)
+        if (now - pend["t"] > self.p.engage_retry_s or side is None
+                or st.state != "pinch" or st.raw != "pinch"
+                or st.conf.since != pend["since"]):
+            self._pending = None
+            return
+        if self._recent_input(now):
+            return
+        if self.p.desk_band == "on":
+            h = self._hands.get(side)
+            if h is not None and self._desk_band(pinch_point(h.get("lm"))) is not None:
+                return
+        r = self._try_engage(side, now, retry=True)
+        if r == "engaged":
+            self._log(f"engaged on a retry {now - pend['t']:.2f}s after the pinch hold")
+        elif r not in (self.QUIET_REFUSAL, self.BAND_REFUSAL):
+            self._pending = None
+
+    def _grip_held(self, st: "_SideTrack", now: float) -> bool:
+        """G2: ``st`` is the hand whose engage was cancelled as a grip, and
+        that same pinch is still held."""
+        b = self._grip_block
+        if b is None:
+            return False
+        gst, since = b
+        alive = (any(t is gst for t in self._tracks.values())
+                 and now - gst.last <= self.p.track_gap_s)
+        if not (alive and gst.state == "pinch" and gst.conf.since == since):
+            self._grip_block = None              # that pinch ended: re-armed
+            return False
+        return st is gst
 
     def on_hands(self, msg: dict, now: Optional[float] = None) -> None:
         """A parsed {"type":"hands"} message."""
@@ -1204,8 +1886,11 @@ class HandMouse:
                 self._note_tracks(hands, msg, now)
                 self._hands = hands
                 self._frame_at = now
+                self._clock_t = now
                 if self.phase != IDLE:
                     self._step(now)
+                elif self._pending is not None:
+                    self._retry_pending(now)
         except Exception:
             pass
 
@@ -1793,6 +2478,9 @@ class HandMouse:
                 self._note_stale_log(now)
                 if self.phase == IDLE:
                     return
+                self._clock_t = max(self._clock_t, now)
+                if self._check_real(now):         # G1, between frames too
+                    return
                 if now - self._last_seen >= self.p.hand_gone_s:
                     self.disengage("the hand left the view", now,
                                    detail=self._gone_detail(now))
@@ -1814,20 +2502,54 @@ class HandMouse:
         keep the plain reason). Never raises."""
         with self._lock:
             was = self.phase != IDLE
+            t = self._clock_t if now is None else now
             if self._pressed:
                 self._pressed = False
                 try:
                     self.out.button(False)
                 except Exception:
                     pass
+                self._inj_t = t
+                if self.p.episode_log:
+                    self._log(f"injected release at {self._xy_text()} (letting go)")
             if not was:
                 return False
+            if self.sub == SCROLL:
+                self._log_scroll_end(t)
+            episode = self._episode_text(reason, t) if self.p.episode_log else ""
             self._reset_run()
             self.phase, self.sub = IDLE, FREE
             self.last_reason = reason
             self._log(f"disengaged: {reason}" + (f" ({detail})" if detail else ""))
+            if episode:
+                self._log(episode)
             self._emit_cue("disengage", reason)
             return True
+
+    def _xy_text(self) -> str:
+        pos = self._last_set or self._engage_pos
+        return f"{pos[0]},{pos[1]}" if pos else "?"
+
+    def _episode_text(self, reason: str, now: float) -> str:
+        """T6: one numbers-only line per episode end."""
+        ep = self._ep or {}
+
+        def num(k, fmt):
+            v = ep.get(k)
+            return format(v, fmt) if isinstance(v, (int, float)) else "?"
+        fol = (max(0.0, now - self._follow_t) if self._follow_t is not None else 0.0)
+        return (f"episode: engage {ep.get('side') or '?'} x {num('x', '.2f')} "
+                f"y {num('y', '.2f')} size {num('size', '.3f')} score {num('score', '.2f')}; "
+                f"{max(0.0, now - self._engaged_t):.1f}s engaged, follow {fol:.1f}s, "
+                f"clicks {self._ep_clicks}, drags {self._ep_drags}, "
+                f"scroll starts {self._ep_scrolls}, wheel {self._ep_wheel}, "
+                f"travel {self._ep_travel:.0f}px; exit: {reason}")
+
+    def _log_scroll_end(self, now: float) -> None:
+        if self.p.episode_log:
+            dur = max(0.0, now - self._press_t)
+            self._log(f"scroll ended: wheel {int(self._scroll_sent)} in "
+                      f"{self._scroll_steps} steps over {dur:.1f}s")
 
     # ── the engaged loop ─────────────────────────────────────────────────
     def _screen_rect(self) -> Tuple[int, int, int, int]:
@@ -1886,6 +2608,213 @@ class HandMouse:
             return None, None
         return h, st
 
+    # ── G1: the real mouse / keyboard while engaged (v3.0.32) ─────────────
+    def _check_real(self, now: float) -> bool:
+        """Every frame and tick, in every phase: True when it let go.
+        (a) The real cursor is more than yield_px from where the hand mouse
+        last put it (or from where it was at the engage, before the first
+        move): "you moved the mouse" - also while ENGAGING, scrolling or with
+        the hand clamped at the box edge, where _place never checks.
+        (b) Input that idle_s() dates after our own latest injection is a
+        real key or click: air clicks, drags and scroll pause, a scroll ends,
+        and real input in real_input_letgo_s distinct seconds of the last
+        real_input_window_s lets go."""
+        p = self.p
+        if p.yield_every_frame:
+            exp = self._last_set if self._last_set is not None else self._engage_pos
+            if exp is not None:
+                try:
+                    real = self.out.position()
+                except Exception:
+                    real = None
+                if real is not None:
+                    d = math.hypot(real[0] - exp[0], real[1] - exp[1])
+                    if d > p.yield_px and not self._os_moved_it(real, exp):
+                        self.real_yields += 1
+                        self._gate(None, f"let go (the real cursor is {d:.0f}px from "
+                                         f"where the hand mouse left it; {self.phase}/{self.sub})")
+                        self.disengage("you moved the mouse", now)
+                        self._quiet_until = now + p.quiet_s()
+                        return True
+        t_in = self._real_input(now)
+        if t_in is None:
+            return False
+        was_paused = now < self._pause_until
+        self._pause_until = max(self._pause_until, t_in + p.real_input_pause_s)
+        self._real_marks.append(t_in)
+        while self._real_marks and now - self._real_marks[0] > p.real_input_window_s:
+            self._real_marks.popleft()
+        if self.sub == SCROLL and (p.real_input_pause_s > 0 or p.scroll_quiet_s > 0):
+            self._gate(None, f"scroll ended (real input {now - t_in:.2f}s ago)")
+            fx, fy = self._filt if self._filt is not None else (0.0, 0.0)
+            self._end_scroll(fx, fy)
+        if p.real_input_letgo_s > 0 and self._real_marks:
+            # "Keeps up for N of the last W s": N distinct whole seconds counted
+            # from the OLDEST mark in the window, and the marks span at least
+            # N - 1 s. Buckets floored from the engage time instead let a burst
+            # that straddles two bucket edges fill 3 buckets in just over 1 s
+            # (a short word typed, Shift held). Keys at 0 / 1 / 2 s still let
+            # go; N distinct buckets from the oldest mark imply the marks span
+            # >= N - 1 s, so continuous input needs that long and a shorter
+            # burst never lets go (the 1e-6 keeps exact 1 s steps in their bucket).
+            m0 = self._real_marks[0]
+            secs = {math.floor(t - m0 + 1e-6) for t in self._real_marks}
+            if len(secs) >= p.real_input_letgo_s:
+                self.real_yields += 1
+                self._gate(None, f"let go (real input in {len(secs)} of the last "
+                                 f"{p.real_input_window_s:g}s)")
+                self.disengage("you are using the keyboard or mouse", now)
+                self._quiet_until = now + p.quiet_s()
+                return True
+        if not was_paused and p.real_input_pause_s > 0:
+            self._gate(None, f"real input {now - t_in:.2f}s ago while engaged: air clicks "
+                             f"and scroll paused {p.real_input_pause_s:g}s")
+        return False
+
+    def _os_moved_it(self, real, exp) -> bool:
+        """v3.0.32 (not "primary"): the cursor is not where the hand mouse
+        put it because the MONITORS changed (one unplugged or rearranged
+        since the engage) and Windows moved it onto the nearest one: the
+        fresh list explains ``real`` (within 2 px of the nearest point on it
+        to ``exp``). Then that list is used from now on, the cursor carries on
+        from ``real`` and it is not "you moved the mouse". Only read on the
+        rare yield path. Never raises."""
+        try:
+            if self._legacy or self._mons_all is None:
+                return False
+            fresh = self._read_monitors()
+            if not fresh or fresh == self._mons_all:
+                return False
+            nx, ny = nearest_on(float(exp[0]), float(exp[1]), fresh)
+            if math.hypot(real[0] - nx, real[1] - ny) > 2.0:
+                return False
+            self._mons_all = fresh
+            self._mons = clip_rects(self._rect, fresh) or fresh
+            at = (int(real[0]), int(real[1]))
+            if self._cur is not None:
+                self._last_set = at
+                self._cur = (float(real[0]), float(real[1]))
+            else:
+                self._engage_pos = at            # before the first move
+            self._gate(None, f"the monitors changed while engaged ({len(fresh)} now); "
+                             f"the cursor carries on from {int(real[0])},{int(real[1])}")
+            return True
+        except Exception:
+            return False
+
+    def _real_input(self, now: float) -> Optional[float]:
+        """When the latest real key / click / mouse input happened, if it is
+        new and not explained by our own injection (G1b); else None."""
+        p = self.p
+        if p.real_input_pause_s <= 0 and p.real_input_letgo_s <= 0 and p.scroll_quiet_s <= 0:
+            return None
+        try:
+            idle = self.out.idle_s()
+            idle = None if idle is None else float(idle)
+        except Exception:
+            idle = None
+        if idle is None or not (idle >= 0.0):
+            return None
+        t_in = now - idle
+        ours = self._inj_t               # the frame time of our latest injection...
+        try:
+            inj = self.out.injected_idle_s()
+            if inj is not None and float(inj) >= 0.0:
+                ours = now - float(inj)  # ...or, better, the output's own stamp
+        except Exception:
+            pass
+        tol = p.real_input_tol_s
+        if (t_in <= self._engaged_t + tol or t_in <= ours + tol
+                or t_in <= self._real_last + 0.05):
+            return None                  # before the engage, ours, or already counted
+        self._real_last = t_in
+        return t_in
+
+    def _paused(self, now: float) -> bool:
+        return now < self._pause_until
+
+    def _note_state(self, state: str) -> None:
+        """G4: remember a pinch that turned straight into a fist."""
+        if state != self._prev_state:
+            if state == "fist" and self._prev_state == "pinch":
+                self._from_pinch = True
+            elif state not in ("pinch", "fist"):
+                self._from_pinch = False        # the hand opened: re-armed
+            self._prev_state = state
+
+    def _no_click(self, now: float, st: "_SideTrack") -> bool:
+        """The click arm and the real-input pause: True when this pinch may
+        not become a click or a drag (it is then spent: it holds the cursor
+        still and never clicks, even when the arm or pause runs out)."""
+        since = st.conf.since
+        if self._spent == since:
+            return True
+        why = ""
+        if self.p.click_arm_s > 0 and (self._follow_t is None
+                                       or now - self._follow_t < self.p.click_arm_s):
+            fol = 0.0 if self._follow_t is None else now - self._follow_t
+            why = f"following for {fol:.2f}s < arm {self.p.click_arm_s:g}s"
+        elif self._paused(now):
+            why = f"real input {now - self._real_last:.2f}s ago"
+        if not why:
+            return False
+        self._spent = since
+        self._gate(("click", since), f"no click ({why})")
+        return True
+
+    def _fist_still_for(self, now: float, st: "_SideTrack") -> float:
+        """G4: how long the current fist has been held still: back from now,
+        every palm sighting since the fist began lies within scroll_still_hs
+        hand sizes of where the palm is now. With that check off, how long it
+        has been a fist (the behaviour before v3.0.32)."""
+        since = st.conf.since
+        if self.p.scroll_still_hs <= 0 or st.pos is None:
+            return now - since
+        fw, fh = self._frame_wh
+        hs_px = max(st.size, 1e-3) * fh
+        cx, cy = st.pos
+        start = now
+        for t, x, y in reversed(self._palm_hist):
+            if t < since - 1e-9:
+                break
+            if math.hypot((x - cx) * fw, (y - cy) * fh) / hs_px > self.p.scroll_still_hs:
+                break
+            start = t
+        return now - start
+
+    def _scroll_ok(self, now: float, st: "_SideTrack") -> bool:
+        """G4 (and G3 on a new scroll): may this held fist start a scroll?
+        Logs one 'gate:' line per fist when it may not."""
+        p, since = self.p, st.conf.since
+        why = ""
+        pos = st.pos
+        if p.scroll_arm_s > 0 and (self._follow_t is None
+                                   or now - self._follow_t < p.scroll_arm_s):
+            fol = 0.0 if self._follow_t is None else now - self._follow_t
+            why = f"following for {fol:.2f}s < arm {p.scroll_arm_s:g}s"
+        elif p.scroll_not_from_pinch and self._from_pinch:
+            why = "the fist came straight from a pinch; open the hand first"
+        elif (p.scroll_edge > 0 and pos is not None
+              and (min(pos[0], pos[1]) < p.scroll_edge
+                   or max(pos[0], pos[1]) > 1.0 - p.scroll_edge)):
+            why = f"fist at the frame edge x {pos[0]:.2f} y {pos[1]:.2f}"
+        elif self._paused(now) or (p.scroll_quiet_s > 0
+                                   and now - self._real_last < p.scroll_quiet_s):
+            why = f"real input {now - self._real_last:.2f}s ago"
+        if not why:
+            band = self._desk_band(pos)
+            if band is not None:
+                if p.desk_band == "on":
+                    why = f"desk band y {band[0]:.2f} > {band[1]:.2f}"
+                else:
+                    self._gate(("scroll-band", since), f"would refuse scroll (desk band "
+                                                       f"y {band[0]:.2f} > {band[1]:.2f}; log only)")
+        if why:
+            # once per fist and reason (the reason may change while it is held)
+            self._gate(("scroll", since, why.split(" ")[0]), f"no scroll ({why})")
+            return False
+        return True
+
     def _step(self, now: float) -> None:
         if now >= self._next_block_check:
             self._next_block_check = now + self.p.block_check_s
@@ -1896,6 +2825,8 @@ class HandMouse:
         if self._two_hand_on():
             self.disengage("two-hand mode", now)
             return
+        if self._check_real(now):                 # G1: every frame, every phase
+            return
         h, st = self._owner_hand(now)
         if h is None:
             if now - self._last_seen >= self.p.hand_gone_s:
@@ -1905,6 +2836,11 @@ class HandMouse:
         self._last_seen = now
         state = st.state                          # confirmed (debounced) state
         pinching = state == "pinch"
+        self._note_state(state)
+        if st.pos is not None:
+            self._palm_hist.append((now, st.pos[0], st.pos[1]))
+            while self._palm_hist and now - self._palm_hist[0][0] > 2.0:
+                self._palm_hist.popleft()
 
         # open palm held (and still) -> disengage
         palm = h.get("palm") or [0.0, 0.0]
@@ -1922,8 +2858,12 @@ class HandMouse:
 
         if self.phase == ENGAGING:
             if pinching:
+                lim = self.p.engage_release_max_s
+                if lim > 0 and st.raw == "pinch" and now - self._engaged_t >= lim:
+                    self._cancel_grip(now, st, lim)
                 return                        # the engaging pinch is consumed
             self.phase, self.sub = ENGAGED, FREE
+            self._follow_t = now
             self._log("following your pinch point")
 
         pt = pinch_point(h.get("lm"))
@@ -1937,22 +2877,33 @@ class HandMouse:
                 # (round 5); the cursor holds still as for a forming pinch
                 return
             if pinching:
+                if self._no_click(now, st):
+                    return                    # click arm / real input: a spent pinch
                 self._begin_pinch(now, fx, fy)
+                self._pinch_since = st.conf.since
                 # the drag hold counts from when the pinch really began (its
                 # debounce already took part of it)
                 self._down_t = min(now, st.conf.since)
                 return
             if state == "fist" and self.p.scroll_enabled:
                 # the cursor holds still while a fist may become a scroll
-                if (st.raw == "fist" and now - st.conf.since >= self.p.scroll_hold_s
-                        and self.hands_in_view() == 1):
+                held = self._fist_still_for(now, st)
+                if (st.raw == "fist" and held >= self.p.scroll_hold_s
+                        and self.hands_in_view() == 1 and self._scroll_ok(now, st)):
                     self._begin_scroll(now, st)
                 return
             if st.raw in ("pinch", "fist") and st.raw != state:
                 return                        # a pinch / fist forming: hold still
             self._follow(fx, fy)
         elif self.sub == PENDING:
-            if not pinching:
+            if self._paused(now):
+                # a real key / click came in during this pinch: no click, no drag
+                self._gate(("pend", self._pinch_since),
+                           f"no click or drag (real input {now - self._real_last:.2f}s ago)")
+                self._spent = self._pinch_since if pinching else None
+                self._resume_from_freeze(now)
+                self.sub = FREE
+            elif not pinching:
                 self._click()
                 self._resume_from_freeze(now)
                 self.sub = FREE
@@ -1973,6 +2924,19 @@ class HandMouse:
             else:
                 self._scroll_step(now, st)
 
+    def _cancel_grip(self, now: float, st: _SideTrack, lim: float) -> None:
+        """G2: the engaging pinch is still closed ``lim`` s after "engaged":
+        a hand gripping something (the real mouse), not a gesture. Let go
+        before the cursor ever moved; that hand may engage again only once
+        this pinch has ended."""
+        self.grips_cancelled += 1
+        self._gate(None, f"engage cancelled (the engaging pinch was still closed "
+                         f"{now - self._engaged_t:.1f}s after engaged; limit {lim:g}s)")
+        since = st.conf.since
+        self.disengage(f"engage cancelled: the pinch was held {lim:g}s, "
+                       f"a hand resting on something", now)
+        self._grip_block = (st, since)
+
     # ── scroll ───────────────────────────────────────────────────────────
     def _begin_scroll(self, now: float, st: _SideTrack) -> None:
         self.sub = SCROLL
@@ -1981,7 +2945,9 @@ class HandMouse:
         self._scroll_hs = max(st.size, 1e-3)
         self._scroll_sent = 0.0
         self._scroll_t = now
+        self._scroll_steps = 0
         self.scrolls += 1
+        self._ep_scrolls += 1
         self._log("scrolling - move your fist up or down, open it to stop")
 
     def _scroll_step(self, now: float, st: _SideTrack) -> None:
@@ -2004,10 +2970,14 @@ class HandMouse:
             self.out.wheel(n)
         except Exception:
             pass
+        self._inj_t = self._clock_t
         self._scroll_sent += n
         self.wheel_total += n
+        self._ep_wheel += n
+        self._scroll_steps += 1
 
     def _end_scroll(self, fx: float, fy: float) -> None:
+        self._log_scroll_end(self._clock_t)
         self.sub = FREE
         self._scroll_t = None
         # the hand moved while scrolling: carry on from where the cursor is
@@ -2021,11 +2991,26 @@ class HandMouse:
         self._frame_prev = now
         l, t, w, h = self._rect
         x0, y0, x1, y1 = self.p.box
-        u = min(1.0, max(0.0, (pt[0] - x0) / (x1 - x0)))
-        v = min(1.0, max(0.0, (pt[1] - y0) / (y1 - y0)))
+        ur = (pt[0] - x0) / (x1 - x0)
+        vr = (pt[1] - y0) / (y1 - y0)
+        u = min(1.0, max(0.0, ur))
+        v = min(1.0, max(0.0, vr))
         sx = l + u * max(0, w - 1)
         sy = t + v * max(0, h - 1)
-        self._filt = (self._fx(sx, now), self._fy(sy, now))
+        if self._legacy or not self.p.scale_deadzone:
+            self._filt = (self._fx(sx, now), self._fy(sy, now))
+        else:
+            # v3.0.32 scale_deadzone: a hand past the box edge puts that axis
+            # ON the mapped edge now (the filter would take 1.4-1.7 s to get
+            # there, leaving the cursor a scaled dead zone short of it)
+            ex, ey = self._fx(sx, now), self._fy(sy, now)
+            if ur != u:
+                self._fx.seed(sx, now)
+                ex = sx
+            if vr != v:
+                self._fy.seed(sy, now)
+                ey = sy
+            self._filt = (ex, ey)
         self._fhist.append((now, self._filt[0], self._filt[1]))
         while self._fhist and now - self._fhist[0][0] > 1.0:
             self._fhist.popleft()
@@ -2033,20 +3018,111 @@ class HandMouse:
 
     def _clamp(self, x: float, y: float) -> Tuple[float, float]:
         l, t, w, h = self._rect
-        return (min(l + max(0, w - 1), max(l, x)), min(t + max(0, h - 1), max(t, y)))
+        c = (min(l + max(0, w - 1), max(l, x)), min(t + max(0, h - 1), max(t, y)))
+        if self._mons:
+            # v3.0.32: never into a gap between monitors (Windows would move
+            # the cursor itself, and the yield would read that as the real mouse)
+            c = nearest_on(c[0], c[1], self._mons)
+        return c
 
     def _follow(self, fx: float, fy: float) -> None:
-        tx, ty = self._clamp(fx + self._offset[0], fy + self._offset[1])
+        if self._legacy:
+            tx, ty = self._clamp(fx + self._offset[0], fy + self._offset[1])
+            if self._cur is None:
+                new = (tx, ty)
+            else:
+                dx, dy = tx - self._cur[0], ty - self._cur[1]
+                d = math.hypot(dx, dy)
+                if d <= self.p.deadzone_px:
+                    return
+                k = (d - self.p.deadzone_px) / d
+                new = (self._cur[0] + dx * k, self._cur[1] + dy * k)
+            self._place(new)
+            return
+        self._follow_reach(fx, fy)
+
+    def _follow_reach(self, fx: float, fy: float) -> None:
+        """_follow for the v3.0.32 reach modes: no teleport (the start offset
+        _seed, bleeding off), hole-safe clamp, dead zone in one-monitor units."""
+        p = self.p
+        ox, oy = self._offset
+        if (self._cur is None and p.start_at_cursor and self._engage_pos is not None
+                and self._seed == (0.0, 0.0)):
+            # the first placement: where the cursor already is
+            cx, cy = self._clamp(float(self._engage_pos[0]), float(self._engage_pos[1]))
+            self._seed = (cx - fx - ox, cy - fy - oy)
+            self._bleed_ref = (fx, fy)
+        sx, sy = self._seed
+        if p.offset_bleed > 0 and (sx or sy) and self._bleed_ref is not None:
+            # The start offset bleeds off with the hand's TRAVEL, measured on
+            # a rope: the reference point trails the (filtered, mapped) hand
+            # point by 2 dead zones per axis (in one-monitor units), so
+            # tracking noise on a still hand never bleeds it (no drift) and
+            # moving the hand by D bleeds offset_bleed x D (the cursor then
+            # moves at 0.5-1.5x the hand until the offset is gone).
+            gx, gy = self._gain
+            ref = list(self._bleed_ref)
+            seed = [sx, sy]
+            for i, (f, g) in enumerate(((fx, gx), (fy, gy))):
+                rope = 2.0 * p.deadzone_px * g
+                e = f - ref[i]
+                if abs(e) > rope:
+                    moved = abs(e) - rope
+                    ref[i] += math.copysign(moved, e)
+                    if seed[i]:
+                        seed[i] -= math.copysign(min(abs(seed[i]), p.offset_bleed * moved),
+                                                 seed[i])
+            self._bleed_ref = (ref[0], ref[1])
+            sx, sy = seed
+            self._seed = (sx, sy)
+        rx, ry = fx + ox + sx, fy + oy + sy
+        if sx or sy:
+            # pushing past the mapped area's edge uses the start offset up
+            # (the cursor stays at the edge, as a real mouse against it)
+            l, t, w, h = self._rect
+            r, b = l + max(0, w - 1), t + max(0, h - 1)
+            if sx < 0 and rx < l:
+                sx += min(l - rx, -sx)
+            elif sx > 0 and rx > r:
+                sx -= min(rx - r, sx)
+            if sy < 0 and ry < t:
+                sy += min(t - ry, -sy)
+            elif sy > 0 and ry > b:
+                sy -= min(ry - b, sy)
+            self._seed = (sx, sy)
+            rx, ry = fx + ox + sx, fy + oy + sy
+        tx, ty = self._clamp(rx, ry)
         if self._cur is None:
             new = (tx, ty)
         else:
             dx, dy = tx - self._cur[0], ty - self._cur[1]
-            d = math.hypot(dx, dy)
-            if d <= self.p.deadzone_px:
-                return
-            k = (d - self.p.deadzone_px) / d
-            new = (self._cur[0] + dx * k, self._cur[1] + dy * k)
-        self._place(new)
+            gx, gy = self._gain
+            d = math.hypot(dx / gx, dy / gy)            # in one-monitor pixels
+            # scale_deadzone: a hand pushed past the mapped area's edge puts
+            # that axis ON the edge (the scaled dead zone would otherwise keep
+            # the cursor 24 px short of it on a 3-wide span)
+            # (on the edge counts: pushing past it there has been used up above)
+            # ...and so does a target the clamp moved onto a monitor's edge
+            # (it pointed into a gap between monitors, or past the edge)
+            l, t, w, h = self._rect
+            e = 1e-6
+            pin_x = p.scale_deadzone and (rx <= l + e or rx >= l + max(0, w - 1) - e
+                                          or abs(tx - rx) > e)
+            pin_y = p.scale_deadzone and (ry <= t + e or ry >= t + max(0, h - 1) - e
+                                          or abs(ty - ry) > e)
+            if d <= p.deadzone_px:
+                if not ((pin_x and self._cur[0] != tx) or (pin_y and self._cur[1] != ty)):
+                    return
+                new = [self._cur[0], self._cur[1]]
+            else:
+                k = (d - p.deadzone_px) / d
+                new = [self._cur[0] + dx * k, self._cur[1] + dy * k]
+            if pin_x:
+                new[0] = tx
+            if pin_y:
+                new[1] = ty
+            new = self._clamp(new[0], new[1])
+        self._place((new[0], new[1]))
 
     def _place(self, pos: Tuple[float, float]) -> bool:
         """Move the OS cursor (when the integer pixel changes). False when the
@@ -2061,16 +3137,24 @@ class HandMouse:
             except Exception:
                 real = None
             if real is not None and math.hypot(
-                    real[0] - self._last_set[0], real[1] - self._last_set[1]) > self.p.yield_px:
+                    real[0] - self._last_set[0], real[1] - self._last_set[1]) > self.p.yield_px \
+                    and not self._os_moved_it(real, self._last_set):
                 now = self._frame_prev if self._frame_prev is not None else 0.0
                 self.disengage("you moved the mouse", None)
                 # and no engaging again while he is using it
-                self._quiet_until = now + self.p.input_quiet_s
+                self._quiet_until = now + self.p.quiet_s()
                 return False
+        if not self._legacy and self._mons:
+            # always onto a real monitor (also after _os_moved_it took a new list)
+            pos = self._clamp(pos[0], pos[1])
+            ix, iy = int(round(pos[0])), int(round(pos[1]))
         try:
             self.out.move(ix, iy)
         except Exception:
             pass
+        self._inj_t = self._clock_t
+        if self._last_set is not None:
+            self._ep_travel += math.hypot(ix - self._last_set[0], iy - self._last_set[1])
         self._last_set = (ix, iy)
         self._cur = pos
         now = self._frame_prev if self._frame_prev is not None else 0.0
@@ -2090,8 +3174,23 @@ class HandMouse:
         self._filt = self._freeze_filt
 
     def _reanchor(self, fx: float, fy: float) -> None:
+        if self._cur is not None and not self._legacy:
+            # v3.0.32 reach modes: the difference between where the cursor is
+            # and where the hand now points (after a drag began or ended, or a
+            # scroll) joins the start offset _seed, so it bleeds off with the
+            # hand's travel and pushing past the edge uses it up - a fixed
+            # _offset would leave part of the desktop out of reach until let
+            # go. Measured to the CLAMPED target: a hand pointing into a gap
+            # between monitors adds only the dead-zone lag, never the gap.
+            sx, sy = self._seed
+            tx, ty = self._clamp(fx + self._offset[0] + sx, fy + self._offset[1] + sy)
+            self._seed = (sx + self._cur[0] - tx, sy + self._cur[1] - ty)
+            self._bleed_ref = (fx, fy)       # the hand's travel counts from here
+            return
         if self._cur is not None:
-            self._offset = (self._cur[0] - fx, self._cur[1] - fy)
+            # (the v3.0.32 start offset _seed is (0, 0) in "primary")
+            self._offset = (self._cur[0] - fx - self._seed[0],
+                            self._cur[1] - fy - self._seed[1])
 
     def _begin_pinch(self, now: float, fx: float, fy: float) -> None:
         """A pinch began: freeze the cursor where it was just BEFORE the
@@ -2124,14 +3223,22 @@ class HandMouse:
             self.out.button(False)
         except Exception:
             pass
+        self._inj_t = self._clock_t
         self.clicks += 1
+        self._ep_clicks += 1
+        if self.p.episode_log:
+            self._log(f"injected click at {self._xy_text()}")
 
     def _press(self) -> None:
         try:
             self.out.button(True)
         except Exception:
             pass
+        self._inj_t = self._clock_t
         self._pressed = True
+        self._ep_drags += 1
+        if self.p.episode_log:
+            self._log(f"injected press at {self._xy_text()}")
 
     def _release(self) -> None:
         self._pressed = False
@@ -2139,3 +3246,6 @@ class HandMouse:
             self.out.button(False)
         except Exception:
             pass
+        self._inj_t = self._clock_t
+        if self.p.episode_log:
+            self._log(f"injected release at {self._xy_text()}")

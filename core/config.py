@@ -3634,9 +3634,11 @@ HAND_TRACK_KINECT_PUBLISHER_PYTHON = ""
 #   HAND_MOUSE_BOX      the central part of the camera view that maps to the
 #                       whole screen: (left, top, right, bottom), 0-1 of the
 #                       mirrored frame.
-#   HAND_MOUSE_SCREEN_RECT  None = the primary monitor. Another monitor:
-#                       (left, top, width, height) in virtual-desktop pixels,
-#                       e.g. (-1920, 0, 1920, 1080) for one left of the primary.
+#   HAND_MOUSE_SCREEN_RECT  None (or "span") = HAND_MOUSE_MONITOR decides (v3.0.32:
+#                       every monitor by default; before, the primary). A set
+#                       area wins: (left, top, width, height) in virtual-desktop
+#                       pixels, e.g. (-1920, 0, 1920, 1080) for one left of the
+#                       primary.
 #   HAND_MOUSE_PALM_RELEASE_S  how long a still open palm must be held to let go
 #                       (0.4; 0 turns the open-palm release off).
 #   HAND_MOUSE_CUE_SOUND  a short beep on engage / disengage (no popups).
@@ -3684,6 +3686,92 @@ HAND_TRACK_KINECT_PUBLISHER_PYTHON = ""
 #                       pinch must also be confirmed here this long before it
 #                       engages (core/hand_mouse.Params.engage_pinch_s). 0.30 =
 #                       the behaviour before this key existed.
+# v3.0.32 INTENT GATES (2026-11-28; live Kinect session: 44 engages, ~35 of
+# them his hand resting on the REAL mouse read as a still pinch, a curled hand
+# on the keys read as a fist, 0 "you moved the mouse"). core/hand_mouse.py
+# Params / GATE_KEYS (a test pins these defaults equal to the shipped values
+# there; a plain hand_mouse.Params() keeps every gate off). Numbers-only log
+# lines tagged "gate:" show every refusal.
+#   HAND_MOUSE_YIELD_EVERY_FRAME  True = the real cursor is compared with where
+#                       the hand mouse left it on EVERY frame, in every phase
+#                       (while the engaging pinch is still held, while
+#                       scrolling, with the hand clamped at the box edge):
+#                       moved by more than 40 px = let go "you moved the mouse".
+#   HAND_MOUSE_REAL_INPUT_PAUSE_S  a key or a real click while engaged (input
+#                       newer than the hand mouse's own) pauses air clicks,
+#                       drags and scroll this long (1.0 s) and ends a scroll;
+#                       0 = off. A key alone never lets go.
+#   HAND_MOUSE_REAL_INPUT_LETGO_S / HAND_MOUSE_REAL_INPUT_WINDOW_S  real input
+#                       in 3 distinct seconds of the last 5 lets go "you are
+#                       using the keyboard or mouse"; 0 = never. The seconds
+#                       count from the oldest input in the window, so a
+#                       continuous burst needs 2 s (typing a word or holding
+#                       Shift for a second never lets go).
+#   HAND_MOUSE_ENGAGE_RELEASE_MAX_S  the engaging pinch still closed 1.5 s after
+#                       "engaged" is a grip, not a gesture: the engage is
+#                       cancelled before the cursor moves, and that hand cannot
+#                       engage again until the pinch ends. 0 = off.
+#   HAND_MOUSE_DESK_BAND  "log" (default: logs "gate: would refuse engage (desk
+#                       band ...)" and refuses nothing) | "on" (a pinch lower in
+#                       the frame than HAND_MOUSE_ENGAGE_MAX_Y does not engage
+#                       and a fist there does not start a scroll) | "off".
+#   HAND_MOUSE_ENGAGE_MAX_Y  None (default) = per camera: the Kinect's band is
+#                       the box top + 0.55 of the box height; a webcam has no
+#                       band. A number (0-1 of the frame, 1 = the bottom) wins.
+#   HAND_MOUSE_SCROLL_ARM_S  no scroll in the first 1.5 s of following.
+#   HAND_MOUSE_SCROLL_HOLD_S  the fist must be held this long (0.40 s; the
+#                       behaviour before this key was 0.20) ...
+#   HAND_MOUSE_SCROLL_STILL_HS  ... still within 0.35 hand sizes (0 = any) ...
+#   HAND_MOUSE_SCROLL_EDGE  ... its palm not within 0.08 of the frame edge ...
+#   HAND_MOUSE_SCROLL_QUIET_S  ... with no real input in the last 2.0 s ...
+#   HAND_MOUSE_SCROLL_NOT_FROM_PINCH  ... and a pinch that turns straight into
+#                       a fist never scrolls until the hand opens once.
+#   HAND_MOUSE_INPUT_QUIET_KINECT_S  on the Kinect the engage quiet window is at
+#                       least 2.5 s (HAND_MOUSE_INPUT_QUIET_S for any camera).
+#   HAND_MOUSE_ENGAGE_RETRY_S  a pinch hold refused by the quiet window or the
+#                       desk band is retried on each frame of that same pinch
+#                       for 1.5 s (the tracker sends one pinch hold per pinch).
+#                       0 = off.
+#   HAND_MOUSE_CLICK_ARM_S  no air click or drag in the first 0.5 s of following.
+#   HAND_MOUSE_EPISODE_LOG  numbers-only log lines: the engage's pinch x / y,
+#                       size, score and idle; one per episode end (time, follow
+#                       time, clicks, drags, scroll starts, wheel, travel, exit
+#                       reason); one per injected click / press / release; one
+#                       per scroll end with its wheel total.
+# v3.0.32 MULTI-MONITOR REACH (2026-11-28; owner: "stretch over all for now and
+# we'll tune it"; live, every engage yanked the cursor onto the primary and
+# kept it there). core/hand_mouse.py Params / REACH_KEYS (a test pins these
+# defaults equal to the shipped values there; a plain hand_mouse.Params()
+# keeps "primary" with the rest off). The monitors are read from Windows at
+# each engage; no layout is written anywhere.
+#   HAND_MOUSE_MONITOR  "span" (default): the box maps to the box around every
+#                       monitor, those above / below the primary included;
+#                       a point in a gap between monitors goes to the nearest
+#                       point on a real one (so a gap never reads as "you
+#                       moved the mouse") | "cursor": the monitor the cursor is
+#                       on at the engage | "primary": exactly the behaviour
+#                       before v3.0.32 (the primary only, the cursor jumps to
+#                       where the hand points, none of the keys below).
+#                       HAND_MOUSE_SCREEN_RECT set to an area still wins.
+#   HAND_MOUSE_START_AT_CURSOR  True = engaging never moves the cursor: it starts
+#                       where it already is, and the difference to where the
+#                       hand points fades as the hand moves (below).
+#   HAND_MOUSE_OFFSET_BLEED  how fast that difference fades: this fraction of
+#                       the hand's travel (0.5: the cursor moves at 0.5-1.5x
+#                       the hand until it is gone; pushing past the edge uses it
+#                       up too; a still hand's tracking noise never fades it,
+#                       so it never drifts). 0 = it never fades; at most 1.
+#                       The same goes for the difference a drag or a scroll
+#                       leaves (the cursor stays put while the hand moves): it
+#                       joins this offset and fades the same way (a hand
+#                       pointing into a gap adds only the dead-zone lag).
+#   HAND_MOUSE_SCALE_DEADZONE  True = over a span the dead zone and the
+#                       smoothing work in one-monitor units (three monitors side
+#                       by side map the same hand motion to 3x the pixels), so a
+#                       still hand stays as still as on one monitor; a hand
+#                       pushed past the edge puts the cursor exactly on it.
+#                       That edge is reached at once (no smoothing lag), and a
+#                       monitor's edge beside a gap counts as an edge too.
 # All of these apply at the next start (Params are built once per process).
 HAND_MOUSE_ENABLED = False
 AIR_MOUSE_ENGINE = "kinect"
@@ -3700,6 +3788,27 @@ HAND_MOUSE_SETTLE_S = 0.40
 HAND_MOUSE_INPUT_QUIET_S = 1.0
 HAND_MOUSE_SIDE = "any"
 HAND_MOUSE_ENGAGE_HOLD_S = 0.30
+HAND_MOUSE_YIELD_EVERY_FRAME = True
+HAND_MOUSE_REAL_INPUT_PAUSE_S = 1.0
+HAND_MOUSE_REAL_INPUT_LETGO_S = 3
+HAND_MOUSE_REAL_INPUT_WINDOW_S = 5.0
+HAND_MOUSE_ENGAGE_RELEASE_MAX_S = 1.5
+HAND_MOUSE_DESK_BAND = "log"
+HAND_MOUSE_ENGAGE_MAX_Y = None       # None = per camera (see above)
+HAND_MOUSE_SCROLL_ARM_S = 1.5
+HAND_MOUSE_SCROLL_HOLD_S = 0.40
+HAND_MOUSE_SCROLL_STILL_HS = 0.35
+HAND_MOUSE_SCROLL_EDGE = 0.08
+HAND_MOUSE_SCROLL_QUIET_S = 2.0
+HAND_MOUSE_SCROLL_NOT_FROM_PINCH = True
+HAND_MOUSE_INPUT_QUIET_KINECT_S = 2.5
+HAND_MOUSE_ENGAGE_RETRY_S = 1.5
+HAND_MOUSE_CLICK_ARM_S = 0.5
+HAND_MOUSE_EPISODE_LOG = True
+HAND_MOUSE_MONITOR = "span"
+HAND_MOUSE_START_AT_CURSOR = True
+HAND_MOUSE_OFFSET_BLEED = 0.5
+HAND_MOUSE_SCALE_DEADZONE = True
 # ─── KINECT HAND STABILISER (2026-10-04, "hand tracking is unstable") ─────────
 # One shared stabiliser (audio/kinect_stabilizer.py) runs ONCE per real Kinect
 # body frame inside the bridge pump; the air-mouse, two-hand, gestures and
@@ -4812,11 +4921,16 @@ def _migrate_stale_default_overrides(path: str, data: dict) -> None:
 
 # None-default keys whose saved value is a FLOAT, not an int index (v3.0.29).
 # _apply_user_settings() gives them float(val) / None instead of int(val).
-_FLOAT_OR_NONE_KEYS = frozenset({"HAND_MOUSE_MIN_SCORE", "HAND_MOUSE_MIN_HAND_SIZE"})
+_FLOAT_OR_NONE_KEYS = frozenset({"HAND_MOUSE_MIN_SCORE", "HAND_MOUSE_MIN_HAND_SIZE",
+                                 "HAND_MOUSE_ENGAGE_MAX_Y"})
 # None-default keys whose saved value is a LIST (v3.0.29). Only these take one:
 # a list saved on an int|None index (MICROPHONE_INDEX, SPEAKER_INDEX) is still
 # dropped, as before - the audio code compares those numerically.
 _LIST_OR_NONE_KEYS = frozenset({"HAND_MOUSE_SCREEN_RECT", "WHISPER_TEMPERATURES"})
+# None-default keys that also take one of these WORDS (v3.0.32): a saved
+# "span" on HAND_MOUSE_SCREEN_RECT means "no set area: span every monitor"
+# (core/hand_mouse.Params.from_config). The int|None rung would drop it.
+_WORD_OR_NONE_KEYS = {"HAND_MOUSE_SCREEN_RECT": ("span",)}
 
 
 def _apply_user_settings() -> None:
@@ -4907,6 +5021,9 @@ def _apply_user_settings() -> None:
                 # MICROPHONE_INDEX is still dropped (v3.0.29 review).
                 if key in _LIST_OR_NONE_KEYS:
                     g[key] = list(val)
+            elif (cur is None and isinstance(val, str)
+                  and val.strip().lower() in _WORD_OR_NONE_KEYS.get(key, ())):
+                g[key] = val.strip().lower()
             elif _is_int_or_none:
                 if val is None or (isinstance(val, str) and val.strip() == ""):
                     # Only the genuinely-nullable knobs (None default) clear to
