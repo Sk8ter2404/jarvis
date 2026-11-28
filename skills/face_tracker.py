@@ -251,11 +251,32 @@ _face_visible_total = [0.0]      # list-wrapped so the loop can mutate it
 _pending_monitor: list[str | None] = []
 
 
+# The side-map value for a {"type": "kinect"} CAMERAS slot (v3.0.29). It is
+# never a monitor side: see _classify_sides.
+KINECT_SLOT = "kinect"
+
+
+def _is_kinect_slot(cam) -> bool:
+    try:
+        return str(cam.get("type") or "").strip().lower() == "kinect"
+    except Exception:
+        return False
+
+
 def _classify_sides(bc) -> tuple[frozenset[str], dict[int, str]]:
     """Read camera last-seen times and return (set of sides visible, side map).
 
     side ∈ {"left", "right"} based on each camera's look_x preset (matches
-    the heuristic _act_which_monitor already uses)."""
+    the heuristic _act_which_monitor already uses).
+
+    A KINECT SLOT IS NOT A SIDE (v3.0.29). With the Kinect as the face camera
+    (label "Kinect (under the middle monitor)", look_x 0.5) the side rule
+    called it "left", so whenever Kinect gaze had no body in view the webcam
+    fallback reported the LEFT monitor for every face the Kinect saw. It is in
+    the side map as KINECT_SLOT (its face still means "the user is visible",
+    see _poll_once) and never in the sides set. An entry without an "index"
+    (a Kinect saved without one used to be a KeyError in this poller every
+    tick) or that is not a dict is left out."""
     cameras = getattr(bc, "CAMERAS", []) or []
     # SIDE RULE: label first, then look_x with 0.5 counting as LEFT. The naive
     # `look_x < 0.5` here classified the owner's LEFT webcam (look_x is exactly
@@ -282,7 +303,12 @@ def _classify_sides(bc) -> tuple[frozenset[str], dict[int, str]]:
             return "right"
         return "left" if cam.get("look_x", 0.5) <= 0.5 else "right"
 
-    side_for_idx = {cam["index"]: _side(cam) for cam in cameras}
+    side_for_idx: dict = {}
+    for cam in cameras:
+        if not isinstance(cam, dict) or cam.get("index") is None:
+            continue
+        side_for_idx[cam["index"]] = (KINECT_SLOT if _is_kinect_slot(cam)
+                                      else _side(cam))
     now = time.time()
     seen_dict = getattr(bc, "_camera_last_seen", {}) or {}
     lock = getattr(bc, "_camera_state_lock", None)
@@ -300,7 +326,31 @@ def _classify_sides(bc) -> tuple[frozenset[str], dict[int, str]]:
                 s = side_for_idx.get(idx)
                 if s:
                     sides.add(s)
+    sides.discard(KINECT_SLOT)
     return frozenset(sides), side_for_idx
+
+
+def _kinect_slot_face_fresh(bc, side_map: dict) -> bool:
+    """True when a Kinect CAMERAS slot saw a face within FACE_FRESH_SECONDS.
+    Same last-seen record and lock as _classify_sides. NEVER raises."""
+    try:
+        k_idx = [i for i, s in (side_map or {}).items() if s == KINECT_SLOT]
+        if not k_idx:
+            return False
+        now = time.time()
+        seen_dict = getattr(bc, "_camera_last_seen", {}) or {}
+        lock = getattr(bc, "_camera_state_lock", None)
+
+        def _fresh():
+            return any((seen_dict.get(i) or 0.0)
+                       and (now - (seen_dict.get(i) or 0.0)) <= FACE_FRESH_SECONDS
+                       for i in k_idx)
+        if lock is not None:
+            with lock:
+                return bool(_fresh())
+        return bool(_fresh())
+    except Exception:
+        return False
 
 
 def _monitor_name_from_sides(bc, sides: frozenset[str]) -> str:
@@ -1157,6 +1207,12 @@ def _poll_once(bc) -> None:
     sides, _side_map = _classify_sides(bc)
     # FALLBACK signal: which monitor the 2-webcam look_x heuristic infers.
     camera_monitor = _monitor_name_from_sides(bc, sides)
+    # A face on the Kinect CAMERA (v3.0.29) means "visible", but says nothing
+    # about which monitor: the fallback is "not known" (None), never "away"
+    # and never the "left" the side rule used to give it.
+    kinect_cam_face = _kinect_slot_face_fresh(bc, _side_map)
+    if not sides and kinect_cam_face:
+        camera_monitor = None
     now = time.time()
 
     # Kinect skeleton presence (opt-in). Read it once per tick and fold it into
@@ -1219,8 +1275,9 @@ def _poll_once(bc) -> None:
         # webcams OFF a Kinect-tracked user still counts as in-view (and the
         # in-view dwell total keeps accruing).
         was_visible = _state["face_visible"]
-        is_visible  = bool(sides) or (kinect_monitor is not None
-                                      and kinect_monitor != "away")
+        is_visible  = (bool(sides) or kinect_cam_face
+                       or (kinect_monitor is not None
+                           and kinect_monitor != "away"))
         if is_visible:
             if not _state["first_face_at"]:
                 _state["first_face_at"] = now

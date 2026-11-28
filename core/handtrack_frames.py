@@ -117,6 +117,91 @@ def jarvis_alive_path() -> str:
     return os.path.join(data_dir(), JARVIS_FILE_NAME)
 
 
+# ── one writer at a time ACROSS PROCESSES (v3.0.29 fixer) ─────────────────
+# The seqlock protects a reader from ONE writer. With the out-of-process
+# Kinect colour publisher (tools/kinect_color_publisher.py, default OFF) a
+# second process can write the same segment, and around a handover (the
+# heartbeat is read every 0.5 s and trusted for 2 s) both did: writer B could
+# set seq_begin=b, copy and set seq=b while writer A was still copying, and a
+# reader then accepted a frame A was overwriting. Their seq counters were
+# independent too, so values could collide. Every writer that may share the
+# segment with another process now takes this non-blocking OS file lock for
+# the copy (skipping the frame when the other one holds it) and continues
+# the segment's own seq, so frames never tear and seq never repeats. The OS
+# drops the lock if a writer dies. JARVIS takes it only while
+# HAND_TRACK_KINECT_PUBLISHER is on; the child always does.
+WRITER_LOCK_FILE_NAME = ".handtrack_frame_writer.lock"
+
+
+def writer_lock_path() -> str:
+    return os.path.join(data_dir(), WRITER_LOCK_FILE_NAME)
+
+
+class CrossProcessWriterLock:
+    """A non-blocking exclusive lock on a small file (msvcrt on Windows,
+    fcntl.flock elsewhere). try_acquire() never waits; release() and close()
+    never raise. One instance per writer; not reentrant."""
+
+    def __init__(self, path: Optional[str] = None):
+        self._path = path or writer_lock_path()
+        self._fh = None
+        self._held = False
+        self.contended = 0              # times the other writer held it
+
+    def _file(self):
+        if self._fh is None:
+            d = os.path.dirname(self._path)
+            if d:
+                os.makedirs(d, exist_ok=True)
+            self._fh = open(self._path, "a+b")
+        return self._fh
+
+    def try_acquire(self) -> bool:
+        if self._held:
+            return True
+        try:
+            fh = self._file()
+            if os.name == "nt":
+                import msvcrt
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self._held = True
+            return True
+        except (OSError, ValueError):
+            self.contended += 1
+            return False
+
+    def release(self) -> None:
+        if not self._held:
+            return
+        self._held = False
+        try:
+            fh = self._fh
+            if fh is None:
+                return
+            if os.name == "nt":
+                import msvcrt
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        except Exception:
+            pass
+
+    def close(self) -> None:
+        self.release()
+        fh, self._fh = self._fh, None
+        if fh is not None:
+            try:
+                fh.close()
+            except Exception:
+                pass
+
+
 def file_age_s(path: str, now: Optional[float] = None) -> Optional[float]:
     """Seconds since ``path`` was last modified, or None when absent."""
     try:
@@ -226,6 +311,21 @@ class HandTrackFrames:
         # reader thread (FramePump below): one writer at a time, so two copies
         # can never interleave inside the seqlock.
         self._pub_lock = threading.Lock()
+        # Set (CrossProcessWriterLock) when another PROCESS may write this
+        # segment too - see WRITER_LOCK_FILE_NAME. None = the only writer.
+        self.writer_lock = None
+        self.lock_skips = 0             # frames skipped: the other writer had it
+
+    def set_writer_lock(self, lock) -> None:
+        """Share the segment with another writer process (``lock`` = a
+        CrossProcessWriterLock) or stop sharing it (None)."""
+        with self._pub_lock:
+            old, self.writer_lock = self.writer_lock, lock
+        if old is not None and old is not lock:
+            try:
+                old.close()
+            except Exception:
+                pass
 
     # ── is anyone listening? ────────────────────────────────────────────
     def active(self) -> bool:
@@ -265,8 +365,18 @@ class HandTrackFrames:
         self._shm = shm
         buf = shm.buf
         hdr = unpack_header(buf)
-        self._seq = int(hdr["seq"]) if hdr else 0
-        buf[:HEADER_SIZE] = pack_header(self._seq, 0)
+        if hdr:
+            # ATTACHING TO A LIVE SEGMENT LEAVES ITS HEADER ALONE (v3.0.29
+            # review). Another writer (the Kinect colour publisher child, or
+            # JARVIS's own feed) may have just published a frame there; a
+            # fresh header (ts 0, 640x480, no source, seq_begin = seq) written
+            # outside the writer lock relabelled that frame, and a reader got
+            # it as 640x480 with a black band and no timestamp. Continue its
+            # seq instead; the next publish writes the whole header.
+            self._seq = max(int(hdr["seq"]), int(hdr["seq_begin"]))
+        else:
+            self._seq = 0
+            buf[:HEADER_SIZE] = pack_header(self._seq, 0)
         self._view = np.ndarray((HEIGHT, WIDTH, CHANNELS), dtype=np.uint8,
                                 buffer=buf, offset=HEADER_SIZE)
         self._view_wh = (WIDTH, HEIGHT)
@@ -328,19 +438,34 @@ class HandTrackFrames:
             else:
                 small = frame
             buf = self._shm.buf
-            ts = int(self._wall() * 1000)
-            nxt = self._seq + 1
-            # seqlock: announce the write, copy pixels + size, then publish the
-            # new seq (a reader that sees seq_begin != seq skips the frame).
-            struct.pack_into("<Q", buf, OFF_SEQ_BEGIN, nxt)
-            self._view_for(tw, th)[:, :, :] = small
-            struct.pack_into("<II", buf, OFF_WH, tw, th)
             try:
                 src = int(source) & 0xFFFFFFFF
             except Exception:
                 src = SOURCE_UNKNOWN
-            struct.pack_into("<I", buf, OFF_SOURCE, src)
-            struct.pack_into("<QQ", buf, OFF_SEQ, nxt, ts)   # seq then timestamp
+            lk = self.writer_lock
+            if lk is not None and not lk.try_acquire():
+                self.lock_skips += 1          # the other process is writing
+                return False
+            try:
+                ts = int(self._wall() * 1000)
+                nxt = self._seq + 1
+                if lk is not None:
+                    # Continue the SEGMENT's seq, not only our own: the other
+                    # writer advanced it, and a repeated value would read as
+                    # "no new frame" (or a stale one as new).
+                    cur = max(struct.unpack_from("<Q", buf, OFF_SEQ)[0],
+                              struct.unpack_from("<Q", buf, OFF_SEQ_BEGIN)[0])
+                    nxt = max(nxt, cur + 1)
+                # seqlock: announce the write, copy pixels + size, then publish
+                # the new seq (a reader that sees seq_begin != seq skips it).
+                struct.pack_into("<Q", buf, OFF_SEQ_BEGIN, nxt)
+                self._view_for(tw, th)[:, :, :] = small
+                struct.pack_into("<II", buf, OFF_WH, tw, th)
+                struct.pack_into("<I", buf, OFF_SOURCE, src)
+                struct.pack_into("<QQ", buf, OFF_SEQ, nxt, ts)   # seq then timestamp
+            finally:
+                if lk is not None:
+                    lk.release()
             self._seq = nxt
             self._last_pub = now
             self._frames += 1

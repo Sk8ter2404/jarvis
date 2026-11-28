@@ -18,7 +18,8 @@ selected) and, when no pump is feeding, by the face-tracking loop (the thread
 that already reads Kinect colour for the preview composite). Either way it
 only uses the bridge's own accessors
 (``get_stream_health`` for "is a runtime open", ``frame_clock`` to skip a frame
-it already sent, ``get_color_bgr`` / ``get_depth`` for the pixels), so the
+it already sent, ``get_color_small`` (v3.0.29; ``get_color_bgr`` on a bridge
+without it) / ``get_depth`` for the pixels), so the
 bridge's freshness rules apply unchanged and the pump is never touched. It
 NEVER raises; at most ``MAX_FPS`` frames per second; with no tracker alive or
 another camera selected it is one string compare.
@@ -149,6 +150,25 @@ DEPTH_MIN_GAP_S = 0.06
 # once, so they stay aligned. Only this hand-tracking feed: face ID, the
 # room scan and the other Kinect readers keep the bridge's frames untouched.
 KINECT_COLOR_MIRRORED = True
+# The size the colour frame is published at (v3.0.29): what
+# handtrack_frames.fit_size makes of 1920x1080 (a test pins the two equal).
+# The bridge's get_color_small resizes the 1080p BGRA buffer straight to this
+# and only then converts + flips: no 8.3 MB copy and no 6.2 MB mirror copy per
+# frame (9.6 ms -> ~1.1 ms on the desktop), identical pixels for the tracker.
+PUB_W = 640
+PUB_H = 360
+# The out-of-process colour publisher (v3.0.29, tools/kinect_color_publisher.py,
+# HAND_TRACK_KINECT_PUBLISHER). Its heartbeat file says whether it wrote a
+# colour frame in the last PUBLISHER_PUB_FRESH_S; while that is fresh this
+# feed publishes NO colour and keeps the depth. Around a handover both
+# processes can publish for a second or two; the seqlock alone does NOT make
+# that safe (two writers can interleave inside it), so while the setting is on
+# every colour copy, ours and the child's, is taken under the cross-process
+# writer lock (core/handtrack_frames.CrossProcessWriterLock).
+PUBLISHER_FILE_NAME = ".handtrack_kinect_pub"
+PUBLISHER_FRESH_S = 2.0           # an older heartbeat = no publisher
+PUBLISHER_PUB_FRESH_S = 1.0       # the child's own "published lately" window
+PUBLISHER_CHECK_S = 0.5           # the heartbeat file is read at most this often
 IDLE_CLOSE_S = 60.0
 ERROR_BACKOFF_S = 5.0
 FIT_RETRY_S = 30.0
@@ -175,6 +195,76 @@ _SOURCE_KINECT = 2
 
 def is_kinect_setting(setting) -> bool:
     return str(setting or "").strip().lower() in KINECT_WORDS
+
+
+# ── the out-of-process colour publisher's heartbeat (v3.0.29) ────────────
+def publisher_heartbeat_path() -> str:
+    """data/.handtrack_kinect_pub (next to core/)."""
+    import os
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                        "data", PUBLISHER_FILE_NAME)
+
+
+def read_publisher_heartbeat(path: Optional[str] = None,
+                             wall: Callable[[], float] = time.time) -> Optional[dict]:
+    """The publisher's last status (JSON) with ``age_s`` (from its mtime), or
+    None when there is none. Never raises."""
+    try:
+        import json
+        import os
+        p = path or publisher_heartbeat_path()
+        mtime = os.stat(p).st_mtime
+        with open(p, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        if not isinstance(d, dict):
+            return None
+        d["age_s"] = max(0.0, wall() - mtime)
+        return d
+    except Exception:
+        return None
+
+
+def publisher_feeding(hb: Optional[dict]) -> bool:
+    """True when heartbeat ``hb`` says the child is writing colour frames now:
+    fresh (PUBLISHER_FRESH_S) and it published within its own window."""
+    try:
+        return (isinstance(hb, dict) and float(hb.get("age_s", 1e9)) <= PUBLISHER_FRESH_S
+                and bool(hb.get("publishing")))
+    except Exception:
+        return False
+
+
+def _segment_seq_reader():
+    """() -> the colour segment's current seq (0 when it cannot be read): the
+    depth plane is stamped with the colour frame it belongs to, and while the
+    publisher writes colour that seq lives only in the segment header. The
+    segment is attached on first use and kept. Never raises."""
+    cell = [None]
+
+    def read() -> int:
+        try:
+            if cell[0] is None:
+                from multiprocessing import shared_memory
+                from core import handtrack_frames as hf
+                try:
+                    cell[0] = shared_memory.SharedMemory(name=hf.SHM_NAME, track=False)
+                except TypeError:                         # Python < 3.13
+                    cell[0] = shared_memory.SharedMemory(name=hf.SHM_NAME)
+            from core import handtrack_frames as hf
+            return int(struct.unpack_from("<Q", cell[0].buf, hf.OFF_SEQ)[0])
+        except Exception:
+            return 0
+
+    def close() -> None:
+        shm, cell[0] = cell[0], None
+        if shm is not None:
+            try:
+                shm.close()
+            except Exception:
+                pass
+
+    read.close = close
+    return read
 
 
 # ── calibration ──────────────────────────────────────────────────────────
@@ -494,16 +584,28 @@ class KinectFeed:
       setting    () -> HAND_TRACK_CAMERA string
       depth_on   () -> HOLO_DEPTH_ENABLED bool
       session    () -> True while a Kinect hologram is up (default: none)
+      publisher  () -> the colour publisher's heartbeat dict or None (default:
+                 read_publisher_heartbeat, asked only while
+                 HAND_TRACK_KINECT_PUBLISHER is on)
+      segment_seq () -> the colour segment's seq (default: attach + read it)
     """
 
     def __init__(self, bridge=None, frames=None, depth_writer=None, setting=None,
-                 depth_on=None, clock=time.monotonic, session=None):
+                 depth_on=None, clock=time.monotonic, session=None,
+                 publisher=None, segment_seq=None, publisher_on=None):
         self._session = session            # () -> a Kinect hologram is up
         self._bridge = bridge
         self._frames = frames
         self._setting = setting
         self._depth_on = depth_on
         self._clock = clock
+        self._publisher = publisher
+        self._publisher_on = publisher_on
+        self._segment_seq = segment_seq
+        self._pub_checked_at = -1e9
+        self._pub_feeding = False
+        self._lock_ours = False            # we set the frames writer's lock
+        self.publisher_steps = 0
         self.depth_writer = depth_writer if depth_writer is not None else DepthWriter()
         self._last_pub = -1e9
         self._last_depth_pub = -1e9
@@ -537,6 +639,54 @@ class KinectFeed:
         """HOLO_DEPTH_ENABLED, or a Kinect hologram (which asked for depth)."""
         v = self._depth_on() if self._depth_on else self._cfg("HOLO_DEPTH_ENABLED", False)
         return bool(v) or (self._session is not None and bool(self._session()))
+
+    def _publisher_setting(self) -> bool:
+        try:
+            return bool(self._publisher_on() if self._publisher_on
+                        else self._cfg("HAND_TRACK_KINECT_PUBLISHER", False))
+        except Exception:
+            return False
+
+    def _sync_writer_lock(self, wr) -> None:
+        """While the child publisher may write the colour segment too, our
+        writer takes the cross-process writer lock for every copy
+        (handtrack_frames.CrossProcessWriterLock): around a handover both
+        processes publish, and two writers inside one seqlock can hand the
+        tracker a torn frame. Off = no lock (the only writer). Never raises."""
+        try:
+            setter = getattr(wr, "set_writer_lock", None)
+            if not callable(setter):
+                return
+            on = self._publisher_setting()
+            have = getattr(wr, "writer_lock", None) is not None
+            if on and not have:
+                from core import handtrack_frames
+                setter(handtrack_frames.CrossProcessWriterLock())
+                self._lock_ours = True
+            elif not on and have and getattr(self, "_lock_ours", False):
+                setter(None)
+                self._lock_ours = False
+        except Exception:
+            pass
+
+    def publisher_active(self) -> bool:
+        """The out-of-process colour publisher is writing the segment now
+        (HAND_TRACK_KINECT_PUBLISHER on and its heartbeat says so). Read at
+        most every PUBLISHER_CHECK_S. Never raises."""
+        try:
+            on = self._publisher_setting()
+            if not on:
+                self._pub_feeding = False
+                return False
+            now = self._clock()
+            if now - self._pub_checked_at >= PUBLISHER_CHECK_S:
+                self._pub_checked_at = now
+                read = self._publisher or read_publisher_heartbeat
+                self._pub_feeding = publisher_feeding(read())
+            return self._pub_feeding
+        except Exception:
+            self._pub_feeding = False
+            return False
 
     def _bridge_mod(self):
         if self._bridge is None:
@@ -586,12 +736,20 @@ class KinectFeed:
             self._idle_close()
             return self._note("tracker away")
         self._inactive_since = 0.0
+        self._sync_writer_lock(wr)
         now = self._clock()
         if now < self._backoff_until:
             return self._note("backing off")
+        kb = self._bridge_mod()
+        # The '[kinect] colour 30s: ...' delivery line (v3.0.29), while the
+        # tracker runs: one lock + a subtraction when it is not due.
+        _stats = getattr(kb, "log_colour_stats_if_due", None)
+        if callable(_stats):
+            _stats()
+        if self.publisher_active():
+            return self._publisher_step(kb, now)
         if now - self._last_pub < MIN_GAP_S:
             return self._note("rate cap")
-        kb = self._bridge_mod()
         # The colour clock first (2026-11-17): it is a pure attribute peek, and
         # the pump asks ~100 times a second, so "nothing new yet" must not pay
         # for the health dict. It opens nothing (BridgeContractTests).
@@ -601,11 +759,16 @@ class KinectFeed:
         health = kb.get_stream_health() or {}
         if not health.get("open") or health.get("enabled") is False:
             return self._note("kinect not open")
-        frame = kb.get_color_bgr(require_new=False)
+        small = getattr(kb, "get_color_small", None)
+        if callable(small):
+            # v3.0.29: resized before it is converted / flipped (see PUB_W).
+            frame = small(PUB_W, PUB_H, mirror=KINECT_COLOR_MIRRORED)
+        else:
+            frame = kb.get_color_bgr(require_new=False)
+            if frame is not None and KINECT_COLOR_MIRRORED:
+                frame = frame[:, ::-1].copy()    # back to the true orientation
         if frame is None:
             return self._note("no colour frame")
-        if KINECT_COLOR_MIRRORED:
-            frame = frame[:, ::-1].copy()        # back to the true orientation
         if not wr.publish(frame, source=_SOURCE_KINECT):
             return self._note("writer declined")
         self._last_pub = now
@@ -615,6 +778,22 @@ class KinectFeed:
         if self.depth_wanted() and now - self._last_depth_pub >= DEPTH_MIN_GAP_S:
             self._depth_step(kb, now, color_seq)
         return self._note("")
+
+    def _publisher_step(self, kb, now: float) -> str:
+        """The child publisher writes the colour: publish only the depth plane
+        (when wanted), stamped with the segment's current colour seq."""
+        self.publisher_steps += 1
+        if self.depth_wanted() and now - self._last_depth_pub >= DEPTH_MIN_GAP_S:
+            health = kb.get_stream_health() or {}
+            if health.get("open") and health.get("enabled") is not False:
+                if self._segment_seq is None:
+                    self._segment_seq = _segment_seq_reader()
+                try:
+                    color_seq = int(self._segment_seq() or 0)
+                except Exception:
+                    color_seq = 0
+                self._depth_step(kb, now, color_seq)
+        return self._note("publisher")
 
     def _depth_step(self, kb, now: float, color_seq: int) -> None:
         depth = kb.get_depth(require_new=True)
@@ -635,6 +814,9 @@ class KinectFeed:
             self._inactive_since = now
         elif now - self._inactive_since > IDLE_CLOSE_S and self.depth_writer.is_open:
             self.depth_writer.close()
+            close_seq = getattr(self._segment_seq, "close", None)
+            if callable(close_seq):
+                close_seq()
 
     def _note(self, reason: str) -> str:
         self.last_reason = reason
@@ -651,6 +833,7 @@ class KinectFeed:
                 "color_frames": self.color_frames, "depth_frames": self.depth_frames,
                 "depth_active": self.depth_active(), "reason": self.last_reason,
                 "last_error": self.last_error,
+                "publisher": bool(self._pub_feeding),
                 "registration": (None if c is None else
                                  {"method": "sdk-fit" if c.method == METHOD_SDK_FIT
                                   else "nominal-fov", "residual_px": c.residual_px})}

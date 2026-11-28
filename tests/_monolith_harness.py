@@ -461,6 +461,14 @@ _MONOLITH_RESTORE_NAMES = (
     # _dshow_name_to_index() answer out of a stale cache instead of the device
     # list the test just installed — i.e. green for the wrong reason.
     "_dshow_open_devices_cache",
+    # The v3.0.29 black-run start stamps and the Kinect-slot "no webcam
+    # fallback" note throttle. (The remembered SOFTWARE-camera list,
+    # _dshow_soft_enum_state, is reset by _restore_monolith_pristine through
+    # the monolith's own reset instead: it holds the enumeration worker's
+    # Thread, which cannot be deep-copied, and a run whose first monolith
+    # test came after a test that had already enumerated crashed here.)
+    "_camera_black_run_since",
+    "_kinect_slot_no_fallback_noted",
     # ── single-flight / barge-in counter cells (2026-07-08 bug-hunt) ────────
     # New single-element-list cells: reset in place so a test that abandons a
     # clone worker (leaving _voice_clone_inflight True) or accepts a barge-in
@@ -541,6 +549,9 @@ _MONOLITH_RESTORE_NAMES = (
 # tracked name to a (kind, pristine_deepcopy) pair so we can restore in place.
 _MONOLITH_PRISTINE: dict = {}
 _MONOLITH_PRISTINE_READY = False
+# Restore slots _capture_monolith_pristine could not deep-copy (named on
+# stderr when it skipped them; a test can read the list).
+_MONOLITH_PRISTINE_SKIPPED: list = []
 
 # Container kinds we restore IN PLACE to preserve object identity (so the
 # re-exported aliases in core.state / consumer skills keep pointing at the
@@ -559,8 +570,21 @@ def _capture_monolith_pristine(bc) -> None:
         val = getattr(bc, name)
         if isinstance(val, _IN_PLACE_TYPES):
             # Deep-copy so nested mutation (e.g. CAMERAS' inner dicts, the
-            # device-cache values) is captured, not aliased.
-            _MONOLITH_PRISTINE[name] = ("inplace", copy.deepcopy(val))
+            # device-cache values) is captured, not aliased. A slot that cannot
+            # be deep-copied (it holds a thread or a lock) is skipped rather
+            # than crashing the whole run before its first monolith test -
+            # but NAMED, once (this runs once per run), on stderr: a skipped
+            # slot is never restored between tests, so a leak through it must
+            # never be silent. Reset such a slot in _restore_monolith_pristine
+            # by hand (as _dshow_soft_enum_state is) or keep it copyable.
+            try:
+                _MONOLITH_PRISTINE[name] = ("inplace", copy.deepcopy(val))
+            except Exception as e:
+                _MONOLITH_PRISTINE_SKIPPED.append(name)
+                print(f"[monolith-harness] restore slot {name!r} cannot be "
+                      f"deep-copied ({type(e).__name__}); it is NOT restored "
+                      f"between tests", file=sys.stderr)
+                continue
         else:
             # Scalars / module refs / handles: keep the reference itself.
             _MONOLITH_PRISTINE[name] = ("rebind", val)
@@ -601,6 +625,18 @@ def _restore_monolith_pristine(bc) -> None:
             pass
     _reset_filler_state(bc)
     _reset_camera_gate(bc)
+    # The remembered software-camera list (v3.0.29), kept for a minute: a list
+    # left by one test's fake pygrabber would pin the NEXT test's fingerprint.
+    # Back to its import-time values, worker included: a previous test's
+    # worker still finishing would otherwise be joined (and its answer taken)
+    # by the next test instead of that test starting its own. A worker only
+    # ever writes its OWN box, so forgetting it here is safe.
+    try:
+        with bc._dshow_soft_enum_lock:
+            bc._dshow_soft_enum_state.update(names=None, at=0.0, worker=None,
+                                             box=None, started=0.0)
+    except Exception:
+        pass
     try:
         bc._turn_timing.reset()
     except Exception:

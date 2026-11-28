@@ -29,7 +29,7 @@ into a request handler.
 from __future__ import annotations
 
 __all__ = ["PREVIEW_KEYS", "KINECT_KEY", "percam_side", "tiles_from_config",
-           "gate_summary", "fmt_wait"]
+           "gate_summary", "fmt_wait", "is_kinect_entry", "normalize_cameras"]
 
 KINECT_KEY = "kinect"
 # Every per-camera preview file the monolith may write, and so every ?cam=
@@ -41,7 +41,18 @@ def percam_side(cam: dict) -> str:
     """Stable per-camera preview key from a CAMERAS entry. Label first
     ("Left webcam (left monitor)"), look_x fallback with 0.5 counting as left
     (same rule as skills/camera_system — look_x<0.5 misclassified the live
-    LEFT cam whose look_x is exactly 0.5)."""
+    LEFT cam whose look_x is exactly 0.5).
+
+    A {"type": "kinect"} slot is "kinect" (v3.0.29), never a side. With the
+    Kinect as the only camera ("Kinect (under the middle monitor)", look_x
+    0.5) the old rule called it "left": every face it saw meant "the left
+    monitor", and the producer wrote its 1080p frame into the LEFT webcam's
+    tile, which no dashboard tile shows for a Kinect. Callers that match a
+    side ("left"/"right") therefore never match a Kinect slot, and the
+    per-camera tile writers skip it explicitly ("kinect" is the skeleton
+    composite's own tile)."""
+    if is_kinect_entry(cam):
+        return KINECT_KEY
     lbl = str(cam.get("label", "")).lower()
     if "left" in lbl:
         return "left"
@@ -53,8 +64,140 @@ def percam_side(cam: dict) -> str:
         return "left"
 
 
-def _is_kinect_entry(cam: dict) -> bool:
-    return str(cam.get("type", "")).strip().lower() == KINECT_KEY
+def is_kinect_entry(cam) -> bool:
+    """True for a CAMERAS entry of {"type": "kinect"} (any case). Never raises."""
+    try:
+        return str(cam.get("type", "")).strip().lower() == KINECT_KEY
+    except Exception:
+        return False
+
+
+_is_kinect_entry = is_kinect_entry      # the old private name, kept for callers
+
+
+def _as_index(v):
+    """``v`` as a plain non-negative int camera index, or None (missing, a
+    bool, a fraction, junk)."""
+    if v is None or isinstance(v, bool):
+        return None
+    try:
+        f = float(v)
+        i = int(f)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if f != i or i < 0:
+        return None
+    return i
+
+
+def _as_float(v, default: float) -> float:
+    if isinstance(v, bool):
+        return default
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def normalize_cameras(entries) -> "tuple[list, list]":
+    """``(cameras, notes)``: CAMERAS made safe for every consumer (v3.0.29).
+
+    Every reader in the monolith, the face-track poller (skills/face_tracker)
+    and the which-monitor action indexes ``cam["index"]``, ``cam["label"]``,
+    ``cam["primary"]`` and ``cam["look_x"]``/``["look_y"]`` directly. A Kinect
+    entry saved WITHOUT an "index" (the Kinect has no capture index of its
+    own) crashed boot with a KeyError in probe_cameras_and_update_config and
+    then in the poller. Here every entry gets all five keys:
+
+      * ``index`` - kept when it is a non-negative int (or "2" / 2.0).
+        Missing or junk: the smallest index no other entry uses (0 for a lone
+        Kinect). A KINECT slot that SHARES its index with another entry is
+        moved to a free one: the index is only its identity (the Kinect opens
+        through its bridge, never by index), and two cameras on one index
+        share every per-camera record (last frame, read errors, quarantine).
+        A webcam keeps its index - that one is a real DirectShow index.
+      * ``type`` - "kinect" whatever its case (``== "kinect"`` is the test
+        everywhere else).
+      * ``label`` - the name, or "Kinect", or "Camera N".
+      * ``primary`` - a bool (missing = False). No primary is promoted here;
+        the boot probes already promote a survivor.
+      * ``look_x`` / ``look_y`` - floats, 0.5 when missing or junk.
+
+    A bare int (the oldest CAMERAS shape) becomes an entry; anything else
+    that is not a dict is dropped. Index, type and dropped-entry changes are
+    described in ``notes``; a filled-in label, primary or look is NOT (it is
+    routine), so callers must write the result back whenever it differs from
+    the input, not only when there are notes. The input is never mutated. Never raises: on an unexpected error the
+    input comes back as a list, unchanged."""
+    notes: list = []
+    try:
+        raw = list(entries or [])
+    except Exception:
+        return [], ["CAMERAS is not a list - ignored"]
+    try:
+        out: list = []
+        for n, cam in enumerate(raw):
+            if isinstance(cam, dict):
+                out.append(dict(cam))
+            elif not isinstance(cam, str) and _as_index(cam) is not None:
+                out.append({"index": _as_index(cam)})
+                notes.append("entry %d was a bare index %r - made an entry"
+                             % (n, cam))
+            else:
+                notes.append("entry %d (%s) is not a camera entry - dropped"
+                             % (n, type(cam).__name__))
+        # Real webcam indices first, so a Kinect is the one that moves.
+        used: set = set()
+        for cam in out:
+            if is_kinect_entry(cam):
+                continue
+            i = _as_index(cam.get("index"))
+            if i is not None:
+                used.add(i)
+
+        def _free() -> int:
+            i = 0
+            while i in used:
+                i += 1
+            return i
+
+        for cam in out:
+            kinect = is_kinect_entry(cam)
+            if kinect and cam.get("type") != KINECT_KEY:
+                cam["type"] = KINECT_KEY
+            i = _as_index(cam.get("index"))
+            if kinect:
+                if i is None or i in used:
+                    new = _free()
+                    if "index" not in cam:
+                        notes.append("the Kinect entry had no index - using %d"
+                                     % new)
+                    elif i is None:
+                        notes.append("the Kinect entry's index %r is not a "
+                                     "number - using %d"
+                                     % (cam.get("index"), new))
+                    else:
+                        notes.append("the Kinect entry shared index %d with "
+                                     "another camera - using %d" % (i, new))
+                    i = new
+                used.add(i)
+            elif i is None:
+                i = _free()
+                notes.append("%s had no usable index - using %d"
+                             % (repr(cam.get("label") or cam.get("name")
+                                     or "a camera entry"), i))
+                used.add(i)
+            if type(cam.get("index")) is not int or cam.get("index") != i:
+                cam["index"] = i
+            if not str(cam.get("label") or "").strip():
+                nm = str(cam.get("name") or "").strip()
+                cam["label"] = nm or ("Kinect" if kinect else "Camera %d" % i)
+            cam["primary"] = bool(cam.get("primary", False))
+            cam["look_x"] = _as_float(cam.get("look_x", 0.5), 0.5)
+            cam["look_y"] = _as_float(cam.get("look_y", 0.5), 0.5)
+        return out, notes
+    except Exception:
+        return raw, notes
 
 
 def tiles_from_config(cameras, kinect_enabled, gate_key=None) -> list:
@@ -77,7 +220,7 @@ def tiles_from_config(cameras, kinect_enabled, gate_key=None) -> list:
         if not isinstance(cam, dict):
             continue
         try:
-            if _is_kinect_entry(cam):
+            if is_kinect_entry(cam):
                 kinect_in_cameras = True
                 continue
             side = percam_side(cam)

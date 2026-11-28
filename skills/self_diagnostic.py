@@ -258,6 +258,12 @@ _UNVERIFIED_SHORT_CAUSES: dict[str, str] = {
     # 2026-09-29: the camera open gate held the device (USB-storm cool-down,
     # a reopen backoff, the Kinect bridge streaming it). Marker-free, spoken.
     "camera_gate":     "JARVIS was giving the cameras a rest",
+    # v3.0.29: the only camera listed is the Kinect, which this probe never
+    # opens (its bridge owns it) and whose frames were not fresh.
+    "camera_kinect":   "the Kinect is the only camera and its bridge looks after it",
+    # v3.0.29 fixer: Media Foundation's device list could not be read, so no
+    # index could be named and none was opened on a guess.
+    "camera_list":     "the list of cameras was unreadable",
     "stt_busy":        "a transcription was already in flight",
     "host_not_loaded": "the host module was not loaded",
 }
@@ -1187,6 +1193,32 @@ def _camera_gate_says_absent(bc, cam) -> bool:
         return False
 
 
+def _kinect_slot_record(cam: dict, health: dict, now: float):
+    """The ownership record for a {"type": "kinect"} CAMERAS slot, from the
+    producer's own telemetry for its index (it reads the Kinect's colour
+    stream through KinectCapture and stamps last_frame_at like any camera).
+    ``probe_index`` is None and ``kinect`` True: it is never in the scan's
+    index space. None when it cannot be built. NEVER raises."""
+    try:
+        cfg_idx = cam.get("index")
+        h = (health or {}).get(cfg_idx) or {}
+        last_at = max(float(h.get("last_frame_at") or 0.0),
+                      float(h.get("black_frame_at") or 0.0))
+        age = (now - last_at) if last_at else None
+        return {"config_index":     cfg_idx,
+                "label":            cam.get("label") or "Kinect",
+                "kinect":           True,
+                "held":             False,
+                "last_frame_age_s": None if age is None else round(age, 1),
+                "quarantined":      bool(h.get("quarantined")),
+                "benched_free":     False,
+                "last_read_error":  h.get("last_read_error"),
+                "absent":           False,
+                "probe_index":      None}
+    except Exception:
+        return None
+
+
 def _producer_camera_ownership(backend: str) -> dict:
     """Which capture targets the face-tracking producer OWNS right now, in
     ``backend``'s index space, plus what its own telemetry says about each.
@@ -1267,7 +1299,18 @@ def _producer_camera_ownership(backend: str) -> dict:
             continue
         # A Kinect slot is not a cv2 webcam — the producer reaches it through
         # pykinect2, never through VideoCapture, so it owns no index here.
-        if str(cam.get("type") or "").lower() == "kinect":
+        # But its frames ARE the producer's frames (v3.0.29): with the Kinect
+        # as the face camera, a colour frame within _PRODUCER_FRAME_FRESH_S
+        # proves the camera works exactly as a fresh webcam frame does, and
+        # the scan below (which never opens the Kinect) has nothing else to
+        # test on a Kinect-only rig.
+        if str(cam.get("type") or "").strip().lower() == "kinect":
+            k_rec = _kinect_slot_record(cam, health, now)
+            if k_rec is not None:
+                out["cameras"].append(k_rec)
+                age = k_rec["last_frame_age_s"]
+                if age is not None and age <= _PRODUCER_FRAME_FRESH_S:
+                    out["fresh"].append(k_rec)
             continue
         cfg_idx = cam.get("index")
         name    = (cam.get("name") or "").strip()
@@ -1381,6 +1424,76 @@ def _face_cascade_status(cv2_mod) -> "tuple[bool, str]":
         return True, "loaded"
     except Exception as e:
         return False, f"face cascade failed: {type(e).__name__}: {e}"
+
+
+# The legacy scan when the device list cannot be read (DirectShow, CI, no
+# Media Foundation): "most laptops expose the integrated camera at 0, USB
+# cams take 1/2". _SCAN_MAX caps a long Media Foundation list.
+_LEGACY_SCAN = (0, 1, 2)
+_SCAN_MAX = 8
+
+
+# The not_scanned reason for an index the device list could not name.
+_NOT_ON_LIST = "not on the device list"
+
+
+def _scan_indices(backend: str) -> "tuple[tuple, str]":
+    """``(indices, note)`` the webcam scan may open (v3.0.29).
+
+    Media Foundation with a readable device list: exactly its indices,
+    ``range(len(names))`` (capped at _SCAN_MAX) - an index the list does not
+    have is a device that is not there, and opening it only counted a failed
+    open toward the USB-storm breaker. An EMPTY list scans nothing. No list
+    (enumeration unavailable) or DirectShow: the legacy 0, 1, 2, whose gate
+    keys the loop still checks. NEVER raises.
+
+    The list is the MONOLITH's (its _camera_backend.msmf_device_names, the
+    TTL-cached one camera_gate_key_for_scan names each index from), so the
+    indices scanned and the keys they are judged by come from one list. No
+    monolith loaded (CI, a bare skill import) = no list = the legacy scan."""
+    if backend != "msmf":
+        return _LEGACY_SCAN, ""
+    names = None
+    try:
+        bc = _bc()
+        be = getattr(bc, "_camera_backend", None) if bc is not None else None
+        fn = getattr(be, "msmf_device_names", None) if be is not None else None
+        if callable(fn):
+            names = fn()
+    except Exception:
+        names = None
+    if names is None:
+        return _LEGACY_SCAN, "Media Foundation device list unavailable"
+    try:
+        n = min(len(names), _SCAN_MAX)
+    except Exception:
+        return _LEGACY_SCAN, "Media Foundation device list unreadable"
+    if n == 0:
+        return (), "Media Foundation lists no camera"
+    return tuple(range(n)), ""
+
+
+def _only_unnamed_left(scan, not_scanned: dict) -> bool:
+    """True when the scan had indices and EVERY one was skipped as not on
+    the device list (an "msmf-index:N" key: the list could not name it), i.e.
+    the probe tested nothing. NEVER raises."""
+    try:
+        scan = tuple(scan)
+        return (bool(scan) and all(
+            not_scanned.get(i) == _NOT_ON_LIST for i in scan))
+    except Exception:
+        return False
+
+
+def _only_the_kinect_left(scan, not_scanned: dict) -> bool:
+    """True when the scan had indices, none of them was opened because every
+    one was the Kinect or not on the list, and at least one was the Kinect -
+    the Kinect-only rig. NEVER raises."""
+    try:
+        return (bool(scan) and len(not_scanned) == len(tuple(scan))
+                and any("Kinect" in str(v) for v in not_scanned.values()))
+    except Exception:
+        return False
 
 
 def _probe_webcam() -> dict:
@@ -1517,7 +1630,10 @@ def _probe_webcam_locked(start: float, hold: _CameraLockHold) -> dict:
             # risk to the stream. Everything below the device I/O still runs.
             best = min(owned["fresh"],
                        key=lambda r: r["last_frame_age_s"])
-            details["verified_via"]   = "face-track producer telemetry"
+            details["verified_via"]   = ("Kinect colour frames (face-track "
+                                         "producer telemetry)"
+                                         if best.get("kinect") else
+                                         "face-track producer telemetry")
             # ``index`` KEEPS ITS OLD MEANING: the index in ``backend``'s space,
             # because that pairing is what every reader of this record assumes
             # and the two spaces disagree (the owner's right webcam is
@@ -1595,13 +1711,29 @@ def _probe_webcam_locked(start: float, hold: _CameraLockHold) -> dict:
     if skip:
         details["skipped_indices"] = sorted(skip)
     gate_held: dict = {}
-    for idx in (0, 1, 2):
+    scan, scan_note = _scan_indices(cam_backend)
+    details["scan_indices"] = list(scan)
+    if scan_note:
+        details["scan_note"] = scan_note
+    not_scanned: dict = {}
+    for idx in scan:
         if idx in skip:
             continue                 # the producer is streaming this device
         # ASK THE CAMERA GATE FIRST (2026-09-29). A refusal (USB-storm
         # cool-down, the device's reopen backoff, the Kinect bridge streaming
         # it, another component's min-gap) means this index is not opened.
         gkey = _camera_gate_key(idx, cam_backend)
+        # NEVER THE KINECT, NEVER A GUESS (v3.0.29). "kinect" is the Kinect's
+        # Media Foundation interface: 512x424, every read fails, and the
+        # bridge owns it. "msmf-index:N" means the device list could not name
+        # index N - opening it opens a device that may not exist, and every
+        # failed open counted toward a false USB storm that then refused the
+        # Kinect bridge's own reopens for 10-60 minutes.
+        if gkey == "kinect" or str(gkey or "").startswith("msmf-index:"):
+            not_scanned[idx] = ("the Kinect (its bridge owns it)"
+                                if gkey == "kinect"
+                                else _NOT_ON_LIST)
+            continue
         gdec = _camera_gate_begin(gkey)
         if gdec is not None and not gdec.allowed:
             gate_held[idx] = f"{gdec.reason}: {gdec.detail}"
@@ -1645,6 +1777,42 @@ def _probe_webcam_locked(start: float, hold: _CameraLockHold) -> dict:
                          skipped="camera gate refused the open"),
             short_cause=_UNVERIFIED_SHORT_CAUSES["camera_gate"],
             transient=True)
+    if not_scanned:
+        details["not_scanned"] = {str(k): v for k, v in sorted(not_scanned.items())}
+    if (cap is None and not skip
+            and _only_unnamed_left(scan, not_scanned)):
+        # Fixer (v3.0.29 review): no device list, so every index came back
+        # "msmf-index:N" and none was opened on a guess. Nothing was tested,
+        # so this is not "no usable webcam found ... driver issue" - that
+        # false verdict would file a repair task for working webcams.
+        # Round 2: gated on _only_unnamed_left ALONE, not also on scan_note.
+        # _scan_indices and camera_gate_key_for_scan read the (TTL-cached)
+        # device list separately; if the cache flips between them the scan
+        # had a list (scan_note '') while every key came back unnamed - the
+        # same "tested nothing", which must never fall through to open_failed.
+        return _unverified(
+            (_now() - start) * 1000.0,
+            reason=("the Media Foundation camera list could not be read, so "
+                    "no index could be named and the probe opened nothing "
+                    "rather than open devices that may not exist"),
+            details=dict(details,
+                         skipped="the device list was unavailable"),
+            short_cause=_UNVERIFIED_SHORT_CAUSES["camera_list"],
+            transient=True)
+    if cap is None and not skip and _only_the_kinect_left(scan, not_scanned):
+        # Nothing to open but the Kinect, which this probe never opens. Its
+        # health is the Kinect probe's and the bridge's (it reopens the sensor
+        # itself); "no webcam found" would file a repair task for a camera
+        # that does not exist on a Kinect-only rig.
+        return _unverified(
+            (_now() - start) * 1000.0,
+            reason=("the only camera on the device list is the Kinect, which "
+                    "its own bridge opens and recovers, and its colour frames "
+                    "were not fresh, so the probe opened nothing"),
+            details=dict(details,
+                         skipped="the Kinect is not opened by this probe"),
+            short_cause=_UNVERIFIED_SHORT_CAUSES["camera_kinect"],
+            transient=True)
     if cap is None and skip:
         # Nothing left to open, because the only cameras that could have
         # answered are the ones the producer holds and none of them is
@@ -1663,6 +1831,12 @@ def _probe_webcam_locked(start: float, hold: _CameraLockHold) -> dict:
             short_cause=_UNVERIFIED_SHORT_CAUSES["camera_busy"],
             transient=True)
     if cap is None:
+        # What the scan covered goes into every verdict below (v3.0.29): the
+        # indices now follow the device list, so "0..2" is no longer a given.
+        scan_info = {k: details[k] for k in ("scan_indices", "scan_note",
+                                              "not_scanned") if k in details}
+        scan_desc = (("indices " + ", ".join(str(i) for i in scan))
+                     if scan else "no index (the device list is empty)")
         pnp_devices = _windows_camera_pnp_devices()
         diag = _camera_pnp_diagnosis(pnp_devices)
         hw_count = (_windows_camera_hardware_count()
@@ -1681,17 +1855,18 @@ def _probe_webcam_locked(start: float, hold: _CameraLockHold) -> dict:
                                  "or none installed. Hardware-absent failures "
                                  "cannot be auto-fixed and the upgrade pipeline "
                                  "should skip them.",
-                           details={"pnp_camera_count": 0,
-                                    "pnp_diagnosis": diag,
-                                    "auto_repairable": False,
-                                    "failure_mode": "hardware_absent"},
+                           details=dict(scan_info,
+                                        pnp_camera_count=0,
+                                        pnp_diagnosis=diag,
+                                        auto_repairable=False,
+                                        failure_mode="hardware_absent"),
                            severity=SEVERITY_LOW)
         # Hardware present (or PnP unavailable) but VideoCapture refused
         # to open any index. Most common cause: another app holds the
         # camera in exclusive mode. Surface the suspect process so the
         # repair task tells the user exactly what to close.
         suspects = _camera_lock_suspects()
-        details_open: dict[str, Any] = {"pnp_diagnosis": diag}
+        details_open: dict[str, Any] = dict(scan_info, pnp_diagnosis=diag)
         if hw_count is not None:
             details_open["pnp_camera_count"] = hw_count
         if suspects:
@@ -1700,7 +1875,7 @@ def _probe_webcam_locked(start: float, hold: _CameraLockHold) -> dict:
             details_open["failure_mode"] = "locked_by_other_app"
             return _result(
                 False, (_now() - start) * 1000.0,
-                error=(f"no usable webcam found at indices 0..2 — "
+                error=(f"no usable webcam found at {scan_desc} — "
                        f"{', '.join(suspects)} appears to be holding the "
                        f"camera lock. Close it and the next sweep should "
                        f"pass; this is environmental, not a code bug."),
@@ -1731,7 +1906,7 @@ def _probe_webcam_locked(start: float, hold: _CameraLockHold) -> dict:
         details_open["auto_repairable"] = False
         details_open["failure_mode"] = "open_failed"
         return _result(False, (_now() - start) * 1000.0,
-                       error=(f"no usable webcam found at indices 0..2{extra} — "
+                       error=(f"no usable webcam found at {scan_desc}{extra} — "
                               f"no known webcam-locking app is running, so this "
                               f"likely indicates a driver issue (check Device "
                               f"Manager, update / reinstall the camera driver)."),

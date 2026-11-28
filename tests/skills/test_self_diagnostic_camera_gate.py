@@ -38,9 +38,18 @@ def _stub_cv2():
     return mod
 
 
-def _fake_bc(gate):
+# v3.0.29: the scan covers exactly the indices the monolith's Media
+# Foundation list has (skills/self_diagnostic._scan_indices). Three synthetic
+# devices keep the 0/1/2 scan these tests were written against - now because
+# the list says so, not because the scan is hard-coded.
+_THREE_DEVICES = ("synth-0", "synth-1", "synth-2")
+
+
+def _fake_bc(gate, names=_THREE_DEVICES):
     bc = types.ModuleType("bobert_companion")
     bc._camera_io_lock = None
+    bc._camera_backend = types.SimpleNamespace(
+        msmf_device_names=lambda now=None, force=False: names)
     bc.camera_gate_key_for_scan = lambda idx, backend: f"msmf:synth-{idx}"
     bc.camera_gate_begin = lambda key, comp, **kw: gate.begin(key, comp)
     bc.camera_gate_end = lambda key, comp, ok, **kw: gate.end(key, comp, ok, **kw)
@@ -96,6 +105,35 @@ class SelfDiagnosticAsksTheGateTests(unittest.TestCase):
         self.assertTrue(details.get("usb_storm_active"), details)
         self.assertEqual(sorted(details.get("camera_gate_held", {})),
                          ["0", "1", "2"])
+        self.assertEqual(details.get("scan_indices"), [0, 1, 2])
+
+    def test_the_scan_asks_only_about_listed_devices(self):
+        """v3.0.29: two devices listed - index 2 is not there, so the gate is
+        not even asked about it (an open of it only fed the storm breaker)."""
+        sys.modules["bobert_companion"]._camera_backend = types.SimpleNamespace(
+            msmf_device_names=lambda now=None, force=False: ("synth-0",
+                                                             "synth-1"))
+        self._storm()
+        with mock.patch("core.camera_backend.configured_backend",
+                        return_value="msmf"):
+            res = self.mod._probe_webcam()
+        self.assertEqual(self.opened, [])
+        details = res.get("details") or {}
+        self.assertEqual(sorted(details.get("camera_gate_held", {})),
+                         ["0", "1"])
+        self.assertEqual(details.get("scan_indices"), [0, 1])
+
+    def test_without_a_device_list_the_legacy_scan_stays(self):
+        sys.modules["bobert_companion"]._camera_backend = None
+        self._storm()
+        with mock.patch("core.camera_backend.configured_backend",
+                        return_value="msmf"):
+            res = self.mod._probe_webcam()
+        details = res.get("details") or {}
+        self.assertEqual(sorted(details.get("camera_gate_held", {})),
+                         ["0", "1", "2"])
+        self.assertEqual(details.get("scan_note"),
+                         "Media Foundation device list unavailable")
 
     def test_the_wake_is_refused_during_a_storm(self):
         self._storm()

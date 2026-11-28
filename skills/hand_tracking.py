@@ -199,6 +199,17 @@ def _mouse_cue(kind: str, reason: str) -> None:
     threading.Thread(target=_beep, name="hand-mouse-cue", daemon=True).start()
 
 
+def _camera_kind() -> str:
+    """"kinect" | "webcam": the camera the tracker starts on, for the hand
+    mouse's starting limits (core/hand_tracker_launcher.camera_kind; each
+    "hands" message then names its own camera). Never raises."""
+    try:
+        from core import hand_tracker_launcher
+        return str(hand_tracker_launcher.camera_kind() or "webcam")
+    except Exception:
+        return "webcam"
+
+
 def _get_mouse():
     """The HandMouse, created on first use. None if it cannot be built."""
     if _mouse[0] is not None:
@@ -208,7 +219,7 @@ def _get_mouse():
         factory = _mouse_output_factory[0] or hand_mouse.WindowsMouse
         _mouse[0] = hand_mouse.HandMouse(
             factory(), blocker=mouse_blocked_reason, cue=_mouse_cue,
-            params=hand_mouse.Params.from_config(_cfg),
+            params=hand_mouse.Params.from_config(_cfg, camera=_camera_kind()),
             two_hand=_two_hand_active)
     except Exception as e:
         print(f"{LOG} hand mouse unavailable: {type(e).__name__}: {e}")
@@ -235,7 +246,17 @@ def _mouse_hands(msg: dict) -> None:
             _note_hand_seen()
     except Exception:
         pass
-    if _two_hand_enabled():
+    # A backlog frame read after a JARVIS stall (v3.0.29 fixer): the two-hand
+    # grab lets go and skips it, like a tracker that went away. The hand mouse
+    # below judges (and drops) it itself.
+    try:
+        from core import hand_mouse as _hm
+        stale = _hm.hands_msg_is_stale(msg)
+    except Exception:
+        stale = False
+    if stale:
+        _stop_two_hand()
+    elif _two_hand_enabled():
         g = _get_two_hand()
         if g is not None:
             g.on_hands(msg)
@@ -427,7 +448,7 @@ def _get_two_hand():
         else:
             win = hand_two_hand.WindowsBackend()
         _two_hand[0] = hand_two_hand.TwoHandGrab(
-            win, params=hand_mouse.Params.from_config(_cfg),
+            win, params=hand_mouse.Params.from_config(_cfg, camera=_camera_kind()),
             blocker=mouse_blocked_reason, recent_input=_recent_input)
     except Exception as e:
         print(f"{LOG} two-hand grab unavailable: {type(e).__name__}: {e}")

@@ -816,14 +816,19 @@ class BoundedOpenNeverRunsUnderTheCameraLockTests(MonolithGlobalsTestCase):
             # wording belongs to _open_capture_bounded and is asserted
             # there, not pinned here.
             self.assertTrue(cm.records, "the give-up was silent")
-        # ...and that log line was a lie: nothing was wedged. The opener sails
-        # through the instant this thread drops the lock.
-        for _ in range(50):
-            if ran["n"]:
+        # ...and nothing was wedged: the worker was only ever waiting on us.
+        # v3.0.29 (fixer): it was abandoned while QUEUED, so when this thread
+        # drops the lock it takes it, sees it was told to skip, and leaves
+        # WITHOUT opening - its gate reservation was cancelled, so a late open
+        # would have touched the device with no accounting at all.
+        deadline = time.monotonic() + 2.5
+        while time.monotonic() < deadline:
+            if self.bc._camera_io_lock.owner_ident() is None:
                 break
             time.sleep(0.05)
-        self.assertEqual(ran["n"], 1,
-                         "the 'wedged' opener was only ever waiting on us")
+        time.sleep(0.2)
+        self.assertEqual(ran["n"], 0,
+                         "a queued-and-abandoned worker must never open late")
 
     def test_no_bounded_opener_is_called_while_holding_the_camera_io_lock(self):
         """THE regression test. Before the fix this found

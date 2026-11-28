@@ -726,6 +726,10 @@ class ProbesNeverRaiseTests(MonolithGlobalsTestCase):
             if name.startswith("pygrabber"):
                 raise ImportError("no pygrabber")
             return real_import(name, *a, **k)
+        # v3.0.29: a good answer is remembered for a minute - forget any an
+        # earlier test left, so this asks the (broken) enumeration itself.
+        self.bc._dshow_software_camera_names_reset()
+        self.addCleanup(self.bc._dshow_software_camera_names_reset)
         with mock.patch.object(builtins, "__import__", _boom):
             self.assertIsNone(self.bc._dshow_software_camera_names())
 

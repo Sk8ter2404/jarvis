@@ -112,6 +112,7 @@ def import_pykinect2():
         (r"numpy\.object\b", r"object"),   # newer numpy removed np.object
     ])
     _install_frame_thread_guard(sys.modules["pykinect2.PyKinectRuntime"])
+    _install_colour_stats(sys.modules["pykinect2.PyKinectRuntime"])
     return sys.modules["pykinect2.PyKinectV2"], sys.modules["pykinect2.PyKinectRuntime"]
 
 
@@ -232,6 +233,276 @@ def _install_frame_thread_guard(rt_mod) -> bool:
         return True
     except Exception:   # pragma: no cover - defensive
         return False
+
+
+# ─── how fast the colour camera REALLY delivers (v3.0.29) ─────────────────
+# WHY: with the Kinect as the only camera the tracker got 15-20 fps live, and
+# 11-17 it measured ~12 fps with 270-416 ms gaps. Two causes fit and they
+# have opposite fixes: (a) the sensor itself in its low-light 15 fps mode
+# (auto exposure; the SDK has getters only, so the fix is light), or (b)
+# frames lost in software - pykinect2's single frame thread starved inside
+# the monolith (the fix is the out-of-process colour publisher,
+# tools/kinect_color_publisher.py). Nothing logged which one it was.
+#
+# WHAT: the colour handler of every runtime counts the frames it really
+# copied, and about once a second reads the frame's RelativeTime and its
+# ColorCameraSettings FrameInterval / ExposureTime / Gain - GETTERS ONLY, 3-4
+# COM calls a second on the frame thread, never a setter. "skipped" = frames
+# the sensor's own clock says it produced between two samples minus the ones
+# this handler copied. A 66.7 ms interval = the sensor's low-light mode;
+# 33.3 ms with fewer than ~30 delivered = software loss.
+# log_colour_stats_if_due() prints one '[kinect] colour 30s: ...' line per
+# window; core/handtrack_depth.KinectFeed calls it while the tracker runs and
+# the publisher child calls it for its own runtime.
+COLOUR_STATS_LOG_S = 30.0          # one log line per this many seconds
+COLOUR_SAMPLE_S = 1.0              # COM getter sample period (frame thread)
+_COLOUR_STATS_ATTR = "_bridge_colour_stats"
+_TICKS_PER_MS = 10000.0            # Kinect TimeSpan = 100 ns ticks
+
+
+# A window older than this many periods when the next line is due is
+# thrown away instead of printed (fixer, v3.0.29 review): it would average
+# over idle time while the tracker was away, yet still be labelled 30 s.
+COLOUR_STATS_STALE_FACTOR = 2.0
+
+
+class ColourStats:
+    """Per-runtime colour delivery counters. note_frame() runs on the
+    runtime's frame thread; snapshot() from anywhere. NEVER raises."""
+
+    def __init__(self, clock=time.monotonic):
+        self._clock = clock
+        self._mu = threading.Lock()
+        now = clock()
+        self.total = 0
+        self.last_frame_at = 0.0
+        self._win_start = now
+        self._win_frames = 0
+        self._win_skipped = 0
+        self._next_sample = 0.0
+        self._last_rel: Optional[tuple] = None    # (RelativeTime ticks, total)
+        self.interval_ms: Optional[float] = None
+        self.exposure_ms: Optional[float] = None
+        self.gain: Optional[float] = None
+        self.samples = 0
+
+    def note_frame(self, frame=None) -> None:
+        """One colour frame was copied. With `frame` (the SDK's IColorFrame,
+        still acquired) the sensor's clock and settings are sampled at most
+        every COLOUR_SAMPLE_S."""
+        try:
+            now = self._clock()
+            with self._mu:
+                self.total += 1
+                self._win_frames += 1
+                self.last_frame_at = now
+                due = frame is not None and now >= self._next_sample
+                if due:
+                    self._next_sample = now + COLOUR_SAMPLE_S
+                total = self.total
+            if due:
+                self._sample(frame, total)
+        except Exception:   # pragma: no cover - defensive
+            pass
+
+    @staticmethod
+    def _get(obj, name):
+        try:
+            return getattr(obj, name)
+        except Exception:
+            return None
+
+    def _sample(self, frame, total: int) -> None:
+        rel = self._get(frame, "RelativeTime")
+        settings = self._get(frame, "ColorCameraSettings")
+        interval = exposure = gain = None
+        if settings is not None:
+            interval = self._get(settings, "FrameInterval")
+            exposure = self._get(settings, "ExposureTime")
+            gain = self._get(settings, "Gain")
+        with self._mu:
+            self.samples += 1
+            try:
+                if interval is not None and float(interval) > 0:
+                    self.interval_ms = float(interval) / _TICKS_PER_MS
+                if exposure is not None and float(exposure) >= 0:
+                    self.exposure_ms = float(exposure) / _TICKS_PER_MS
+                if gain is not None:
+                    self.gain = float(gain)
+            except (TypeError, ValueError):
+                pass
+            try:
+                rel = None if rel is None else int(rel)
+            except (TypeError, ValueError):
+                rel = None
+            if rel is None:
+                return
+            prev = self._last_rel
+            self._last_rel = (rel, total)
+            if prev is None or not self.interval_ms:
+                return
+            d_ms = (rel - prev[0]) / _TICKS_PER_MS
+            got = total - prev[1]
+            if d_ms <= 0 or got < 0:
+                return
+            expected = int(round(d_ms / self.interval_ms))
+            if expected > got:
+                self._win_skipped += expected - got
+
+    def snapshot(self, now: Optional[float] = None, reset: bool = False) -> dict:
+        """The current window as a dict; reset=True starts a new window."""
+        now = self._clock() if now is None else now
+        with self._mu:
+            span = max(1e-6, now - self._win_start)
+            d = {"window_s": round(span, 1), "delivered": self._win_frames,
+                 "fps": round(self._win_frames / span, 1),
+                 "skipped": self._win_skipped, "total": self.total,
+                 "interval_ms": self.interval_ms,
+                 "sensor_fps": (round(1000.0 / self.interval_ms, 1)
+                                if self.interval_ms else None),
+                 "exposure_ms": self.exposure_ms, "gain": self.gain,
+                 "samples": self.samples,
+                 "last_frame_age_s": (round(max(0.0, now - self.last_frame_at), 2)
+                                      if self.last_frame_at else None)}
+            if reset:
+                self._win_start = now
+                self._win_frames = 0
+                self._win_skipped = 0
+        return d
+
+
+def format_colour_stats(d: dict, period_s: float = COLOUR_STATS_LOG_S) -> str:
+    """'colour 30s: delivered 29.8 fps, sensor interval 33.3 ms, exposure
+    10.0 ms, gain 1.00, skipped 2' (unknown values read '?')."""
+    def _n(v, fmt):
+        return "?" if v is None else format(v, fmt)
+    return (f"colour {period_s:.0f}s: delivered {_n(d.get('fps'), '.1f')} fps "
+            f"({d.get('delivered', 0)} frames), sensor interval "
+            f"{_n(d.get('interval_ms'), '.1f')} ms, exposure "
+            f"{_n(d.get('exposure_ms'), '.1f')} ms, gain {_n(d.get('gain'), '.2f')}, "
+            f"skipped {d.get('skipped', 0)}")
+
+
+def _note_colour_frame(rt, frame=None) -> None:
+    """The colour handler copied a frame into `rt`'s buffer. NEVER raises."""
+    try:
+        st = getattr(rt, _COLOUR_STATS_ATTR, None)
+        if st is None:
+            st = ColourStats()
+            setattr(rt, _COLOUR_STATS_ATTR, st)
+        st.note_frame(frame)
+    except Exception:   # pragma: no cover - defensive
+        pass
+
+
+def _install_colour_stats(rt_mod) -> bool:
+    """Wrap rt_mod.PyKinectRuntime.handle_color_arrived so every runtime counts
+    its delivered colour frames (see ColourStats). On pykinect2 0.1.0's handler
+    (recognised by the calls it makes) the replacement is that handler line for
+    line plus the count and the 1 Hz sample, which needs the still-acquired
+    frame; any other build gets a count-only wrapper around its own handler.
+    Idempotent; True iff it installed now. NEVER raises."""
+    try:
+        cls = getattr(rt_mod, "PyKinectRuntime", None)
+        if cls is None or not isinstance(cls, type):
+            return False
+        orig = getattr(cls, "handle_color_arrived", None)
+        if not callable(orig) or getattr(orig, "_bridge_colour_stats", False):
+            return False
+        code = getattr(orig, "__code__", None)
+        names = getattr(code, "co_names", ()) or ()
+        pk2 = (getattr(orig, "__globals__", {}) or {}).get("PyKinectV2") \
+            or sys.modules.get("pykinect2.PyKinectV2")
+        bgra = getattr(pk2, "ColorImageFormat_Bgra", None)
+        faithful = bgra is not None and all(
+            n in names for n in ("GetFrameArrivedEventData", "FrameReference",
+                                 "AcquireFrame", "CopyConvertedFrameDataToArray"))
+
+        if faithful:
+            def handle_color_arrived(self, handle_index):
+                ev = self._color_frame_reader.GetFrameArrivedEventData(
+                    self._handles[handle_index])
+                ref = ev.FrameReference
+                try:
+                    frame = ref.AcquireFrame()
+                    copied = False
+                    try:
+                        with self._color_frame_lock:
+                            frame.CopyConvertedFrameDataToArray(
+                                self._color_frame_data_capacity,
+                                self._color_frame_data, bgra)
+                            # pykinect2's clock (time.clock patched to this)
+                            self._last_color_frame_time = time.perf_counter()
+                        copied = True
+                    except Exception:
+                        pass
+                    if copied:
+                        _note_colour_frame(self, frame)
+                    frame = None
+                except Exception:
+                    pass
+                ref = None
+                ev = None
+        else:
+            def handle_color_arrived(self, handle_index):
+                before = getattr(self, "_last_color_frame_time", None)
+                result = orig(self, handle_index)
+                if getattr(self, "_last_color_frame_time", None) != before:
+                    _note_colour_frame(self, None)
+                return result
+
+        handle_color_arrived.__wrapped__ = orig
+        handle_color_arrived._bridge_colour_stats = True
+        handle_color_arrived._bridge_faithful = faithful
+        cls.handle_color_arrived = handle_color_arrived
+        return True
+    except Exception:   # pragma: no cover - defensive
+        return False
+
+
+def colour_stats(rt=None) -> Optional[dict]:
+    """The open runtime's colour delivery window (ColourStats.snapshot), or
+    None (no runtime, or no frame counted yet). Opens nothing. NEVER raises."""
+    try:
+        rt = _runtime[0] if rt is None else rt
+        st = getattr(rt, _COLOUR_STATS_ATTR, None) if rt is not None else None
+        return None if st is None else st.snapshot()
+    except Exception:   # pragma: no cover - defensive
+        return None
+
+
+def log_colour_stats_if_due(now: Optional[float] = None, rt=None,
+                            period_s: float = COLOUR_STATS_LOG_S,
+                            log=print) -> str:
+    """Print '[kinect] colour 30s: ...' once the open runtime's window is
+    `period_s` old, and start the next window. Returns the line ('' when not
+    due). Cheap when not due (one lock, a subtraction). Opens nothing. NEVER
+    raises."""
+    try:
+        rt = _runtime[0] if rt is None else rt
+        st = getattr(rt, _COLOUR_STATS_ATTR, None) if rt is not None else None
+        if st is None:
+            return ""
+        now = st._clock() if now is None else now
+        age = now - st._win_start
+        if age < period_s:
+            return ""
+        if age > COLOUR_STATS_STALE_FACTOR * period_s:
+            # Nobody asked for a line for a long while (the tracker was away,
+            # or this is the first call after a start): the window spans the
+            # idle time, so its fps and 'skipped' would describe hours, not a
+            # 30 s slice, and could point at the wrong fix. Start afresh and
+            # say nothing; the next line covers a true period.
+            st.snapshot(now, reset=True)
+            return ""
+        d = st.snapshot(now, reset=True)
+        # Label the line with the window it really covers (normally ~30 s).
+        line = "  [kinect] " + format_colour_stats(
+            d, d.get("window_s") or period_s) + _ms()
+        log(line)
+        return line
+    except Exception:   # pragma: no cover - defensive
+        return ""
 
 
 # ─── configuration hook ───────────────────────────────────────────────────
@@ -983,8 +1254,13 @@ def _open_runtime_locked():
                 if _runtime_streams(rt):
                     winner = _publish_runtime(rt)
                     opened = winner is not None
+                    # EVERY open says so (v3.0.29): a first-try open used to
+                    # write nothing, so a session log could not show when the
+                    # sensor came up, or how often it was reopened.
                     if _attempt:
                         print(f"  [kinect] sensor live after {_attempt + 1} open attempts{_ms()}")
+                    else:
+                        print(f"  [kinect] sensor live (first open attempt){_ms()}")
                     return winner, None
                 last = "opened but no frames streaming"
                 _safe_close_runtime(rt)
@@ -1238,6 +1514,104 @@ def get_color_bgr(require_new: bool = True):
                 _color_time_seen[0] = ct
             note_color_frame_seen()
         return bgra[:, :, :3]   # BGRA → BGR (drop alpha)
+    except Exception:   # pragma: no cover - defensive: mid-stream frame glitch
+        return None
+
+
+def _small_bgra_from_runtime(rt, width: int, height: int):
+    """The runtime's latest colour frame resized to width x height, still BGRA,
+    as OUR memory. Zero-copy on pykinect2 0.1.0: a numpy view of the runtime's
+    own colour buffer (_color_frame_data) is read by cv2.resize while the
+    runtime's colour lock is held (bounded wait), so the 8.3 MB frame is never
+    copied and the SDK's frame thread is never handed a half-read buffer. Any
+    other build (and the test fakes): its getter's copy, then the resize.
+    None when there is no frame or the lock could not be had. Caller holds
+    _reading(rt). NEVER raises."""
+    try:
+        import numpy as np
+        import cv2
+        n = 1920 * 1080 * 4
+        data = getattr(rt, "_color_frame_data", None)
+        cap = getattr(getattr(rt, "_color_frame_data_capacity", None), "value", None)
+        lock = getattr(rt, "_color_frame_lock", None)
+        if (data is not None and cap == n and callable(getattr(lock, "acquire", None))
+                and not isinstance(data, np.ndarray)):
+            if not lock.acquire(True, _FRAME_LOCK_WAIT_S):
+                return None
+            try:
+                view = np.ctypeslib.as_array(data, shape=(n,)).reshape((1080, 1920, 4))
+                small = cv2.resize(view, (int(width), int(height)),
+                                   interpolation=cv2.INTER_AREA)
+                del view
+            finally:
+                lock.release()
+            return small
+        flat = _owned_frame(rt, rt.get_last_color_frame(), "_color_frame_lock")
+        if flat is None:
+            return None
+        arr = np.asarray(flat, dtype=np.uint8)
+        if arr.size != n:
+            return None
+        return cv2.resize(arr.reshape((1080, 1920, 4)), (int(width), int(height)),
+                          interpolation=cv2.INTER_AREA)
+    except Exception:   # pragma: no cover - defensive: mid-stream glitch / no cv2
+        return None
+
+
+def color_small_from_runtime(rt, width: int = 640, height: int = 360,
+                             mirror: bool = True):
+    """`rt`'s latest colour frame as a small BGR array (resize, then convert,
+    then flip when `mirror`), or None. NO freshness bookkeeping and no
+    published-runtime check: for a caller that owns `rt` itself (the
+    out-of-process colour publisher, tools/kinect_color_publisher.py).
+    In-process readers use get_color_small. NEVER raises."""
+    try:
+        import cv2
+        small = _small_bgra_from_runtime(rt, width, height)
+        if small is None:
+            return None
+        bgr = cv2.cvtColor(small, cv2.COLOR_BGRA2BGR)
+        return cv2.flip(bgr, 1) if mirror else bgr
+    except Exception:   # pragma: no cover - defensive
+        return None
+
+
+def get_color_small(width: int = 640, height: int = 360, mirror: bool = True,
+                    require_new: bool = False):
+    """The latest colour frame as a small (height, width, 3) BGR uint8 array,
+    or None (v3.0.29, the hand tracker's feed). Same freshness bookkeeping as
+    get_color_bgr (stamps the colour clock and the seen-cell only on a genuinely
+    new frame; require_new as there), but resize-before-convert: the resize runs
+    on the 1080p BGRA buffer itself (zero-copy, see _small_bgra_from_runtime),
+    then only the small frame is converted to BGR and flipped. Measured on the
+    desktop: 9.6 ms (8.3 MB copy + mirror copy) -> about 1.1 ms a frame.
+
+    mirror=True flips it left-right: the SDK's colour image is MIRRORED, so
+    True returns the sensor's TRUE orientation (what the hand tracker's
+    segment carries, core/handtrack_depth.KINECT_COLOR_MIRRORED). NEVER
+    raises."""
+    rt, _ = get_runtime()
+    if rt is None:
+        return None
+    try:
+        import cv2
+        with _reading(rt) as live:
+            if not live:
+                return None
+            had_new, ct = _frame_time_advanced(
+                rt, "_last_color_frame_time", "has_new_color_frame",
+                _color_time_seen)
+            if require_new and not had_new:
+                return None
+            small = _small_bgra_from_runtime(rt, width, height)
+        if small is None:
+            return None
+        if had_new:
+            if ct is not None:
+                _color_time_seen[0] = ct
+            note_color_frame_seen()
+        bgr = cv2.cvtColor(small, cv2.COLOR_BGRA2BGR)
+        return cv2.flip(bgr, 1) if mirror else bgr
     except Exception:   # pragma: no cover - defensive: mid-stream frame glitch
         return None
 
@@ -3330,9 +3704,33 @@ def _prime_color_frame() -> None:
     With this, color survives even if the face loop pauses, and a freshly-reopened
     runtime gets color re-primed immediately instead of staying cold (which is what
     made get_color_bgr(require_new=False) keep returning None after a reset). Cheap:
-    a buffer copy when a frame exists, a no-op when not. NEVER raises."""
+    a buffer copy when a frame exists, a no-op when not. NEVER raises.
+
+    CLOCK-ONLY (v3.0.29): the frame this read copied was thrown away - 30
+    discarded 8.3 MB copies a second, each under the SDK's colour lock, beside
+    the frame thread that needs that lock to deliver the next frame. All the
+    prime ever kept was its bookkeeping: stamp the colour staleness clock and
+    the seen-cell when a genuinely new frame had arrived. The SDK's frame
+    thread fills the buffer whether or not anyone reads it, so that
+    bookkeeping is now done from the runtime's own arrival clock
+    (_last_color_frame_time, a float attribute) without touching the pixels.
+    A runtime without that clock (a test fake, a foreign build) keeps the old
+    read, whose freshness then comes from its readiness flag."""
     try:
-        get_color_bgr(require_new=False)
+        rt = _runtime[0]
+        if rt is None or getattr(rt, "_last_color_frame_time", None) is None:
+            get_color_bgr(require_new=False)
+            return
+        with _reading(rt) as live:
+            if not live:
+                return
+            had_new, ct = _frame_time_advanced(
+                rt, "_last_color_frame_time", "has_new_color_frame",
+                _color_time_seen)
+        if had_new:
+            if ct is not None:
+                _color_time_seen[0] = ct
+            note_color_frame_seen()
     except Exception:   # pragma: no cover - get_color_bgr already swallows
         pass
 

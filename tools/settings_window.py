@@ -1603,7 +1603,7 @@ SCHEMA: dict[str, dict] = {
         "help": "'primary' (the primary webcam), 'left' or 'right' (a webcam "
                 "entry by its preview name), a camera index such as 0, or "
                 "'kinect' (the Kinect's colour camera; needs the Kinect "
-                "master switch below). Applies at once.",
+                "master switch below). Applies at the next start.",
     },
     "HOLO_DEPTH_ENABLED": {
         "tab": "cameras", "label": "Hologram depth from the Kinect",

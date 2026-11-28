@@ -69,9 +69,21 @@ Every threshold is a Params field (named, commented, tunable):
     engage_pinch_s, from a usable, settled hand; never within input_quiet_s of
     the owner's own keyboard / mouse input (MouseOutput.idle_s), nor right
     after "you moved the mouse".
-  * ONE owner hand: the engaged hand is locked (its side and its tracker id). A
-    different hand - the other side, a new track id, or a hand reappearing far
-    from where the owner's vanished - never drives the cursor.
+  * ONE owner hand. v3.0.29 round 3: once engaged, the owner is the PHYSICAL
+    hand whose path the cursor has been following - not a Left/Right label
+    (MediaPipe's flips on ~12% of gestures) and not a tracker id (the tracker
+    can hand the owner's id to the other hand while the owner is missed). A
+    small predictor follows the owner's hand and every other hand seen beside
+    it, and a hand continues the owner only inside the owner's motion GATE;
+    anything else is someone else's hand and never steers or clicks
+    (HandMouse._note_engaged, the gate_* / pred_* Params).
+  * v3.0.29 (the Kinect as the main camera): with HAND_MOUSE_MIN_SCORE /
+    HAND_MOUSE_MIN_HAND_SIZE unset (None) the score / size limits are the
+    CAMERA's (camera_limits(), the gesture engine's table: webcam 0.80 / 0.10
+    as before, Kinect 0.70 / 0.06). The camera comes from each "hands"
+    message's "camera" key (the tracker follows each frame's header), before
+    the first one from Params.from_config(camera=...). HAND_MOUSE_SIDE limits
+    who may ENGAGE to one hand; HAND_MOUSE_ENGAGE_HOLD_S is engage_pinch_s.
 
 RETICLE: reticle() describes what the on-screen reticle (hud/
 jarvis_air_cursor.py, the Kinect air mouse's overlay) should show; the skill
@@ -115,6 +127,41 @@ SCROLL = "scroll"          # fist held: vertical hand motion scrolls, cursor fro
 
 WHEEL_DELTA = 120          # one wheel notch (Windows WHEEL_DELTA)
 
+# The per-camera recognition limits for when tools/handtrack_gestures.py cannot
+# be imported: a copy of its CAMERA_LIMITS (a test pins the two equal).
+_FALLBACK_LIMITS = {
+    "webcam": {"score_on": 0.80, "score_off": 0.60,
+               "size_on": 0.10, "size_off": 0.075},
+    "kinect": {"score_on": 0.70, "score_off": 0.55,
+               "size_on": 0.06, "size_off": 0.045},
+}
+
+
+def camera_limits(kind: str) -> dict:
+    """{score_on, score_off, size_on, size_off} for a camera kind: the gesture
+    engine's own table (tools/handtrack_gestures.camera_limits, pure Python),
+    so the hand mouse and the tracker's events agree on what a usable hand is.
+    The webcam's for any other kind. Never raises."""
+    try:
+        from tools import handtrack_gestures as _hg
+        lim = _hg.camera_limits(kind)
+        if all(k in lim for k in ("score_on", "score_off", "size_on", "size_off")):
+            return lim
+    except Exception:
+        pass
+    return dict(_FALLBACK_LIMITS.get(str(kind or "").strip().lower(),
+                                     _FALLBACK_LIMITS["webcam"]))
+
+
+def side_setting(v) -> str:
+    """HAND_MOUSE_SIDE -> "Right" | "Left" | "" (= either hand; "any" and
+    anything unrecognised). Never raises."""
+    try:
+        t = str(v or "").strip().lower()
+    except Exception:
+        return ""
+    return {"right": "Right", "left": "Left"}.get(t, "")
+
 
 @dataclass
 class Params:
@@ -134,6 +181,13 @@ class Params:
     palm_release_s: float = 0.4    # open palm held this long disengages (0 = never)
     palm_still: float = 0.03       # ...and the palm stayed within this (normalised)
     hand_gone_s: float = 1.0       # hand out of the frame this long disengages
+    # v3.0.29 fixer: a "hands" message older than this when it is processed
+    # is a backlog read after JARVIS stalled - dropped, never steering the
+    # cursor or clicking. The tracker now survives stalls up to
+    # HAND_TRACK_STALE_S. Its age = this machine's WALL clock minus the
+    # message's "t", which is the frame header's wall-clock timestamp_ms
+    # (core/handtrack_frames.py), relayed by the tracker. See STALE_FRAME_S.
+    stale_frame_s: float = 1.0
     drag_hold_s: float = 0.40      # pinch held this long presses the button
     freeze_lookback_s: float = 0.15  # the click lands where the cursor WAS
     block_check_s: float = 0.5     # how often the blockers are re-checked
@@ -151,11 +205,82 @@ class Params:
     min_size_off: float = 0.075    # ...and stays usable down to this one
     settle_s: float = 0.40         # a hand that just came into view is ignored this long
     track_gap_s: float = 0.30      # unseen longer than this = a NEW hand when it comes back
+    # v3.0.29 round 2: ...unless the tracker gave it the SAME track id and it
+    # was unseen at most this long. The tracker keeps a track (and its id)
+    # TRACK_DROP_S = 0.45 s without a sighting (tools/handtrack_gestures.py),
+    # so within that window the same id is the same hand; 0.40 leaves 50 ms for
+    # relay jitter, so an id the tracker re-issued to a NEW hand is never
+    # mistaken for the old one. Live on the Kinect (12.7 fps) the longest gap
+    # between frames was 277-341 ms in every 30 s window: past track_gap_s, so
+    # each such gap rebuilt the owner's hand from scratch. The new track had to
+    # pass the stricter ENTRY score / size again (0.70 / 0.06 live, not the
+    # 0.525 / 0.045 that keep a hand) and be back near where it vanished: a
+    # hand whose score sat between the two limits, or that moved during the
+    # gap, was lost, and hand_gone_s later the mouse let go. While ENGAGED the
+    # id is only a hint (see the gate below): a hand still on the owner's id
+    # within id_keep_s gets the owner's full start / turn slack. A test pins
+    # id_keep_s < TRACK_DROP_S.
+    id_keep_s: float = 0.40
     confirm_s: float = 0.10        # a new hand state must persist this long...
     confirm_min_frames: int = 2    # ...and this many consecutive frames
     engage_pinch_s: float = 0.30   # engaging also needs a pinch confirmed here this long
     input_quiet_s: float = 1.0     # no engage within this long of real keyboard / mouse input
-    reacquire_hs: float = 1.5      # the owner's hand may come back within this many hand sizes
+    # ── the engaged owner is a PATH, not a label (v3.0.29 round 3) ──────────
+    # Live on the Kinect (2026-11-27) MediaPipe's Left/Right label flipped on
+    # ~12% of gestures with the same physical hand, its "score" is the
+    # Left-vs-Right confidence (it dips exactly on flip frames), and the
+    # tracker's _match gives a stale track's id to ANY hand within match cost
+    # 4.0 (~2.5 hand sizes under the other label), so while the owner is
+    # missed (hands were in only 18-67% of frames) the OTHER hand can inherit
+    # the owner's id. Neither label nor id identifies the owner. Once engaged,
+    # HandMouse._note_engaged follows the owner's hand by its path: each
+    # followed hand (the owner, and every hand seen in the same frame as it)
+    # has an alpha-beta predictor (_Path, normalised frame) and a hand may
+    # continue a track only inside that track's GATE, in hand sizes (pixels /
+    # the hand's size in pixels, as the tracker measures):
+    #     gate = gate_base_hs + gate_grow * speed * dt + 0.5 * amax * dt^2
+    # dt = time since the track was last seen, counted up to
+    # gate_slack_horizon_s; at most gate_cap_hs. amax is the OWNER's only: a
+    # hand that was moving may stop / turn hard while missed (gate_amax_hs), a
+    # hand that was still is expected to start gently (gate_amax_still_hs,
+    # ramping up to gate_amax_hs at gate_amax_vref_hs), unless the tracker
+    # still has it on the owner's id within id_keep_s. Another hand's gate has
+    # no amax: it only claims a hand that plainly continues its own path.
+    # Tuned in the round-3 sim (the real gesture engine, 12% flips, the hand
+    # moving through missed frames and 300 ms gaps): one-hand 30 s retention
+    # 119 of 120 runs (v3.0.28: 4), no wrong-hand cursor or click in 24
+    # steal cases (v3.0.28: 12), let-go within 1.02 s. gate_amax_still_hs is
+    # the one trade-off knob: 10-80 also keeps the fastest swipes, but then a
+    # NEW hand appearing 1.5-4 hand sizes away after the owner leaves is
+    # adopted far more often; 5 is the safe side.
+    gate_base_hs: float = 1.0      # a still hand (a test pins <= SIDE_FLIP_NEAR_HS)
+    gate_grow: float = 2.0         # x speed (hs/s) x dt: what it covers at its own speed
+    gate_amax_hs: float = 80.0     # owner start / stop / turn slack, hs/s^2, a moving hand...
+    gate_amax_still_hs: float = 5.0    # ...ramping down to this for a still hand
+    gate_amax_vref_hs: float = 1.5     # speed (hs/s) from which a hand counts as moving
+    gate_cap_hs: float = 8.0       # the gate never exceeds this
+    # = the tracker's TRACK_DROP_S (0.45 s): past its own track-drop time
+    # nothing more is known about where a missed hand went (a test pins >=).
+    gate_slack_horizon_s: float = 0.45
+    pred_alpha: float = 0.85       # alpha-beta: position weight of a sighting
+    pred_beta: float = 0.5         # alpha-beta: velocity weight
+    pred_vtau_s: float = 0.20      # predicted velocity decays (a stroke slows, it does not fly on)
+    pred_vmax_hs: float = 25.0     # speed estimate clamp, hs/s
+    # A JUMP (a sighting the gate accepted only thanks to the miss-time slack:
+    # error > gate_base_hs) is confirmed after 1 more sighting when the hand's
+    # own speed explains it, after this many when it needed the start / turn
+    # slack (a still hand "jumping"). Until then it moves nothing. The first
+    # sighting after a MISSED frame waits for 1 more sighting the same way,
+    # however close (round-3 verify: the other hand can turn up alone right
+    # on the owner's spot while the tracker misses the owner; trusting it at
+    # once swapped the two hands for good and its pinches clicked). Round 5:
+    # such a return stays revertible, and a lone hand that fits both the
+    # owner and a proven other hand stays ambiguous, until a frame with two
+    # hands settles it; meanwhile no new pinch starts (HandMouse._note_engaged
+    # rules 4-6). No new Params: the limits are hand_gone_s, other_keep_s
+    # and HandMouse.RETURN_HOLD_S.
+    jump_slack_confirms: int = 2
+    other_keep_s: float = 1.0      # another hand's track is remembered this long unseen
     # ── scroll (2026-10-20) ─────────────────────────────────────────────────
     scroll_enabled: bool = True    # HAND_MOUSE_SCROLL_ENABLED
     scroll_hold_s: float = 0.20    # a fist held this long (after its own debounce) starts scrolling
@@ -164,23 +289,97 @@ class Params:
     scroll_max_rate: float = 2400.0    # wheel units/s at most (20 notches/s)
     scroll_min_step: int = 20      # smaller wheel steps are held back until they add up
     scroll_natural: bool = True    # True: the page follows the hand (hand down = wheel up)
+    # ── camera + engage hand (v3.0.29, the Kinect as the main camera) ───────
+    # side: only this hand may ENGAGE ("" = either). HAND_MOUSE_SIDE.
+    # "Right" / "Left" are the TRACKER's handedness labels, compared as sent;
+    # whether a label matches the owner's real hand is UNVERIFIED. The
+    # desktop's Kinect log of 2026-11-27 suggests this MediaPipe Tasks build
+    # labels them the other way round (with two hands clearly apart, "Left"
+    # was the hand at the higher mirrored x - the owner's right - in 31 of 31
+    # pairs), so "Right" may refuse a right-handed owner's real right hand.
+    # Keep "" until a live check (raise only the right hand, read the
+    # tracker's "[hand-tracker] gesture ... Left/Right" label) settles it.
+    # Only ENGAGING reads it: once engaged, the owner is followed by its path
+    # (the gate_* Params above), never by its label, and no label is swapped.
+    side: str = ""
+    # camera: the camera kind the limits above were taken from. auto_score /
+    # auto_size: those limits FOLLOW the camera (HAND_MOUSE_MIN_SCORE /
+    # _MIN_HAND_SIZE unset): use_camera() then loads that camera's limits from
+    # tools/handtrack_gestures.CAMERA_LIMITS. A plain Params() keeps fixed
+    # limits (the webcam numbers above), exactly as before.
+    camera: str = "webcam"
+    auto_score: bool = False
+    auto_size: bool = False
+    applied: bool = False          # use_camera() has run at least once
+
+    def use_camera(self, kind) -> bool:
+        """Follow the camera ``kind`` ("kinect" | "webcam"; any other name is
+        the webcam's) for the limits marked auto. True when a limit changed.
+        An empty kind changes nothing. Never raises."""
+        try:
+            kind = str(kind or "").strip().lower()
+            if not kind:
+                return False
+            if kind not in ("webcam", "kinect"):
+                kind = "webcam"
+            if kind == self.camera and self.applied:
+                return False
+            lim = camera_limits(kind)
+            before = (self.min_score_on, self.min_score_off,
+                      self.min_size_on, self.min_size_off)
+            if self.auto_score:
+                self.min_score_on = float(lim["score_on"])
+                self.min_score_off = float(lim["score_off"])
+            if self.auto_size:
+                self.min_size_on = float(lim["size_on"])
+                self.min_size_off = float(lim["size_off"])
+            self.camera = kind
+            self.applied = True
+            return before != (self.min_score_on, self.min_score_off,
+                              self.min_size_on, self.min_size_off)
+        except Exception:
+            return False
+
+    def limits_text(self) -> str:
+        return (f"{self.camera}: hand size {self.min_size_on:g}/{self.min_size_off:g}, "
+                f"score {self.min_score_on:g}/{self.min_score_off:g}")
 
     @classmethod
-    def from_config(cls, get: Callable[[str, object], object]) -> "Params":
+    def from_config(cls, get: Callable[[str, object], object],
+                    camera: str = "") -> "Params":
+        """Params from a config getter. ``camera``: the camera kind the
+        tracker starts on (core/hand_tracker_launcher.camera_kind(); "" =
+        webcam); each "hands" message's own "camera" key then keeps the auto
+        limits current (HandMouse.on_hands / TwoHandGrab)."""
         p = cls()
         for key, attr in (("HAND_MOUSE_MIN_SCORE", "min_score_on"),
                           ("HAND_MOUSE_MIN_HAND_SIZE", "min_size_on"),
                           ("HAND_MOUSE_SETTLE_S", "settle_s"),
-                          ("HAND_MOUSE_INPUT_QUIET_S", "input_quiet_s")):
+                          ("HAND_MOUSE_INPUT_QUIET_S", "input_quiet_s"),
+                          ("HAND_MOUSE_ENGAGE_HOLD_S", "engage_pinch_s")):
             try:
                 v = get(key, None)
-                if v is not None and float(v) >= 0:
+                if v is None:
+                    # Unset limit (None, the shipped default) = the camera's own.
+                    if attr == "min_score_on":
+                        p.auto_score = True
+                    elif attr == "min_size_on":
+                        p.auto_size = True
+                elif not isinstance(v, bool) and float(v) >= 0:
                     setattr(p, attr, float(v))
             except Exception:
                 pass
-        # Keep the exit thresholds looser than the (possibly tuned) entry ones.
-        p.min_score_off = min(p.min_score_off, p.min_score_on * 0.75)
-        p.min_size_off = min(p.min_size_off, p.min_size_on * 0.75)
+        # Keep the exit thresholds looser than the (possibly tuned) entry ones;
+        # camera limits bring their own exit values.
+        if not p.auto_score:
+            p.min_score_off = min(p.min_score_off, p.min_score_on * 0.75)
+        if not p.auto_size:
+            p.min_size_off = min(p.min_size_off, p.min_size_on * 0.75)
+        p.use_camera(camera or "webcam")
+        try:
+            p.side = side_setting(get("HAND_MOUSE_SIDE", "any"))
+        except Exception:
+            p.side = ""
         try:
             v = get("HAND_MOUSE_SCROLL_ENABLED", None)
             if v is not None:
@@ -422,6 +621,201 @@ def _hand_x(h: dict) -> Optional[float]:
         return pt[0] if pt is not None else None
 
 
+def _hand_pos(h: dict) -> Optional[Tuple[float, float]]:
+    """The hand's palm (else its pinch point), normalised mirrored frame, or
+    None when it has no position."""
+    palm = h.get("palm")
+    try:
+        return float(palm[0]), float(palm[1])
+    except Exception:
+        return pinch_point(h.get("lm"))
+
+
+class _Path:
+    """Where one followed hand is heading (v3.0.29 round 3): a tiny alpha-beta
+    predictor of its palm in the normalised frame (position ``p`` and velocity
+    ``v`` at time ``t``) plus its smoothed size ``hs`` (fraction of the frame
+    height). The predicted velocity decays with Params.pred_vtau_s: a hand's
+    stroke slows down, it does not fly on. Distances are in hand sizes."""
+
+    __slots__ = ("p", "v", "t", "hs", "n", "id", "id_t")
+
+    def __init__(self, pos, t: float, size: float, n: int = 0, hid=None):
+        self.p = (float(pos[0]), float(pos[1]))
+        self.v = (0.0, 0.0)
+        self.t = t
+        self.hs = max(size, 0.03)
+        self.n = n               # the engaged frame number of its latest sighting
+        self.id, self.id_t = hid, t    # ...and that sighting's tracker id
+
+    def copy(self) -> "_Path":
+        c = _Path(self.p, self.t, self.hs, self.n, self.id)
+        c.v, c.id_t = self.v, self.id_t
+        return c
+
+    def predict(self, now: float, p: "Params"):
+        """((x, y) where the hand should be now, seconds since last seen)."""
+        dt = max(0.0, now - self.t)
+        tau = p.pred_vtau_s
+        h = tau * (1.0 - math.exp(-dt / tau)) if tau > 0 else min(dt, p.gate_slack_horizon_s)
+        return (self.p[0] + self.v[0] * h, self.p[1] + self.v[1] * h), dt
+
+    def update(self, pos, size: float, now: float, fw: float, fh: float,
+               p: "Params") -> None:
+        dt = now - self.t
+        if dt <= 1e-6:
+            self.p = (float(pos[0]), float(pos[1]))
+            return
+        (px, py), _ = self.predict(now, p)
+        rx, ry = pos[0] - px, pos[1] - py
+        vx = self.v[0] + p.pred_beta * rx / dt
+        vy = self.v[1] + p.pred_beta * ry / dt
+        hs_px = max(size, self.hs, 0.03) * fh
+        sp = math.hypot(vx * fw, vy * fh) / hs_px        # hand sizes / s
+        if sp > p.pred_vmax_hs:
+            vx, vy = vx * p.pred_vmax_hs / sp, vy * p.pred_vmax_hs / sp
+        self.p = (px + p.pred_alpha * rx, py + p.pred_alpha * ry)
+        self.v, self.t = (vx, vy), now
+        if size > 0:
+            self.hs = 0.7 * self.hs + 0.3 * size
+
+    def gate(self, now: float, fw: float, fh: float, p: "Params",
+             owner: bool = False, same_id: bool = False, size: float = 0.0) -> float:
+        """The gate radius (hand sizes) now; see Params.gate_*."""
+        dt = max(0.0, now - self.t)
+        hs_px = max(self.hs, size, 0.03) * fh
+        speed = math.hypot(self.v[0] * fw, self.v[1] * fh) / hs_px
+        if owner:
+            k = (min(1.0, speed / p.gate_amax_vref_hs)
+                 if p.gate_amax_vref_hs > 0 else 1.0)
+            if same_id:
+                k = 1.0          # the tracker kept it on the owner's id: full slack
+            amax = p.gate_amax_still_hs + (p.gate_amax_hs - p.gate_amax_still_hs) * k
+        else:
+            amax = 0.0
+        ds = min(dt, p.gate_slack_horizon_s) if p.gate_slack_horizon_s > 0 else dt
+        return min(p.gate_cap_hs, p.gate_base_hs + p.gate_grow * speed * ds
+                   + 0.5 * amax * ds * ds)
+
+    def fit(self, pos, size: float, now: float, fw: float, fh: float,
+            p: "Params", owner: bool = False, same_id: bool = False,
+            stop: bool = False):
+        """(error, gate) in hand sizes of a hand of ``size`` at ``pos``: it
+        continues this path when error <= gate. ``stop`` (round 6): the
+        error is the smaller of the distances to the prediction and to where
+        the hand was last SEEN - a missed hand may have stopped right there
+        instead of coasting on (the gate already allows for that stop).
+        (round 7) ...or to where it would be had it CARRIED ON at its own
+        speed: the prediction's speed decays (pred_vtau_s), but a hand
+        sweeping past may not slow down at all while it is missed."""
+        (px, py), _ = self.predict(now, p)
+        hs_px = max(self.hs, size, 0.03) * fh
+        err = math.hypot((pos[0] - px) * fw, (pos[1] - py) * fh) / hs_px
+        if stop:
+            err = min(err, math.hypot((pos[0] - self.p[0]) * fw,
+                                      (pos[1] - self.p[1]) * fh) / hs_px)
+            dt = max(0.0, now - self.t)
+            gx, gy = self.p[0] + self.v[0] * dt, self.p[1] + self.v[1] * dt
+            err = min(err, math.hypot((pos[0] - gx) * fw, (pos[1] - gy) * fh) / hs_px)
+        return err, self.gate(now, fw, fh, p, owner, same_id, size)
+
+    def still(self, fw: float, fh: float, p: "Params") -> bool:
+        """Its speed is under gate_amax_vref_hs (it does not count as moving)."""
+        return (math.hypot(self.v[0] * fw, self.v[1] * fh) / (max(self.hs, 0.03) * fh)
+                < p.gate_amax_vref_hs)
+
+
+def _within(fit) -> bool:
+    """An (error, gate) pair: inside the gate."""
+    return fit[0] <= fit[1]
+
+
+def _explain(ofit, rest):
+    """(count, total error) of the best assignment of the hands ``rest`` (by
+    index) to DISTINCT tracks, hand i to track k only inside that track's gate
+    (``ofit[k][i]`` = (error, gate)): the most hands first, then the lowest
+    total error. A frame holds at most a couple of hands, so a brute force
+    over them is trivial."""
+    best = (0, 0.0)
+
+    def rec(j, used, cnt, tot):
+        nonlocal best
+        if j == len(rest):
+            if (cnt, -tot) > (best[0], -best[1]):
+                best = (cnt, tot)
+            return
+        i = rest[j]
+        rec(j + 1, used, cnt, tot)
+        for k in range(len(ofit)):
+            if k not in used and _within(ofit[k][i]):
+                rec(j + 1, used | {k}, cnt + 1, tot + ofit[k][i][0])
+
+    rec(0, frozenset(), 0, 0.0)
+    return best
+
+
+# A "hands" message's age is measured on the clock its "t" was stamped with:
+# WALL time. "t" is the frame header's timestamp_ms, which the frame writers
+# stamp as int(time.time() * 1000) (core/handtrack_frames.HandTrackFrames.
+# publish, the Kinect publishers alike); the tracker relays it unchanged
+# (tools/hand_tracker_service.hands_message), and its "no hands" idle message
+# is stamped with time.time() when it is sent. The tracker runs on this same
+# machine, so the two clocks are one. (Round 1 compared it with
+# time.monotonic(): the age came out hugely negative, every frame counted as
+# fresh and the backlog drop never fired.)
+#
+# STALE_FRAME_S = 1.0. Live on the desktop (v3.0.28, 2026-11-27) the Kinect
+# feed ran at 12.4-12.8 fps with the longest gap between frames 277-341 ms in
+# every 30 s window, and JARVIS's listener shares the machine with ~3.7 busy
+# cores. A frame's normal age when the listener reads it is the write -> track
+# -> relay latency (MediaPipe ~30-60 ms) plus at most one such gap: well under
+# 0.6 s. 0.5 s would sit inside that tail once the drop really works, so the
+# limit is 1.0 s: about 3x the worst live frame gap, still far under any real
+# stall (the case this exists for is a stall of seconds to HAND_TRACK_STALE_S).
+# It equals hand_gone_s on purpose: a frame older than the hand-gone limit
+# describes a moment after which the hand mouse would have let go anyway.
+STALE_FRAME_S = 1.0
+
+# An age beyond this is not a backlog but a clock step or junk: fresh. The
+# tracker's own lifeline limit tops out at 3600 s.
+_MSG_AGE_SANE_MAX_S = 3600.0
+
+
+def _wall_ms() -> float:
+    """This machine's WALL clock in ms - the clock a "hands" message's "t" is
+    stamped with (see STALE_FRAME_S above)."""
+    return time.time() * 1000.0
+
+
+def hands_msg_age_s(msg) -> Optional[float]:
+    """How old a "hands" message is, in seconds, by its "t" (wall-clock ms);
+    None (= fresh) for anything that is not a "hands" message, one without a
+    usable "t", a negative age (the wall clock stepped back) or one over
+    _MSG_AGE_SANE_MAX_S (another clock scale, or the clock stepped forward).
+    NEVER raises."""
+    try:
+        if not isinstance(msg, dict):
+            return None
+        kind = msg.get("type")
+        if kind is not None and kind != "hands":
+            return None                    # gesture events etc. are never judged
+        t = msg.get("t")
+        if t is None or isinstance(t, bool):
+            return None
+        age = (_wall_ms() - float(t)) / 1000.0
+        if not (0.0 <= age <= _MSG_AGE_SANE_MAX_S):     # also NaN
+            return None
+        return age
+    except Exception:
+        return None
+
+
+def hands_msg_is_stale(msg, limit_s: float = STALE_FRAME_S) -> bool:
+    """True for a backlog "hands" message (older than ``limit_s``)."""
+    age = hands_msg_age_s(msg)
+    return age is not None and age > limit_s
+
+
 def hands_by_side(raw, fw: float, fh: float, p: "Params") -> dict:
     """{side: hand}, at most one hand per side, from a tracker message's list.
 
@@ -477,15 +871,27 @@ class _SideTrack:
         self.raw = "unknown"
         self.pos: Optional[Tuple[float, float]] = None   # palm, normalised
         self.size = 0.0
+        # while engaged, a non-owner hand's predictor, and whether it was seen
+        # in the same frame as the owner (then it is provably another hand)
+        self.path: Optional[_Path] = None
+        self.proven = False
+        # its latest sighting was a real-sized hand (by its own landmarks
+        # too): a phantom-only track never holds a pinch back (_unresolved)
+        self.real = False
 
-    def note(self, h: dict, now: float, size: float, p: "Params") -> None:
+    def note(self, h: dict, now: float, size: float, p: "Params",
+             keep: bool = False) -> None:
+        """A sighting. ``keep``: judge it by the STAYING limits only (the
+        gated, engaged owner: the score is MediaPipe's Left-vs-Right
+        confidence and dips exactly on label flips, so a dip must not make the
+        owner re-pass the stricter entry score)."""
         self.last = now
         self.size = size
         try:
             score = float(h.get("score", 0.0) or 0.0)
         except Exception:
             score = 0.0
-        if self.usable:
+        if self.usable or keep:
             self.usable = score >= p.min_score_off and size >= p.min_size_off
         else:
             self.usable = score >= p.min_score_on and size >= p.min_size_on
@@ -535,6 +941,16 @@ class HandMouse:
         self._hands: dict = {}
         self._tracks: dict = {}        # side -> _SideTrack
         self._frame_at: Optional[float] = None
+        self.stale_dropped = 0         # backlog "hands" messages dropped (stalls)
+        self._stale_logged = 0         # stale_dropped when it was last logged
+        self._stale_log_at = -1e9      # ...and when (at most once a minute)
+        self._stale_last_age = 0.0     # how late the latest dropped frame was
+        self.relabels = 0              # owner's hand followed across a Left/Right flip
+        # v3.0.29 round 3 (the owner's path gate; see _note_engaged), counted
+        # since start for status() and the live check:
+        self.jumps = 0                 # owner sightings past the still-hand gate, confirmed
+        self.reverts = 0               # ...that turned out to be another hand
+        self.contested = 0             # frames where a hand in the owner's gate was another's
         self._last_block_log = -1e9
         self._quiet_until = -1e9       # no engage before this (after "you moved the mouse")
         self._reset_run()
@@ -551,9 +967,26 @@ class HandMouse:
 
     def _reset_run(self) -> None:
         self.side = ""
+        self._relabel_logged = False    # the relabel note is logged once per run
+        self._jump_logged = False       # ...and so are the jump / revert notes
+        self._revert_logged = False
         self._owner: Optional[_SideTrack] = None
-        self._owner_pos: Optional[Tuple[float, float]] = None
-        self._owner_size = 0.0
+        self._path: Optional[_Path] = None       # where the owner's hand is heading
+        self._path_alt: Optional[_Path] = None   # the pre-jump path while a jump is unconfirmed
+        self._jump_need = 1                      # sightings that confirm that jump...
+        self._jump_got = 0                       # ...and those seen so far
+        self._jump_slack = False                 # ...and it was a real jump (not a plain miss)
+        self._alt_t = 0.0                        # ...and when that unconfirmed sighting came
+        # v3.0.29 round 5: identity hypotheses still open (see _note_engaged)
+        self._path_pre: Optional[_Path] = None   # the pre-miss path after a confirmed return
+        self._pre_t = 0.0                        # ...since when it is open
+        self._pre_snap = None                    # ...and the owner's hand state before it
+        self._amb = None                         # a lone hand in the owner's AND a proven other's gate
+        self._press_t = -1e9                     # when the current pinch / scroll began
+        self._owner_seen = False                 # owner sighted, and trusted, this frame
+        self._frame_n = 0                        # engaged frames so far (for _Path.n)
+        self._others: list = []                  # every other hand's _SideTrack (with .path)
+        self._frame_wh = (640.0, 480.0)
         self._pressed = False
         self._last_seen = 0.0
         self._palm_since: Optional[float] = None
@@ -588,7 +1021,30 @@ class HandMouse:
             return {"enabled": self.enabled, "phase": self.phase, "sub": self.sub,
                     "pressed": self._pressed, "last_reason": self.last_reason,
                     "clicks": self.clicks, "engagements": self.engagements,
-                    "scrolls": self.scrolls}
+                    "scrolls": self.scrolls, "stale_dropped": self.stale_dropped,
+                    "relabels": self.relabels, "jumps": self.jumps,
+                    "reverts": self.reverts, "contested": self.contested}
+
+    # Late frames are counted, and the count is logged at most once a minute
+    # and only when it moved, so a live check can see whether the backlog
+    # drop fires at all without a line per frame.
+    STALE_LOG_EVERY_S = 60.0
+
+    # v3.0.29 round 5: a confirmed return while another hand is about blocks
+    # a NEW pinch / scroll at most this long after its first sighting (rule 6
+    # of _note_engaged). The owner's own pinch then starts at most ~0.24 s
+    # later than with no miss (12.7 fps; the 0.30 s bound is a test), while a
+    # thief's quick pinch inside the window never starts.
+    RETURN_HOLD_S = 0.35
+
+    def _note_stale_log(self, now: float) -> None:
+        if (self.stale_dropped != self._stale_logged
+                and now - self._stale_log_at >= self.STALE_LOG_EVERY_S):
+            n = self.stale_dropped - self._stale_logged
+            self._stale_logged, self._stale_log_at = self.stale_dropped, now
+            self._log(f"dropped {n} late hand frame(s) (latest "
+                      f"{self._stale_last_age:.1f}s late; {self.stale_dropped} "
+                      f"since start; limit {self.p.stale_frame_s:g}s)")
 
     def reticle(self) -> dict:
         """What the on-screen reticle should show: {"visible", "x", "y",
@@ -668,6 +1124,8 @@ class HandMouse:
                 if self._two_hand_on():
                     return "ignored: two-hand mode"
                 side = str(ev.get("side", ""))
+                if self.p.side and side != self.p.side:
+                    return f"ignored: not the {self.p.side.lower()} hand"
                 h = self._hands.get(side)
                 st = self._tracks.get(side)
                 if (h is None or st is None or self._frame_at is None
@@ -682,7 +1140,8 @@ class HandMouse:
                 self._reset_run()
                 self.side = side
                 self._owner = st
-                self._owner_pos, self._owner_size = st.pos, st.size
+                self._path = (_Path(st.pos, st.last, st.size, 0, st.id)
+                              if st.pos is not None else None)
                 self._last_seen = now
                 self._rect = self._screen_rect()
                 try:
@@ -706,6 +1165,40 @@ class HandMouse:
                 if not self.enabled:
                     return
                 now = time.monotonic() if now is None else now
+                # A BACKLOG (v3.0.29 fixer). The tracker now outlives a JARVIS
+                # stall of up to HAND_TRACK_STALE_S (120 s), so when the
+                # listener resumes it reads the queued frames in a burst. Each
+                # is stamped here with the time it is PROCESSED, so a hand near
+                # its old spot would be re-adopted and the cursor would replay
+                # stale motion - and a pinch in the backlog could click. A
+                # stale frame is dropped, the hand state cleared (no
+                # re-adoption across the gap) and an engaged mouse let go.
+                age = hands_msg_age_s(msg)
+                if age is not None and age > self.p.stale_frame_s:
+                    self.stale_dropped += 1
+                    self._stale_last_age = age
+                    self._hands = {}
+                    self._tracks = {}
+                    if self.phase != IDLE:
+                        self.disengage(f"hand frames arrived {age:.1f}s late "
+                                       f"(JARVIS fell behind)", now)
+                    self._note_stale_log(now)
+                    return
+                self._note_stale_log(now)
+                # No frame at all for longer than the hand-gone limit while
+                # engaged (an older tracker without "t", or a stall the tick
+                # could not see because the listener itself was stalled):
+                # exactly what tick() would have done, done before this frame
+                # can move or click anything.
+                if (self.phase != IDLE and self._frame_at is not None
+                        and now - self._frame_at >= self.p.hand_gone_s):
+                    gap = now - self._frame_at
+                    self._hands = {}
+                    self._tracks = {}
+                    self.disengage(f"no hand frames for {gap:.1f}s", now)
+                cam = msg.get("camera")
+                if cam and self.p.use_camera(cam):
+                    self._log(f"limits now for the {self.p.limits_text()}")
                 hands = hands_by_side(msg.get("hands"), msg.get("w") or 640,
                                       msg.get("h") or 480, self.p)
                 self._note_tracks(hands, msg, now)
@@ -718,14 +1211,569 @@ class HandMouse:
 
     def _note_tracks(self, hands: dict, msg: dict, now: float) -> None:
         fw, fh = msg.get("w") or 640, msg.get("h") or 480
+        if self.phase != IDLE and self._owner is not None:
+            self._note_engaged(hands, float(fw), float(fh), now)
+            return
+        self._follow_relabels(hands, now)
         for side, h in hands.items():
             st = self._tracks.get(side)
             hid = h.get("id")
-            if (st is None or now - st.last > self.p.track_gap_s
+            if st is not None and self._same_id(st, hid, now):
+                pass                             # the tracker says: the same hand
+            elif (st is None or now - st.last > self.p.track_gap_s
                     or (hid is not None and st.id is not None and hid != st.id)):
                 st = _SideTrack(now, hid)        # a NEW hand on this side
                 self._tracks[side] = st
             st.note(h, now, hand_size(h, fw, fh), self.p)
+
+    def _same_id(self, st: "_SideTrack", hid, now: float) -> bool:
+        """``hid`` is the tracker id of ``st``, seen within id_keep_s: the
+        tracker kept it as the same hand. Never raises."""
+        try:
+            return (hid is not None and st.id is not None
+                    and not isinstance(hid, bool) and hid == st.id
+                    and now - st.last <= self.p.id_keep_s)
+        except Exception:
+            return False
+
+    def _follow_relabels(self, hands: dict, now: float) -> None:
+        """While IDLE, a hand whose Left/Right label changed keeps its track
+        (v3.0.29 round 2), so a flip does not restart its settle time and
+        state debounce before it can engage.
+
+        The tracker's handedness label is MediaPipe's guess and it flips: in
+        the desktop's Kinect log of 2026-11-27, 31 of 253 pinches / fists
+        (12%) ENDED under the other label than they started. The tracker keeps
+        such a hand on the same track id (SIDE_FLIP_NEAR_COST,
+        tools/handtrack_gestures.py) but relays each frame's raw label. So a
+        hand that arrives under a label other than its track's, with the same
+        tracker id (seen within id_keep_s), moves its track to the new label.
+        A track displaced by the move (unseen this frame, or swapped with it)
+        is dropped or moved the same way. Two hands with one id in a frame (no
+        real tracker sends that) turn this off for the frame. The ENGAGED
+        owner is never followed by id (the tracker can give its id to the
+        other hand): _note_engaged follows it by its path. Never raises."""
+        try:
+            ids = [h.get("id") for h in hands.values()]
+            if len(set(map(repr, ids))) != len(ids):
+                return                  # two hands, one id: no id to trust
+            moved = {}
+            for side, h in hands.items():
+                hid = h.get("id")
+                here = self._tracks.get(side)
+                if here is not None and self._same_id(here, hid, now):
+                    continue            # still on its own label
+                for old_side, st in self._tracks.items():
+                    if old_side != side and self._same_id(st, hid, now):
+                        moved[side] = st
+                        break
+            if not moved:
+                return
+            gone = set(map(id, moved.values()))
+            keep = {sd: st for sd, st in self._tracks.items()
+                    if sd not in moved and id(st) not in gone}
+            keep.update(moved)
+            self._tracks = keep
+        except Exception:
+            pass
+
+    # ── the engaged owner: followed by its PATH (v3.0.29 round 3) ─────────
+    def _note_engaged(self, hands: dict, fw: float, fh: float, now: float) -> None:
+        """The tracks while ENGAGED. The owner is the physical hand whose path
+        the cursor has been following: never a label (MediaPipe's Left/Right
+        flips on the same hand, and the labels may even be inverted on this
+        build - nothing here depends on which is which, and no label is ever
+        swapped) and never a tracker id (the tracker hands a stale track's id
+        to any hand within match cost 4.0). The rules (numbers: Params):
+
+        1. JOINT assignment. This frame's real hands (size >= min_size_off)
+           are assigned together to the owner's path and to the PROVEN other
+           hands (tracks seen in the same frame as the owner): the most hands
+           explained first, then the lowest total prediction error; the
+           tracker id and the label only break ties (_owner_fit). A hand that
+           plainly continues another hand's path is never the owner.
+        2. A hand outside the owner's gate is someone else's: it gets its own
+           track even while the owner is missed, so it can neither steer nor
+           click.
+        3. A JUMP (a sighting inside the gate only thanks to the miss-time
+           slack: error > gate_base_hs) is not trusted at once: it moves no
+           cursor and feeds no pinch / fist state, and the pre-jump path is
+           kept (_path_alt). So is the FIRST sighting after a missed frame
+           (a frame that arrived without the owner), however close: the
+           other hand can turn up alone right where the owner was while the
+           tracker misses the owner, and only the next frame can tell.
+           A later frame with ANOTHER hand on the pre-jump path (while a hand
+           continues the jump) means the jump was another hand: the owner
+           reverts to it. Otherwise the jump is confirmed after 1 more
+           sighting when the hand's own speed explains it (and after a
+           plain miss), jump_slack_confirms when it needed the start / turn
+           slack (a still hand "jumping"). A jump whose path loses its hand
+           while a hand is back on the pre-jump path is dropped, and that
+           hand is judged afresh on the pre-jump path.
+        4. (round 5) A return confirmed by LONE sightings keeps the pre-miss
+           path open (_path_pre): a thief can be the only hand for 2-3
+           frames right where the owner was. The first later frame with
+           two real hands settles it: a hand back on the pre-miss path
+           (inside its own-speed gate, not accounted for by a proven other
+           hand) while the followed hand is also in view reverts to it,
+           restores the owner's pre-return hand state and drops a pinch /
+           drag / scroll begun since the return without a click. It lapses
+           after hand_gone_s.
+        5. (round 5) A real hand that continues a PROVEN other's path on a
+           frame where the owner's path took no hand, within gate_cap_hs of
+           the owner's path, is AMBIGUOUS (the owner back, with the
+           other hand missed, explains it too). The proven track still
+           takes it, but the alternative is kept (_note_amb: the owner's
+           path fed with it, the other's path from before it, each with
+           its summed error); the next frame with two real hands picks the
+           hypothesis that explains more hands, then the lower summed error
+           (_settle_amb). Nothing is frozen: a lone other hand drifting
+           into the owner's spot after it left still lets go on time.
+           (round 6) A missed owner may have STOPPED where it was last seen:
+           the main path's ranking uses that stop alternative (_Path.fit
+           stop, _owner_fit stop), and a still proven hand that fits a hand
+           worse than that does not make a stale owner path give way.
+           Round-5 verify: the owner glided at a resting other hand, stopped
+           0.6-0.8 hand sizes short and was missed 3-4 frames; its coasting
+           prediction sat on the other hand, the other hand's track took the
+           owner's own sightings, and its pinch clicked (60 of 60 sim runs;
+           now 0).
+           (round 7) ...or CARRIED ON at its own speed: that ranking also
+           uses the distance to where its last velocity, undecayed, would
+           have taken it. Round-6 verify: the owner swept past a resting
+           proven other hand (~3 hand sizes/s, about half a hand size
+           above it) and was missed 4-6 frames; its decaying prediction
+           fell behind, its own lone sightings fitted the other hand's
+           path as well, went to it, and the other hand's pinch then
+           clicked (round 6: up to 20 of 20 sim runs per cell; now 0).
+           (round 8) A MOVING proven hand is held to the same test while
+           the owner's path is moving too, its own error taken with its
+           own stop and carry-on alternatives. Round-7 verify: both hands
+           moved together 0.6-1.3 hand sizes apart and the owner was
+           missed ~6 frames; only a still proven hand was exempt, so the
+           owner's own lone sighting went to the moving hand's track, the
+           next two-hand frame settled the owner onto it and its pinch
+           clicked (round 7: 456 of 5120 sim runs at 12.7 fps; now 0).
+           (round 9) ...but only a moving hand seen on the previous frame.
+           Round-8 verify: with the owner long missed, the other hand,
+           missed 2-3 frames too, veered toward the owner's line and came
+           back nearer it than its own; its fit from its old line lost to
+           the owner's carry-on error, its sighting went to the owner and
+           its pinch clicked (round 8: 1880 of 5760 sim runs at 12.7 fps;
+           round 7: 340; now 380, the same as round 7 wherever the hand
+           ends 0.5 hand sizes or more from the owner's line).
+        6. (round 5) While the owner's identity is open (an unconfirmed
+           jump, an ambiguous sighting, or for RETURN_HOLD_S a confirmed
+           return while another hand is about), no NEW pinch,
+           click or scroll starts (_unresolved); a held one goes on and the
+           cursor still moves unless a pinch or fist is forming. One-hand use
+           with no other real hand seen within other_keep_s (a small phantom
+           does not count) pays nothing beyond the provisional frame.
+        7. The trusted owner stays usable down to the STAYING limits
+           (_SideTrack.note keep=True).
+        The owner's track moves to whatever label its hand arrives under.
+        "Real" is judged on the detection's OWN landmark size as well as the
+        tracker's "size" (a per-track average: a small phantom that inherits
+        a real hand's track id reads as real for several frames).
+        hand_gone_s is unchanged: _owner_hand only returns a trusted, usable
+        sighting of this frame, and none for 1 s lets go. A first sighting
+        after a miss counts for that clock (it is on the owner's spot, only
+        waiting for the next frame) but only before the limit: once 1 s has
+        passed, the first frame after a gap that straddles it is no trusted
+        sighting, so it lets go and cannot re-adopt. A jump that began before
+        the limit may still be confirmed after it (its path is the owner's)."""
+        p, own = self.p, self._owner
+        self._frame_wh = (fw, fh)
+        self._frame_n += 1
+        if self._path is None and own.pos is not None:
+            self._path = _Path(own.pos, own.last, own.size, self._frame_n - 1, own.id)
+        self._others = [t for t in self._others if now - t.last <= p.other_keep_s]
+        cand = []
+        for side, h in hands.items():
+            pos = _hand_pos(h)
+            if pos is None:
+                continue
+            size = hand_size(h, fw, fh)
+            lm_size = (hand_size({"lm": h.get("lm")}, fw, fh)
+                       if h.get("lm") is not None else 0.0)
+            real_size = min(size, lm_size) if lm_size > 0 else size
+            cand.append({"side": side, "h": h, "pos": pos, "size": size,
+                         "real": real_size >= p.min_size_off})
+        real = [c for c in cand if c["real"]]      # a phantom is never the owner
+        # A hand first seen while the owner was missed may BE the owner, so
+        # only tracks seen side by side with it compete for its hand.
+        proven = [t for t in self._others if t.proven and t.path is not None]
+        if self._amb is not None:
+            self._settle_amb(real, proven, now, fw, fh)
+        ofit = [[t.path.fit(c["pos"], c["size"], now, fw, fh, p) for c in real]
+                for t in proven]
+
+        pick, trusted = None, False
+        if self._path is not None:
+            main = self._owner_fit(self._path, real, ofit, proven, now, fw, fh,
+                                   count=True, stop=True)
+            alt = None
+            if self._path_alt is not None and real:
+                alt = self._owner_fit(self._path_alt, real, ofit, proven, now, fw, fh)
+            if alt is not None and main is not None and alt[1] is not main[1]:
+                # one hand continues the jump, ANOTHER is on the pre-jump
+                # path: the jump was that other hand
+                self._path, self._path_alt = self._path_alt, None
+                pick, trusted = alt, True
+                self._note_revert()
+            elif main is not None and self._path_alt is not None:
+                pick = main
+                self._jump_got += 1             # one more sighting on the jump's path
+                trusted = self._jump_got >= self._jump_need
+                if trusted:
+                    if len(real) < 2 and self._path_pre is None:
+                        # confirmed by a lone sighting: the pre-miss path
+                        # stays open as a revert hypothesis until a frame
+                        # with two hands settles it (rule 4)
+                        self._path_pre, self._pre_t = self._path_alt, self._alt_t
+                        self._pre_snap = self._owner_snap()
+                    self._path_alt = None       # the jump is confirmed
+                    if self._jump_slack:        # a real jump, not a plain miss
+                        self.jumps += 1
+                    if self._jump_slack and not self._jump_logged:
+                        self._jump_logged = True
+                        self._log("followed your hand through a quick move "
+                                  "while the tracker missed it")
+            else:
+                if main is None and alt is not None:
+                    # the jump's path lost its hand and a hand is back on the
+                    # pre-jump path: drop the jump, judge that hand afresh
+                    self._path, self._path_alt = self._path_alt, None
+                    main = alt
+                if main is not None:
+                    pick = main
+                    err, _c, tight = main
+                    missed = self._frame_n - self._path.n > 1
+                    trusted = err <= p.gate_base_hs and not missed
+                    if (err <= p.gate_base_hs and missed and self._usable_now(_c)
+                            and now - self._last_seen < p.hand_gone_s):
+                        # on the owner's spot, only awaiting the next frame:
+                        # the hand-gone clock sees the hand (steering and
+                        # clicking still wait for the confirmation)
+                        self._last_seen = now
+                    if not trusted:
+                        self._path_alt = self._path.copy()  # the pre-jump hypothesis
+                        self._alt_t = now
+                        self._jump_need = (1 if err <= tight
+                                           else max(1, int(p.jump_slack_confirms)))
+                        self._jump_got = 0
+                        self._jump_slack = err > p.gate_base_hs   # a real jump
+            if (self._path_alt is not None
+                    and now - self._path_alt.t > p.hand_gone_s):
+                self._path_alt = None
+            if self._path_pre is not None and now - self._path_pre.t > p.hand_gone_s:
+                self._path_pre = None
+            if (self._path_pre is not None and trusted and pick is not None
+                    and self._path_alt is None and len(real) >= 2):
+                # a frame with two hands settles a confirmed return: a hand
+                # back on the pre-miss path (inside its own-speed gate, not
+                # accounted for by a proven other hand) while the followed
+                # hand is also in view means the followed hand was another's
+                pre = self._owner_fit(self._path_pre, real, ofit, proven, now, fw, fh)
+                if (pre is not None and pre[1] is not pick[1] and _within(
+                        self._path_pre.fit(pre[1]["pos"], pre[1]["size"], now, fw, fh, p))
+                        and not self._explained(pre[1], pick[1], real, ofit)):
+                    self._path = self._path_pre
+                    pick = pre
+                    self._restore_owner(self._pre_snap)
+                    self._void_press(self._pre_t)
+                    self._note_revert()
+                self._path_pre = None
+
+        new = {}
+        self._owner_seen = False
+        owner_c = None
+        if pick is not None:
+            self._amb = None                    # the owner's path has its hand
+            owner_c = pick[1]
+            self._path.update(owner_c["pos"], owner_c["size"], now, fw, fh, p)
+            self._path.n = self._frame_n
+            self._path.id, self._path.id_t = owner_c["h"].get("id"), now
+            if trusted:
+                h, side = owner_c["h"], owner_c["side"]
+                own.id = h.get("id")                # follow whatever id it has now
+                own.note(h, now, owner_c["size"], p, keep=True)
+                new[side] = own
+                if side != self.side:
+                    self.relabels += 1
+                    if not self._relabel_logged:
+                        self._relabel_logged = True
+                        self._log(f"still following your hand (the tracker now "
+                                  f"calls it the {side.lower()} hand)")
+                    self.side = side
+                self._owner_seen = True
+        if self._owner_seen:
+            # an unproven track that was the owner's own hand all along goes
+            self._others = [t for t in self._others if t.proven or t.path is None
+                            or not _within(t.path.fit(owner_c["pos"], owner_c["size"],
+                                                      now, fw, fh, p))]
+        # every other hand: its own (non-owner) track, never the owner's
+        free = list(self._others)
+        for c in cand:
+            if c is owner_c:
+                continue
+            best, bk = None, None
+            for t in free:
+                if t.path is None:
+                    continue
+                e, g = t.path.fit(c["pos"], c["size"], now, fw, fh, p)
+                if e <= g and (bk is None or e / g < bk):
+                    best, bk = t, e / g
+            hid = c["h"].get("id")
+            if (best is not None and best.proven and pick is None and c["real"]
+                    and self._path is not None):
+                self._note_amb(best, c, now, fw, fh)     # before its path moves
+            if best is None:
+                best = next((t for t in free if self._same_id(t, hid, now)), None)
+            if best is None:
+                best = _SideTrack(now, hid)
+                best.path = _Path(c["pos"], now, c["size"])
+                self._others.append(best)
+            else:
+                free.remove(best)
+                if best.path is None:
+                    best.path = _Path(c["pos"], now, c["size"])
+                else:
+                    best.path.update(c["pos"], c["size"], now, fw, fh, p)
+            best.path.n = self._frame_n          # (round 9) its latest engaged frame
+            best.id = hid
+            best.real = c["real"]
+            best.note(c["h"], now, c["size"], p)
+            if self._owner_seen and c["real"]:
+                best.proven = True               # seen side by side with the owner
+            new[c["side"]] = best
+        self._tracks = new
+
+    def _usable_now(self, c: dict) -> bool:
+        """A candidate hand passes the owner's STAYING limits (score and
+        size), as a trusted sighting would (_SideTrack.note keep=True)."""
+        try:
+            score = float(c["h"].get("score", 0.0) or 0.0)
+        except Exception:
+            score = 0.0
+        return score >= self.p.min_score_off and c["size"] >= self.p.min_size_off
+
+    # ── open identity hypotheses (v3.0.29 round 5, rules 4-6) ─────────────
+    def _note_amb(self, k: "_SideTrack", c: dict, now: float, fw: float, fh: float) -> None:
+        """A real hand ``c`` that continues the PROVEN other track ``k`` on a
+        frame where the owner's path took no hand, within gate_cap_hs of the
+        owner's path (its gate keeps growing while it is missed, so a return
+        just outside it now may be inside it next frame): it may be the
+        owner (with ``k`` missed) as well.
+        The default (``k`` takes it) goes on; the alternative is kept: the
+        owner's path fed with it and ``k``'s path from before it, each with
+        its summed error, until a frame with two hands settles it
+        (_settle_amb). The owner may have come back at the first ambiguous
+        frame or only now: the cheaper of the two is kept. Called before
+        ``k``'s path is updated."""
+        p, amb = self.p, self._amb
+        if amb is not None and amb["k"] is not k:
+            amb = None
+        e1 = k.path.fit(c["pos"], c["size"], now, fw, fh, p)[0]
+        fresh = self._path.fit(c["pos"], c["size"], now, fw, fh, p, owner=True)
+        fresh_ok = fresh[0] <= p.gate_cap_hs
+        cont = (amb["own"].fit(c["pos"], c["size"], now, fw, fh, p, owner=True)
+                if amb is not None else None)
+        if cont is not None and _within(cont) and (
+                not fresh_ok
+                or amb["e2"] + cont[0] - amb["e1"] - e1 <= fresh[0] - e1):
+            ofit = cont
+        elif fresh_ok:
+            ofit = fresh
+            amb = {"k": k, "pre": k.path.copy(), "own": self._path.copy(),
+                   "e1": 0.0, "e2": 0.0, "t": now}
+        else:
+            self._amb = None                    # not the owner's under either
+            return
+        amb["e1"] += e1
+        amb["e2"] += ofit[0]
+        amb["own"].update(c["pos"], c["size"], now, fw, fh, p)
+        amb["own"].n = self._frame_n
+        amb["own"].id, amb["own"].id_t = c["h"].get("id"), now
+        self._amb = amb
+
+    def _joint_score(self, path: "_Path", real: list, paths: list,
+                     now: float, fw: float, fh: float):
+        """(-hands explained, total error) of the best joint assignment of
+        ``real`` to the owner's ``path`` and the other tracks' ``paths``."""
+        p = self.p
+        ofit = [[q.fit(c["pos"], c["size"], now, fw, fh, p) for c in real] for q in paths]
+        fits = [path.fit(c["pos"], c["size"], now, fw, fh, p, owner=True) for c in real]
+        n, best = len(real), None
+        for oi in [None] + [i for i in range(n) if _within(fits[i])]:
+            cnt, tot = _explain(ofit, [i for i in range(n) if i != oi])
+            if oi is not None:
+                cnt, tot = cnt + 1, tot + fits[oi][0]
+            if best is None or (-cnt, tot) < best:
+                best = (-cnt, tot)
+        return best
+
+    @staticmethod
+    def _explained(c: dict, owner_c: dict, real: list, ofit: list) -> bool:
+        """With ``owner_c`` the owner's, a proven other track accounts for
+        hand ``c`` in this frame's best assignment."""
+        rest = [i for i, x in enumerate(real) if x is not owner_c]
+        wo = [i for i in rest if real[i] is not c]
+        return _explain(ofit, wo)[0] < _explain(ofit, rest)[0]
+
+    def _settle_amb(self, real: list, proven: list, now: float,
+                    fw: float, fh: float) -> None:
+        """A frame with two (or more) real hands settles an open ambiguous
+        sighting (_note_amb): the hypothesis that explains more hands, then
+        the lower error summed over the ambiguous frames and this one, wins.
+        When it is "that was the owner", the owner's path and the other
+        track's path are put back that way before this frame is assigned.
+        It lapses after hand_gone_s, or when its track is gone."""
+        amb, p = self._amb, self.p
+        k = amb["k"]
+        if k not in proven or self._path is None or now - amb["t"] > p.hand_gone_s:
+            self._amb = None
+            return
+        if len(real) < 2:
+            return                              # only two hands in view can tell
+        self._amb = None
+        paths1 = [t.path for t in proven]
+        paths2 = [amb["pre"] if t is k else t.path for t in proven]
+        s1 = self._joint_score(self._path, real, paths1, now, fw, fh)
+        s2 = self._joint_score(amb["own"], real, paths2, now, fw, fh)
+        if (s2[0], s2[1] + amb["e2"]) < (s1[0], s1[1] + amb["e1"]):
+            self._path, k.path = amb["own"], amb["pre"]
+            self._path_alt = self._path_pre = None
+            self._note_revert()
+
+    def _owner_snap(self):
+        """The owner track's hand state (restored by a revert)."""
+        own = self._owner
+        conf = _Confirm()
+        conf.__dict__.update(own.conf.__dict__)
+        return (conf, own.state, own.raw, own.usable, own.pos, own.size)
+
+    def _restore_owner(self, snap) -> None:
+        if snap is None:
+            return
+        own = self._owner
+        conf, own.state, own.raw, own.usable, own.pos, own.size = snap
+        own.conf = _Confirm()
+        own.conf.__dict__.update(conf.__dict__)
+
+    def _void_press(self, since: float) -> None:
+        """A revert: a pinch / drag / scroll that began on the other hand's
+        sightings (at or after ``since``) is dropped without a click; a
+        button it pressed is released."""
+        if self._press_t < since - 1e-9:
+            return
+        if self.sub == PENDING:
+            self.sub = FREE
+        elif self.sub == DRAG:
+            self._release()
+            self.sub = FREE
+        elif self.sub == SCROLL:
+            self.sub = FREE
+            self._scroll_t = None
+
+    def _note_revert(self) -> None:
+        self.reverts += 1
+        if not self._revert_logged:
+            self._revert_logged = True
+            self._log("kept your hand: the hand that turned up while "
+                      "the tracker missed yours was someone else's")
+
+    def _unresolved(self, now: float) -> bool:
+        """The owner's identity is still open (rule 6): no NEW pinch, click
+        or scroll may start (one already held goes on; the cursor still
+        moves unless a pinch or fist is forming). A confirmed return only
+        counts while another REAL hand was seen within other_keep_s (a proven
+        one, or one whose latest sighting was real-sized: with no other hand
+        around, or only a small phantom, one-hand use pays nothing beyond the
+        provisional frame), and for at most RETURN_HOLD_S after the return
+        (it may still be reverted later, which drops a pinch begun on it
+        without a click)."""
+        if self._amb is not None or self._path_alt is not None:
+            return True
+        return (self._path_pre is not None
+                and any(t.proven or t.real for t in self._others)
+                and now - self._pre_t <= self.RETURN_HOLD_S)
+
+    def _owner_fit(self, path: "_Path", real: list, ofit: list, proven: list,
+                   now: float, fw: float, fh: float, count: bool = False,
+                   stop: bool = False):
+        """The owner's hand among ``real`` under ``path``, by the JOINT
+        assignment of this frame's real hands to the owner and the proven
+        other hands (``proven[k]``; ``ofit[k][i]`` = (error, gate) of hand i
+        on proven track k): most hands explained first; then a STALE owner
+        path (unseen longer than gate_slack_horizon_s, the tracker's own
+        track-drop time: by then it is only a remembered spot) does not take
+        a hand that a more recently seen proven path also explains; then the
+        lowest total error (hand sizes); then the owner's tracker id and label
+        as tie-breakers. ``count``: count a contested frame (the main path
+        only, so a frame counts once). ``stop`` (round 6, the main path only):
+        after a missed frame the owner's error in that ranking is the one with
+        its stop and (round 7) carry-on alternatives (_Path.fit stop), and a
+        STILL proven hand only makes a stale owner path give way while it
+        fits the hand better than that: an owner that glided at a resting
+        other hand and stopped short of it, its prediction coasting on onto
+        the other hand, keeps its own hand, and so does one that swept past
+        it without slowing down (its gate, trust and jump rules still use
+        the plain error). (round 8) While the owner's path is MOVING, a
+        moving proven hand does not make it give way either while the owner
+        fits the hand better than that hand's own path does, like with like:
+        that path's error with ITS stop and carry-on alternatives too (a
+        resting hand's path that one stray sighting pulled along has a speed,
+        but its own hand still fits where it was last seen). (round 9) That
+        moving hand must have been seen on the previous engaged frame (its
+        path's n): a hand the tracker missed too may have veered meanwhile,
+        and its old line then misjudges it. Counted in frames, not seconds,
+        so it means the same at 12.7 and 30 fps and through a stalled frame.
+        (error, hand, still-hand gate) or None (no hand is the owner's)."""
+        p, own = self.p, self._owner
+        # the start / turn slack for a hand the tracker still has on the id
+        # of this PATH's latest sighting (seen within id_keep_s): a sighting
+        # still waiting for confirmation keeps its path's id alive
+        id_live = path.id is not None and now - path.id_t <= p.id_keep_s
+        fits = [path.fit(c["pos"], c["size"], now, fw, fh, p, owner=True,
+                         same_id=id_live and c["h"].get("id") == path.id)
+                for c in real]
+        rank = [f[0] for f in fits]
+        if stop and self._frame_n - path.n > 1:
+            rank = [path.fit(c["pos"], c["size"], now, fw, fh, p, owner=True,
+                             stop=True)[0] for c in real]
+        stale = now - path.t > p.gate_slack_horizon_s
+        n = len(real)
+        best_key, best_i = None, None
+        for oi in [None] + [i for i in range(n) if _within(fits[i])]:
+            cnt, tot = _explain(ofit, [i for i in range(n) if i != oi])
+            if oi is None:
+                tie, theirs = (True, True), False
+            else:
+                cnt, tot = cnt + 1, tot + rank[oi]
+                c = real[oi]
+                tie = (not (own.id is not None and c["h"].get("id") == own.id),
+                       c["side"] != self.side)
+                theirs = stale and any(
+                    _within(ofit[k][oi]) and t.path.t > path.t
+                    and not (stop and rank[oi] < ofit[k][oi][0] and (
+                        t.path.still(fw, fh, p)
+                        or (not path.still(fw, fh, p)
+                            and self._frame_n - t.path.n <= 1
+                            and rank[oi] < t.path.fit(c["pos"], c["size"], now, fw, fh, p,
+                                                      stop=True)[0])))
+                    for k, t in enumerate(proven))
+            key = (-cnt, theirs, tot, tie)
+            if best_key is None or key < best_key:
+                best_key, best_i = key, oi
+        if best_i is None:
+            if count and any(_within(f) for f in fits):
+                self.contested += 1          # in the owner's gate, but another's hand
+            return None
+        c = real[best_i]
+        # the gate WITHOUT the start / turn slack, for the jump rule
+        tight = path.gate(now, fw, fh, p, size=c["size"])
+        return fits[best_i][0], c, tight
 
     def hands_in_view(self) -> int:
         """How many hands in the latest frame pass the score / size bar (settled
@@ -739,11 +1787,15 @@ class HandMouse:
         handles the hand vanishing without a frame saying so."""
         try:
             with self._lock:
-                if not self.enabled or self.phase == IDLE:
+                if not self.enabled:
                     return
                 now = time.monotonic() if now is None else now
+                self._note_stale_log(now)
+                if self.phase == IDLE:
+                    return
                 if now - self._last_seen >= self.p.hand_gone_s:
-                    self.disengage("the hand left the view", now)
+                    self.disengage("the hand left the view", now,
+                                   detail=self._gone_detail(now))
         except Exception:
             pass
 
@@ -755,9 +1807,11 @@ class HandMouse:
             self.disengage("the tracker stopped", now)
 
     # ── disengage ────────────────────────────────────────────────────────
-    def disengage(self, reason: str, now: Optional[float] = None) -> bool:
+    def disengage(self, reason: str, now: Optional[float] = None,
+                  detail: str = "") -> bool:
         """Leave the engaged state, releasing any held button. True if it was
-        engaged. Never raises."""
+        engaged. ``detail`` goes on the log line only (last_reason and the cue
+        keep the plain reason). Never raises."""
         with self._lock:
             was = self.phase != IDLE
             if self._pressed:
@@ -771,7 +1825,7 @@ class HandMouse:
             self._reset_run()
             self.phase, self.sub = IDLE, FREE
             self.last_reason = reason
-            self._log(f"disengaged: {reason}")
+            self._log(f"disengaged: {reason}" + (f" ({detail})" if detail else ""))
             self._emit_cue("disengage", reason)
             return True
 
@@ -784,25 +1838,52 @@ class HandMouse:
         except Exception:
             return (0, 0, 1920, 1080)
 
+    def _gone_detail(self, now: Optional[float] = None) -> str:
+        """What the latest frame held when the owner's hand counted as gone,
+        for the log (v3.0.29 round 2): the live log could not tell a hand the
+        tracker lost from one under the score / size limits or relabelled.
+        Round 3 adds the owner's gate (how far from its predicted spot a hand
+        could still have been the owner's) and marks a hand that was not
+        followed (a jump still unconfirmed). Never raises."""
+        try:
+            parts = []
+            for side, h in sorted(self._hands.items()):
+                st = self._tracks.get(side)
+                try:
+                    score = float(h.get("score", 0.0) or 0.0)
+                except Exception:
+                    score = 0.0
+                if st is None:
+                    size = hand_size(h, *self._frame_wh)
+                    ok = "not followed"
+                else:
+                    size = st.size
+                    ok = "usable" if st.usable else "under the limits"
+                own = " (yours)" if st is not None and st is self._owner else ""
+                parts.append(f"{side}{own} id {h.get('id')} score {score:.2f} "
+                             f"size {size:.3f} {ok}")
+            seen = "; ".join(parts) if parts else "no hand"
+            gate = ""
+            if self._path is not None and now is not None:
+                fw, fh = self._frame_wh
+                gate = (f"; your hand's gate {self._path.gate(now, fw, fh, self.p, owner=True):.1f} "
+                        f"hand sizes, {max(0.0, now - self._path.t):.1f}s after it was last seen")
+            return (f"was the {self.side.lower() or '?'} hand; latest frame: {seen}; "
+                    f"limits score {self.p.min_score_off:g} size {self.p.min_size_off:g}"
+                    + gate)
+        except Exception:
+            return ""
+
     def _owner_hand(self, now: float):
-        """(hand dict, track) of the OWNER's hand in this frame, or (None, None).
-        A new track on the owner's side is adopted only when it comes back where
-        the owner's hand vanished; anything else is someone else's hand."""
+        """(hand dict, track) of the OWNER's hand in this frame, or (None, None):
+        only a sighting _note_engaged trusted this frame (inside the owner's
+        gate, not a jump still waiting for confirmation) and usable."""
+        if not self._owner_seen:
+            return None, None
         h = self._hands.get(self.side)
         st = self._tracks.get(self.side)
-        if h is None or st is None:
+        if h is None or st is None or st is not self._owner or not st.usable:
             return None, None
-        if st is not self._owner:
-            near = (st.pos is not None and self._owner_pos is not None
-                    and math.hypot(st.pos[0] - self._owner_pos[0],
-                                   st.pos[1] - self._owner_pos[1])
-                    <= self.p.reacquire_hs * max(self._owner_size, st.size, 0.05))
-            if not (near and st.usable):
-                return None, None
-            self._owner = st                     # the owner's hand, back again
-        if not st.usable:
-            return None, None
-        self._owner_pos, self._owner_size = st.pos, st.size
         return h, st
 
     def _step(self, now: float) -> None:
@@ -818,7 +1899,8 @@ class HandMouse:
         h, st = self._owner_hand(now)
         if h is None:
             if now - self._last_seen >= self.p.hand_gone_s:
-                self.disengage("the hand left the view", now)
+                self.disengage("the hand left the view", now,
+                               detail=self._gone_detail(now))
             return
         self._last_seen = now
         state = st.state                          # confirmed (debounced) state
@@ -850,6 +1932,10 @@ class HandMouse:
         fx, fy = self._filter(pt, now)
 
         if self.sub == FREE:
+            if (pinching or state == "fist") and self._unresolved(now):
+                # whose hand this is is still open: no new pinch / scroll
+                # (round 5); the cursor holds still as for a forming pinch
+                return
             if pinching:
                 self._begin_pinch(now, fx, fy)
                 # the drag hold counts from when the pinch really began (its
@@ -890,6 +1976,7 @@ class HandMouse:
     # ── scroll ───────────────────────────────────────────────────────────
     def _begin_scroll(self, now: float, st: _SideTrack) -> None:
         self.sub = SCROLL
+        self._press_t = now
         self._scroll_y0 = st.pos[1] if st.pos else 0.0
         self._scroll_hs = max(st.size, 1e-3)
         self._scroll_sent = 0.0
@@ -1010,6 +2097,7 @@ class HandMouse:
         """A pinch began: freeze the cursor where it was just BEFORE the
         fingers started closing (the pinch point drifts while they do)."""
         self._down_t = now
+        self._press_t = now
         self.sub = PENDING
         self._freeze_filt = (fx, fy)
         for t, x, y in reversed(self._fhist):

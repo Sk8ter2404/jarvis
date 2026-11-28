@@ -14,9 +14,12 @@ DATA FLOW
   VIDEO mode, 2 hands)--> tools/handtrack_gestures.py (states + events)
   --(ws://127.0.0.1:8793)--> the holo page / desktop trigger.
 
-The frame is MIRRORED (cv2.flip) before detection, so MediaPipe's handedness
-labels are the owner's real hands and every coordinate is already in display
-(mirror) orientation, as the protocol asks.
+The frame is MIRRORED (cv2.flip) before detection, so every coordinate is
+already in display (mirror) orientation, as the protocol asks. MediaPipe's
+handedness labels were meant to be the owner's real hands after the flip; that
+is UNVERIFIED (v3.0.29: the Kinect log of 2026-11-27 suggests this MediaPipe
+build labels them the other way round, and the label flips on ~12% of
+gestures) - see the Params.side note in core/hand_mouse.py.
 
 PROTOCOL  (JSON text frames, ~30/s while frames arrive)
   {"type":"hands","t":ms,"seq":n,"w":640,"h":480,"hands":[{"id":0,
@@ -25,6 +28,8 @@ PROTOCOL  (JSON text frames, ~30/s while frames arrive)
     "pinch":0-1,"palm":[x,y],"palm_facing":bool,"size":hs/height,"ok":bool}]}
       (size / ok, 2026-10-20: the hand's size over the frame height, and whether
       it may fire trigger events - tools/handtrack_gestures.py RECOGNITION)
+      (v3.0.29: the message also carries "camera":"webcam"|"kinect", the camera
+      the frame came from, so JARVIS's hand mouse uses the same limits)
   {"type":"gesture","name":...,"side":"Left|Right|both","pos":[x,y],"value"?}
       names: palm_hold pinch_start pinch_end pinch_hold fist_grab fist_release
              point_flick explode clap   (see tools/handtrack_gestures.py)
@@ -66,7 +71,8 @@ LIFECYCLE
     every second: JARVIS's frame publisher runs only while it is fresh.
   * Exits (and removes the heartbeat) when JARVIS goes away: the
     --jarvis-pid process is gone, or the --jarvis-alive file stops being
-    touched for --stale-s seconds. It never outlives JARVIS.
+    touched for --stale-s seconds (120 by default since v3.0.29; JARVIS
+    passes HAND_TRACK_STALE_S). It never outlives JARVIS.
   * Never moves the cursor, sends OS input or opens a window.
 """
 from __future__ import annotations
@@ -289,11 +295,16 @@ class Stats:
 
 
 def hands_message(ts_ms: int, seq: int, w: int, h: int, hands: list,
-                  depth: bool = False) -> dict:
+                  depth: bool = False, camera: str = "") -> dict:
     msg = {"type": "hands", "t": ts_ms, "seq": seq, "w": w, "h": h,
            "hands": hands}
     if depth:
         msg["depth"] = True            # a fresh depth plane exists: hands carry "z"
+    if camera:
+        # v3.0.29: the camera this frame came from ("webcam" | "kinect", the
+        # one the gesture engine's limits follow), so JARVIS's hand mouse can
+        # use the same per-camera size / score limits (core/hand_mouse.py).
+        msg["camera"] = camera
     return msg
 
 
@@ -697,7 +708,8 @@ class Tracker:
             _infos, events = self.engine.update(now, [], W, H)
             self.hands_now = 0
             self.hub.broadcast(json.dumps(
-                hands_message(int(time.time() * 1000), 0, W, H, []),
+                hands_message(int(time.time() * 1000), 0, W, H, [],
+                              camera=self.camera),
                 separators=(",", ":")))
             for ev in events:
                 self.hub.broadcast(json.dumps(ev, separators=(",", ":")))
@@ -747,7 +759,8 @@ class Tracker:
         self.hands_now = len(payload)
         self._empty_sent = not payload
         self.hub.broadcast(json.dumps(
-            hands_message(ts_ms, seq, W, H, payload, depth=has_depth),
+            hands_message(ts_ms, seq, W, H, payload, depth=has_depth,
+                          camera=self.camera),
             separators=(",", ":")))
         for ev in events:
             log(f"gesture {ev['name']} {ev['side']} {ev['pos']}"
@@ -803,7 +816,11 @@ def parse_args(argv=None):
                    help="exit when this process is gone")
     p.add_argument("--jarvis-alive", default="",
                    help="file JARVIS touches; exit when it goes stale")
-    p.add_argument("--stale-s", type=float, default=15.0)
+    # v3.0.29: 15 -> 120 (JARVIS passes HAND_TRACK_STALE_S anyway): a 15 s
+    # stall of the busy JARVIS process used to end the tracker and lose the
+    # hand. A JARVIS that is really gone is caught by --jarvis-pid at once.
+    p.add_argument("--stale-s", type=float, default=120.0,
+                   help="exit when --jarvis-alive is this many seconds old")
     p.add_argument("--grace-s", type=float, default=30.0)
     p.add_argument("--invert-palm", action="store_true",
                    help="swap palm/back-of-hand if the camera reports it reversed")

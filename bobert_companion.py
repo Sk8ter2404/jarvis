@@ -7146,7 +7146,9 @@ def _percam_side(cam: dict) -> str:
     ("Left webcam (left monitor)"), look_x fallback with 0.5 counting as left
     (same rule as skills/camera_system — look_x<0.5 misclassified the live
     LEFT cam whose look_x is exactly 0.5). The rule itself lives in
-    core/camera_tiles.percam_side, shared with the web dashboard's tiles."""
+    core/camera_tiles.percam_side, shared with the web dashboard's tiles.
+    A {"type": "kinect"} slot is "kinect" there (v3.0.29), never a side, and
+    the per-camera tile writers skip it."""
     return _camera_tiles.percam_side(cam)
 
 
@@ -7292,6 +7294,11 @@ def _kinect_preview_webcam_names() -> dict[str, str]:
     names: dict[str, str] = {}
     try:
         for cam in CAMERAS:
+            # A Kinect slot is never a side-tile webcam (v3.0.29), even if it
+            # carries a "name": its side is "kinect", and a DirectShow lookup
+            # of that name would resolve the Kinect's own video interface.
+            if not isinstance(cam, dict) or _camera_tiles.is_kinect_entry(cam):
+                continue
             nm = str(cam.get("name") or "").strip().lower()
             if nm:
                 names.setdefault(_percam_side(cam), nm)
@@ -7611,10 +7618,102 @@ def _setupapi_camera_instances() -> "tuple[tuple[str, bytes], ...] | None":
         return None
 
 
+# THE SOFTWARE-CAMERA LIST IS ASKED ON A WORKER, AND REMEMBERED (v3.0.29).
+# This COM enumeration runs on the preview producer's thread (the side-tile
+# fingerprint), and a COM call into a camera's DirectShow filter has no
+# timeout of its own: one stuck device stopped the single producer thread
+# that every camera, the HUD tile and the hand tracker's webcam frames share.
+# It now runs on a throwaway daemon worker (COM initialised for that thread)
+# that the caller waits on for at most _DSHOW_SOFT_ENUM_JOIN_S, and a good
+# answer is reused for _DSHOW_SOFT_ENUM_CACHE_S. A virtual camera starting or
+# stopping is therefore seen within a minute rather than at once; the PnP
+# half of the fingerprint still sees every physical camera at once. While a
+# worker is still out no second one is started, and nobody waits on it past
+# its own first _DSHOW_SOFT_ENUM_JOIN_S, so a stuck one costs one 2 s wait in
+# total, not 2 s a call. A LATE answer hands back the last good list when
+# there is one (the fingerprint then stays as it was - no re-enumeration
+# storm), else None ("could not tell"). A FAILED answer is None: a broken
+# pygrabber/comtypes surface must still reach the fingerprint-degraded alarm
+# below, which a remembered list would hide.
+_DSHOW_SOFT_ENUM_JOIN_S = 2.0
+_DSHOW_SOFT_ENUM_CACHE_S = 60.0
+_dshow_soft_enum_lock = threading.Lock()
+# names: the last good answer (a tuple) or None; at: when (monotonic);
+# worker/box: the enumeration in flight, if any.
+_dshow_soft_enum_state: dict = {"names": None, "at": 0.0,
+                                "worker": None, "box": None, "started": 0.0}
+
+
+def _dshow_software_camera_names_reset() -> None:
+    """Forget the remembered software-camera list (tests; a forced re-read)."""
+    with _dshow_soft_enum_lock:
+        _dshow_soft_enum_state.update(names=None, at=0.0)
+
+
 def _dshow_software_camera_names() -> "tuple[str, ...] | None":
     """Friendly names of the SOFTWARE/virtual DirectShow cameras (OBS Virtual
-    Camera and friends). Uses CDEF_DEVMON_FILTER, which is the non-leaking half
-    of the video category. Returns None on failure. NEVER raises."""
+    Camera and friends), remembered for _DSHOW_SOFT_ENUM_CACHE_S and asked on
+    a bounded worker - see the block above. None when it could not be read
+    and nothing good is remembered. NEVER raises."""
+    try:
+        now = time.monotonic()
+        with _dshow_soft_enum_lock:
+            st = _dshow_soft_enum_state
+            if (st["names"] is not None
+                    and (now - st["at"]) < _DSHOW_SOFT_ENUM_CACHE_S):
+                return st["names"]
+            w = st["worker"]
+            if w is None or not w.is_alive():
+                box: dict = {"names": None, "done": False}
+
+                def _work(box=box):
+                    co = None
+                    try:
+                        import comtypes  # type: ignore
+                        try:
+                            comtypes.CoInitializeEx(comtypes.COINIT_MULTITHREADED)
+                            co = comtypes
+                        except Exception:
+                            co = None
+                    except Exception:
+                        co = None
+                    try:
+                        box["names"] = _dshow_software_camera_names_raw()
+                    except Exception:
+                        box["names"] = None
+                    finally:
+                        box["done"] = True
+                        if co is not None:
+                            try:
+                                co.CoUninitialize()
+                            except Exception:
+                                pass
+
+                w = threading.Thread(target=_work, daemon=True,
+                                     name="dshow-soft-enum")
+                st["worker"], st["box"] = w, box
+                st["started"] = now
+                w.start()
+            box = st["box"]
+            started = float(st["started"])
+        w.join(max(0.0, started + _DSHOW_SOFT_ENUM_JOIN_S - time.monotonic()))
+        with _dshow_soft_enum_lock:
+            st = _dshow_soft_enum_state
+            if box.get("done"):
+                if box.get("names") is None:
+                    return None             # failed: say so (see above)
+                st["names"] = tuple(box["names"])
+                st["at"] = time.monotonic()
+                return st["names"]
+            return st["names"]              # late: the last good list
+    except Exception:
+        return None
+
+
+def _dshow_software_camera_names_raw() -> "tuple[str, ...] | None":
+    """The enumeration itself, on the calling thread. Uses
+    CDEF_DEVMON_FILTER, which is the non-leaking half of the video category.
+    Returns None on failure. NEVER raises."""
     try:
         from comtypes import GUID as _GUID
         from pygrabber.dshow_graph import SystemDeviceEnum, IPropertyBag
@@ -9596,18 +9695,24 @@ def _open_tile_capture(idx: int, name: "str | None" = None) -> "cv2.VideoCapture
             return cap
 
     _got = None
+    _bounded = {"queued": False}
     try:
         _got = _open_capture_bounded(idx, _do_open, label=f"side tile index {idx}",
-                                     gate_key=_gkey)
+                                     gate_key=_gkey, outcome=_bounded)
         return _got
     except Exception:
         logging.exception("[face-track] _open_tile_capture failed for index %s", idx)
         return None
     finally:
         if _gd is not None:
-            camera_gate_end(_gkey, "side-tile", _got is not None,
-                            lockers=(None if _got is not None
-                                     else _camera_lockers_if_held(_gkey)))
+            # Queued and abandoned = never reached the device: cancelled, not
+            # a failed open (v3.0.29, see _open_capture_bounded's outcome).
+            if _got is None and _bounded.get("queued"):
+                camera_gate_cancel(_gkey, "side-tile")
+            else:
+                camera_gate_end(_gkey, "side-tile", _got is not None,
+                                lockers=(None if _got is not None
+                                         else _camera_lockers_if_held(_gkey)))
 
 
 # ── FAST PATH: reuse the face-track loop's frames, never re-open the device ──
@@ -10694,6 +10799,20 @@ _CAMERA_BLACK_WARN_GAP_S = 60.0
 _CAMERA_BLACK_REMIND_S = 1800.0
 _camera_black_warned_at: dict[int, float] = {}    # index -> its last line
 _camera_black_logged_run: dict[int, bool] = {}    # index -> this run was logged
+# A run is only NAMED once it has lasted this long (v3.0.29). On 11-26 the one
+# line of a session was a single black FIRST frame, from a webcam whose next
+# frame was lit in the same second - a camera warming up, not a dark room.
+_CAMERA_BLACK_WARN_AFTER_S = 2.0
+_camera_black_run_since: dict[int, float] = {}    # index -> first black frame
+# A RUN ENDS WITH ITS LAST BLACK FRAME, NOT ONLY WITH A LIT ONE (v3.0.29
+# review). A short black run can end in read failures, a release, a reopen or
+# a quarantine instead of a lit frame, and its start used to stay put: the
+# first black warm-up frame after a reopen 10 minutes later was then named at
+# once as "600s so far". A black frame more than _CAMERA_BLACK_RUN_BREAK_S
+# after the camera's previous one starts a new run (the producer reads each
+# camera several times a second, so a real run never has a gap this long).
+_CAMERA_BLACK_RUN_BREAK_S = 5.0
+_camera_black_run_last: dict[int, float] = {}     # index -> latest black frame
 
 
 def _webcam_frame_brightness(frame) -> float | None:
@@ -10713,10 +10832,29 @@ def _webcam_frame_brightness(frame) -> float | None:
 
 def _warn_black_camera_frames(label: str, idx: int, mean: float,
                               now: float) -> None:
-    """One line naming the camera whose frames are black: at the start of a
-    black run, then every _CAMERA_BLACK_REMIND_S while it lasts. Never raises
-    into the tracking loop."""
+    """One line naming the camera whose frames are black: once the black run
+    has lasted _CAMERA_BLACK_WARN_AFTER_S, then every _CAMERA_BLACK_REMIND_S
+    while it lasts. Never raises into the tracking loop.
+
+    THE WORDING NAMES WHAT IS KNOWN (v3.0.29). It used to add "a saturated USB
+    controller (the Kinect) or an unlit room does this". On a rig where the
+    Kinect has its own SuperSpeed root port and the webcam sits on a separate
+    USB 2.0 bus, the USB half pointed at a cause the wiring rules out. Black
+    frames are a covered lens, a privacy shutter, an
+    unlit room or a sensor still starting - the line says that."""
     try:
+        last = _camera_black_run_last.get(idx)
+        _camera_black_run_last[idx] = now
+        if last is not None and (now - last) > _CAMERA_BLACK_RUN_BREAK_S:
+            # The old run ended without a lit frame: this is a new one. Only
+            # its START is dropped. The logged flag stays, so a run the log
+            # already named still gets its "real frames again" line when the
+            # camera recovers - dropping it here left the log saying the
+            # webcam was black with no word that it came back.
+            _camera_black_run_since.pop(idx, None)
+        since = _camera_black_run_since.setdefault(idx, now)
+        if (now - since) < _CAMERA_BLACK_WARN_AFTER_S:
+            return
         logged = _camera_black_logged_run.get(idx, False)
         gap = _CAMERA_BLACK_REMIND_S if logged else _CAMERA_BLACK_WARN_GAP_S
         if (now - _camera_black_warned_at.get(idx, 0.0)) < gap:
@@ -10725,8 +10863,9 @@ def _warn_black_camera_frames(label: str, idx: int, mean: float,
         _camera_black_logged_run[idx] = True
         print(f"  [face-track] {label} (index {idx}) is "
               f"{'still ' if logged else ''}delivering black frames "
-              f"(brightness {mean:.1f}/255) - not treated as live. A "
-              f"saturated USB controller (the Kinect) or an unlit room does this")
+              f"(brightness {mean:.1f}/255, {now - since:.0f}s so far) - not "
+              f"treated as live. A covered lens or privacy shutter, an unlit "
+              f"room or a sensor that is still starting does this")
     except Exception:
         pass
 
@@ -10735,6 +10874,8 @@ def _note_black_camera_frames_ended(label: str, idx: int) -> None:
     """One line when a black run that was logged ends with a real frame.
     Never raises into the tracking loop."""
     try:
+        _camera_black_run_since.pop(idx, None)
+        _camera_black_run_last.pop(idx, None)
         if _camera_black_logged_run.pop(idx, False):
             print(f"  [face-track] {label} (index {idx}) is delivering real "
                   f"frames again")
@@ -11661,7 +11802,8 @@ def _release_capture_guarded(cap, idx, label: str = "",
 
 def _open_capture_bounded(idx, opener, label: str = "",
                           timeout: float | None = None,
-                          beat=None, gate_key: "str | None" = None):
+                          beat=None, gate_key: "str | None" = None,
+                          outcome: "dict | None" = None):
     """Run `opener()` - which MUST do its own ``with _camera_io_lock:`` - on a
     throwaway daemon worker and give up after `timeout` seconds.
 
@@ -11687,6 +11829,15 @@ def _open_capture_bounded(idx, opener, label: str = "",
     that worker returns - a hub reset landed during exactly such a stuck
     open's teardown on 2026-09-29. The worker clears it when it finishes.
 
+    ``outcome`` (v3.0.29): an optional dict this sets ``"queued"`` in - True
+    when the attempt was abandoned while its worker was still QUEUED (it had
+    not yet taken the camera I/O lock), i.e. it never reached the driver - and
+    it never will: the worker takes the lock BEFORE calling the opener and,
+    once marked queued, skips the open when it finally gets the lock. The caller then CANCELS its camera-gate
+    reservation instead of reporting a failed open: a failure counts toward
+    the USB-storm breaker and the device's reopen backoff, and a camera that
+    was never touched must not earn either. False on every other path.
+
     CALL COUNT, HONESTLY (updated 2026-09-05): this wrapper itself performs no
     camera traffic at all - `opener` does, exactly once per invocation of this
     function. What `opener` costs changed when the openers moved to
@@ -11709,7 +11860,22 @@ def _open_capture_bounded(idx, opener, label: str = "",
     def _run():
         cap = None
         try:
-            cap = opener()
+            # TAKE THE CAMERA I/O LOCK HERE, BEFORE THE OPENER (fixer,
+            # v3.0.29). The opener takes it again (it is reentrant), so its
+            # own discipline is unchanged. Taking it here first is what makes
+            # "queued" a PROMISE rather than a guess: the joiner decides
+            # queued-and-abandoned under wedge_lock, and a worker that gets
+            # the lock only after that decision is told to skip and returns
+            # without touching the device. Before, such a worker went on to
+            # open (and release) the camera with its gate reservation already
+            # cancelled - a pile of them queued behind a long lock holder
+            # became a burst of untracked opens the moment the lock freed.
+            with _camera_io_lock:
+                with wedge_lock:
+                    skip = wedge.get("skip", False)
+                    wedge["entered"] = not skip
+                if not skip:
+                    cap = opener()
         except Exception:
             logging.exception("[face-track] bounded open raised for index %s", idx)
             cap = None
@@ -11780,6 +11946,8 @@ def _open_capture_bounded(idx, opener, label: str = "",
     # daemon, so _camera_open() queues its backend decision instead and this
     # joiner delivers it. See _drain_camera_backend_notes.
     _drain_camera_backend_notes()
+    if isinstance(outcome, dict):
+        outcome["queued"] = False
     if t.is_alive():
         abandoned[0] = True
         # DID THIS WORKER ACTUALLY REACH DIRECTSHOW, OR IS IT ONLY QUEUED?
@@ -11802,6 +11970,7 @@ def _open_capture_bounded(idx, opener, label: str = "",
         # was seen holding. A non-zero return is proof; anything else is not,
         # and gets reported as what it is.
         retired = 0
+        owner = None
         try:
             owner, hold = _camera_io_lock.owner_hold()
             if owner == t.ident:
@@ -11835,6 +12004,17 @@ def _open_capture_bounded(idx, opener, label: str = "",
                    f"scored against this camera: nothing here says it is sick.")
             print(msg)
             logging.warning(msg.strip())
+            # Decided under wedge_lock against the worker's own "entered"
+            # mark (set the moment it holds the lock), not the owner sampled
+            # above: a worker that took the lock in between is NOT queued.
+            # A queued one is told to skip, so it never reaches the device.
+            with wedge_lock:
+                queued = (not wedge.get("entered", False)
+                          and not wedge["done"])
+                if queued:
+                    wedge["skip"] = True
+            if isinstance(outcome, dict):
+                outcome["queued"] = queued
         return None
     return box["cap"]
 
@@ -12264,6 +12444,60 @@ def _probe_camera_index(idx: int, timeout_sec: float = CAMERA_PROBE_TIMEOUT_SEC,
     return result["ok"]
 
 
+def _ensure_camera_entries(where: str = "cam-probe") -> None:
+    """Give every CAMERAS entry the keys its readers index directly (index,
+    label, primary, look_x, look_y), in place - core/camera_tiles
+    .normalize_cameras. core/config already does this once at boot; this
+    covers a CAMERAS changed after that (a test, a later settings apply).
+    A {"type": "kinect"} entry saved without an "index" was a KeyError in
+    the boot probe and in the face-track poller (v3.0.29). Silent when
+    nothing changes. NEVER raises."""
+    try:
+        fixed, notes = _camera_tiles.normalize_cameras(CAMERAS)
+        # Write back whenever anything was filled in, not only when a note
+        # was made: a missing label/primary/look is filled silently and the
+        # face loop reads cam["label"] directly.
+        if fixed != list(CAMERAS):
+            CAMERAS[:] = fixed
+        for n in notes:
+            print(f"  [{where}] CAMERAS: {n}")
+    except Exception:
+        pass
+
+
+# When the "no webcam fallback for a Kinect slot" line was last printed
+# (monotonic): at most one every 5 min across a Kinect outage, whose reopen
+# asks come every few seconds.
+_kinect_slot_no_fallback_noted = [-1e9]
+
+
+def _camera_kinect_slot(idx) -> "str | None":
+    """'on' when configured camera ``idx`` is a {"type": "kinect"} slot and
+    KINECT_ENABLED is on, 'off' for a Kinect slot with the Kinect switched
+    off, None for anything else. Opens nothing. NEVER raises.
+
+    WHY THE BOOT PROBES NEVER STREAM-TEST A KINECT SLOT (v3.0.29). The
+    probes used to fall through to a bare-index open for a Kinect slot
+    (_camera_boot_presence answers None for it): the static index is the
+    Kinect's own Media Foundation interface, which opens at 512x424 and
+    fails every read, so the Kinect was "failed to open" every boot. With
+    the Kinect as the ONLY entry, the probe then swept MSMF 0..11 and
+    rewrote CAMERAS with "Probed webcam" entries - which is why
+    CAMERA_PROBE_ENABLED had to be switched off for a Kinect-only rig. The
+    Kinect bridge opens, verifies and recovers the sensor itself, under the
+    camera gate's "kinect" key; the face tracker's KinectCapture is the real
+    test. With the Kinect switched off the slot is not probed either: it is
+    reported failed, exactly as a camera that is not there."""
+    try:
+        cam = next((c for c in CAMERAS if isinstance(c, dict)
+                    and c.get("index") == idx), None)
+        if cam is None or not _camera_tiles.is_kinect_entry(cam):
+            return None
+        return "on" if bool(globals().get("KINECT_ENABLED", False)) else "off"
+    except Exception:
+        return None
+
+
 def _camera_boot_presence(idx) -> "bool | None":
     """True when configured camera ``idx`` has a NAME and that name is on the
     Media Foundation device list right now; None when that cannot be said
@@ -12561,6 +12795,7 @@ def probe_cameras_and_update_config() -> tuple[list[int], list[int]]:
     """
     if not CAMERA_PROBE_ENABLED:
         return [], []
+    _ensure_camera_entries("cam-probe")
 
     # Helper: probe a list of indices IN PARALLEL — total time becomes the
     # longest single probe (~3 s) instead of the sum (~30 s for 10 indices).
@@ -12572,12 +12807,26 @@ def probe_cameras_and_update_config() -> tuple[list[int], list[int]]:
     # Named cameras that are on NEITHER device list (BOOT-4): not probed, not
     # retried, not rescued - the probe would refuse to open them anyway.
     _absent_named: set[int] = set()
+    # Kinect slots (v3.0.29): never stream-probed - see _camera_kinect_slot.
+    _kinect_on: set[int] = set()
+    _kinect_off: set[int] = set()
 
-    def _probe_many(indices: list[int]) -> dict[int, bool]:
+    def _probe_many(indices: list[int], sweep: bool = False) -> dict[int, bool]:
         results: dict[int, bool] = {}
         threads = []
         def _runner(i):
             try:
+                # A SWEEP probes bare capture indices: a switched-off Kinect
+                # slot's index in it is a device to try, not the slot.
+                _kin = None if sweep else _camera_kinect_slot(i)
+                if _kin == "on":
+                    _kinect_on.add(i)
+                    results[i] = True
+                    return
+                if _kin == "off":
+                    _kinect_off.add(i)
+                    results[i] = False
+                    return
                 _pres = _camera_boot_presence(i)
                 if _pres:
                     print(f"  [cam-probe] index {i}: on the device list - kept "
@@ -12622,11 +12871,19 @@ def probe_cameras_and_update_config() -> tuple[list[int], list[int]]:
         return results
 
     # Step 1: probe configured indices in parallel
-    configured = [cam["index"] for cam in CAMERAS]
+    configured = [cam.get("index") for cam in CAMERAS
+                  if isinstance(cam, dict) and cam.get("index") is not None]
     cfg_results = _probe_many(configured)
     working_configured: list[int] = []
     for idx in configured:
-        if cfg_results.get(idx, False):
+        if idx in _kinect_on:
+            working_configured.append(idx)
+            print(f"  [cam-probe] index {idx}: the Kinect slot - kept without "
+                  f"a stream test (the Kinect bridge opens and recovers it) ✓")
+        elif idx in _kinect_off:
+            print(f"  [cam-probe] index {idx}: the Kinect slot, but "
+                  f"KINECT_ENABLED is off - not probed")
+        elif cfg_results.get(idx, False):
             working_configured.append(idx)
             print(f"  [cam-probe] index {idx}: "
                   + ("listed (not stream-tested) ✓" if idx in _listed_only
@@ -12652,7 +12909,7 @@ def probe_cameras_and_update_config() -> tuple[list[int], list[int]]:
         # the bus is the camera gate's job - it is held "absent" and reopened
         # by name when it returns - while an entry removed from CAMERAS is
         # gone for the session. Only unnamed (index-only) entries go.
-        good = [cam for cam in CAMERAS if cam["index"] in working_configured
+        good = [cam for cam in CAMERAS if cam.get("index") in working_configured
                 or str(cam.get("name") or "").strip()]
         CAMERAS[:] = good
         # PROMOTE a survivor to PRIMARY if the configured primary failed its
@@ -12709,8 +12966,15 @@ def probe_cameras_and_update_config() -> tuple[list[int], list[int]]:
 
     # Step 4: no obvious culprit — probe indices 0..MAX-1 in parallel
     print(f"  [cam-probe] no configured cameras worked — sweeping 0..{CAMERA_PROBE_MAX - 1} in parallel")
-    sweep_indices = [i for i in range(CAMERA_PROBE_MAX) if i not in configured]
-    sweep_results = _probe_many(sweep_indices)
+    # The sweep skips what Step 1 already PROBED (v3.0.29 review). A Kinect
+    # slot with KINECT_ENABLED off was never probed, and its index is only the
+    # slot's identity - normalize_cameras gives an index-less Kinect the
+    # smallest free index, 0 for a lone Kinect. Excluding it meant a laptop
+    # with CAMERAS = [the Kinect], the Kinect off and its webcam at 0 swept
+    # 1..11 only and booted with "no cameras found".
+    sweep_indices = [i for i in range(CAMERA_PROBE_MAX)
+                     if i not in configured or i in _kinect_off]
+    sweep_results = _probe_many(sweep_indices, sweep=True)
     found: list[int] = []
     for idx in sorted(sweep_results.keys()):
         if sweep_results[idx]:
@@ -13086,8 +13350,9 @@ def _ht_pump_preview(cam: dict, frame) -> None:
                 or not _hud_camera_preview_enabled()):
             return
         now = time.time()
-        _hud_percam_preview_write(_percam_side(cam), frame, now,
-                                  min_gap=_HUD_CAM_PREVIEW_PUMP_GAP)
+        if not _camera_tiles.is_kinect_entry(cam):      # no per-camera tile
+            _hud_percam_preview_write(_percam_side(cam), frame, now,
+                                      min_gap=_HUD_CAM_PREVIEW_PUMP_GAP)
         if cam.get("primary") and not _hud_kinect_skeleton_overlay_enabled():
             _hud_camera_preview_write(frame, now,
                                       min_gap=_HUD_CAM_PREVIEW_PUMP_GAP)
@@ -13272,7 +13537,7 @@ def _face_tracking_thread_body():
         # rest of _face_tracking_thread is unchanged. The Kinect runtime is a
         # shared singleton, so this never collides with cv2's DirectShow heap.
         if isinstance(cam, dict):
-            idx = cam["index"]
+            idx = cam.get("index", 0)
             cam_name = cam.get("name")
             # KINECT_AS_CAMERA must not HIJACK a NAMED webcam entry: with the
             # flag on and a HEALTHY Kinect, BOTH webcam slots silently became
@@ -13343,16 +13608,33 @@ def _face_tracking_thread_body():
                           f"(index {idx})")
                     return kc
                 print(f"  [face-track] Kinect requested but unavailable "
-                      f"({kc._open_error}); falling back to webcam index {idx}")
+                      f"({kc._open_error})"
+                      + ("" if (isinstance(cam, dict)
+                                and _camera_tiles.is_kinect_entry(cam))
+                         else f"; falling back to webcam index {idx}"))
             except Exception as e:  # pragma: no cover - defensive: bridge import/open glitch
-                print(f"  [face-track] Kinect open failed ({e}); "
-                      f"falling back to webcam index {idx}")
-            # The webcam FALLBACK is an open too. A {"type": "kinect"} slot
-            # falls back to an index that is the Kinect's own video interface,
-            # so it shares the Kinect's key (one physical device).
-            _gkey = ("kinect" if (isinstance(cam, dict)
-                                  and cam.get("type") == "kinect")
-                     else f"cfg:{idx}")
+                print(f"  [face-track] Kinect open failed ({e})"
+                      + ("" if (isinstance(cam, dict)
+                                and _camera_tiles.is_kinect_entry(cam))
+                         else f"; falling back to webcam index {idx}"))
+            # A {"type": "kinect"} SLOT HAS NO WEBCAM FALLBACK (v3.0.29). Its
+            # index is the Kinect's own Media Foundation interface (512x424,
+            # every read fails), and that open used to run under the bridge's
+            # own "kinect" gate key, so the failed fallback armed reopen
+            # backoff and storm strikes AGAINST THE BRIDGE'S OWN REOPEN and
+            # slowed the Kinect's recovery. Nothing is opened: the loop's
+            # reopen schedule asks again and the bridge recovers the sensor.
+            if isinstance(cam, dict) and _camera_tiles.is_kinect_entry(cam):
+                _nf_now = time.monotonic()
+                if (_nf_now - _kinect_slot_no_fallback_noted[0]) >= 300.0:
+                    _kinect_slot_no_fallback_noted[0] = _nf_now
+                    print(f"  [face-track] {cam.get('label') or 'Kinect'}: no "
+                          f"webcam fallback for a Kinect slot - waiting for "
+                          f"the Kinect bridge to bring the sensor back")
+                return None
+            # The webcam FALLBACK is an open too (an UNNAMED entry that
+            # KINECT_AS_CAMERA turned into a Kinect view: a real webcam index).
+            _gkey = f"cfg:{idx}"
             _gd = camera_gate_begin(_gkey, "face-track")
             if _gd is not None and not _gd.allowed:
                 _face_track_open_verdict["refused"] = _gd
@@ -13394,19 +13676,26 @@ def _face_tracking_thread_body():
         # this 35 s cap - see _CAMERA_OPEN_BEAT_INTERVAL_S. Only the producer
         # thread may pass it, and this closure only ever runs there.
         c = None
+        _bounded = {"queued": False}
         try:
             c = _open_capture_bounded(idx, _backend_open, label=_label,
                                       timeout=_CAMERA_LOOP_OPEN_TIMEOUT_S,
                                       beat=_face_track_beat,
-                                      gate_key=_gkey)
+                                      gate_key=_gkey, outcome=_bounded)
         finally:
             # Every allowed gate reservation is closed, on every path: the
             # outcome feeds the per-device backoff, the lock state (a failure
-            # while a known locking app runs) and the USB-storm breaker.
+            # while a known locking app runs) and the USB-storm breaker. An
+            # attempt abandoned while still QUEUED behind another camera
+            # operation never reached the device: cancelled, not a failure
+            # (v3.0.29) - it used to count toward a false USB storm.
             if _gd is not None and _gd.allowed:
-                camera_gate_end(_gkey, "face-track", c is not None,
-                                lockers=(None if c is not None
-                                         else _camera_lockers_if_held(_gkey)))
+                if c is None and _bounded.get("queued"):
+                    camera_gate_cancel(_gkey, "face-track")
+                else:
+                    camera_gate_end(_gkey, "face-track", c is not None,
+                                    lockers=(None if c is not None
+                                             else _camera_lockers_if_held(_gkey)))
         if c is not None:
             # ANNOUNCED HERE, BY THE JOINER, AND ONLY FOR A HANDLE THIS CALL
             # HANDS BACK TO THE LOOP. It used to be printed inside _dshow_open,
@@ -13432,6 +13721,10 @@ def _face_tracking_thread_body():
     # this body never returns normally (a BaseException used to skip the whole
     # release sweep below).
     _face_track_caps[0] = caps
+    # Every entry below is read as cam["index"] / cam["label"] /
+    # cam["primary"]; a Kinect entry saved without an "index" was a KeyError
+    # (v3.0.29). Normally already done by core/config at boot.
+    _ensure_camera_entries("face-track")
     for cam in CAMERAS:
         c = _open_capture(cam)
         entry = {"cam": cam, "cap": c, "fails": 0,
@@ -13996,8 +14289,14 @@ def _face_tracking_thread_body():
                 # family as the main preview. 2026-07-10.
                 # A pump-served camera's tile is written by the pump's thread
                 # (_ht_pump_preview: evenly, from every frame), not from here.
+                # A KINECT slot has no per-camera tile (v3.0.29): the old
+                # side rule wrote its 1080p frame into the LEFT webcam's tile
+                # - a downscale and a JPEG ~6.7 times a second that no
+                # dashboard tile shows (tiles_from_config draws the Kinect as
+                # its own skeleton tile, written by the composite).
                 if (not camera_off and _hud_camera_preview_enabled()
-                        and not _ht_pumped):
+                        and not _ht_pumped
+                        and not _camera_tiles.is_kinect_entry(cam)):
                     _hud_percam_preview_write(_percam_side(cam), frame, now_loop)
                 # Remember the first HEALTHY non-primary frame of this
                 # iteration. It is what the post-loop keep-alive publishes to
@@ -36038,7 +36337,8 @@ def get_camera_health() -> dict:
         indices.update(_camera_wake_attempts.keys())
         indices.update(_camera_recoveries.keys())
         for cam in CAMERAS:
-            indices.add(cam["index"])
+            if isinstance(cam, dict) and cam.get("index") is not None:
+                indices.add(cam["index"])
         for idx in indices:
             out[idx] = {
                 "last_frame_at":       _camera_last_frame_at.get(idx, 0.0),
@@ -52801,6 +53101,7 @@ def _preflight_cameras(timeout_sec: float = 2.0) -> None:
         return
     if not CAMERA_PROBE_ENABLED:
         return
+    _ensure_camera_entries("preflight")
     # Reuse the existing _probe_camera_index helper — it already runs
     # the open in a worker thread with a hard timeout and serialises
     # against other camera I/O via _camera_io_lock. Fan out across
@@ -52813,9 +53114,26 @@ def _preflight_cameras(timeout_sec: float = 2.0) -> None:
     # Named cameras on NEITHER device list (BOOT-4, 2026-11-21): no probe, no
     # retry settle, no rescue - the probe refuses to open them anyway.
     absent_named: set[int] = set()
+    # Kinect slots (v3.0.29): never stream-probed and never retried - the
+    # bridge opens and recovers the sensor. See _camera_kinect_slot.
+    kinect_slots: set[int] = set()
 
     def _check(i: int):
         try:
+            _kin = _camera_kinect_slot(i)
+            if _kin is not None:
+                kinect_slots.add(i)
+                if _kin == "on":
+                    print(f"  [preflight] camera index {i}: the Kinect slot - "
+                          f"kept without a stream test (the Kinect bridge "
+                          f"opens and recovers it)")
+                    listed_only.add(i)
+                    results[i] = True
+                else:
+                    print(f"  [preflight] camera index {i}: the Kinect slot, "
+                          f"but KINECT_ENABLED is off - not probed")
+                    results[i] = False
+                return
             _pres = _camera_boot_presence(i)
             if _pres:
                 print(f"  [preflight] camera index {i}: on the device list - "
@@ -52861,6 +53179,7 @@ def _preflight_cameras(timeout_sec: float = 2.0) -> None:
     retry_idx = [cam.get("index") for cam in list(CAMERAS)
                  if cam.get("index") is not None
                  and cam.get("index") not in absent_named
+                 and cam.get("index") not in kinect_slots
                  and not results.get(cam.get("index"), False)]
     if retry_idx:
         try:
@@ -52895,6 +53214,10 @@ def _preflight_cameras(timeout_sec: float = 2.0) -> None:
         idx = cam.get("index")
         if idx is None:
             continue
+        if idx in kinect_slots:
+            if not results.get(idx, False):
+                bad.append(idx)   # Kinect off: unnamed, so it goes like any other
+            continue          # already said so in _check
         if results.get(idx, False):
             print(f"  [preflight] camera index {idx}: "
                   + ("on the device list, not stream-tested ✓"

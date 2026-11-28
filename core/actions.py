@@ -6345,10 +6345,27 @@ def _act_which_monitor(_: str = "") -> str:
     if not MONITORS:
         return "no MONITORS configured (run --list-monitors and add them to the script)"
 
+    # v3.0.29: a {"type": "kinect"} CAMERAS slot is no side webcam. Its
+    # percam_side is "kinect", and it sees him from under the middle monitor
+    # whichever monitor he faces, so it says nothing about left/right. Skip
+    # it here; only Kinect gaze (above) can read the monitor from it. Index
+    # via .get: an entry is normalized at boot, but never trust that here.
+    try:
+        from core.camera_tiles import is_kinect_entry as _is_kinect
+    except Exception:   # pragma: no cover - defensive
+        def _is_kinect(c):
+            return isinstance(c, dict) and str(c.get("type", "")).lower() == "kinect"
+    all_cams = [c for c in CAMERAS
+                if isinstance(c, dict) and c.get("index") is not None]
+    kinect_idx = {c["index"] for c in all_cams if _is_kinect(c)}
+    side_cams = [c for c in all_cams if c["index"] not in kinect_idx]
+
     now = time.time()
     with bc._camera_state_lock:
+        seen_by_kinect = any(
+            bc._camera_last_seen.get(i, 0.0) > now - 3.0 for i in kinect_idx)
         visible_indexes = [
-            cam["index"] for cam in CAMERAS
+            cam["index"] for cam in side_cams
             if bc._camera_last_seen.get(cam["index"], 0.0) > now - 3.0
         ]
         frame_for_vision = None
@@ -6358,6 +6375,10 @@ def _act_which_monitor(_: str = "") -> str:
                 frame_for_vision = frame_for_vision.copy()
 
     if not visible_indexes:
+        if seen_by_kinect:
+            return ("the Kinect sees you, but it sits under the middle monitor, "
+                    "so it can't tell which monitor you face without Kinect gaze "
+                    "(say 'calibrate gaze')")
         return "user is not visible to any camera — can't determine monitor"
 
     # Use the monolith's canonical side rule (label-first, look_x<=0.5 = left),
@@ -6366,13 +6387,13 @@ def _act_which_monitor(_: str = "") -> str:
     # live LEFT camera whose look_x is exactly 0.5. 2026-07-14 bug-hunt.
     _side = getattr(bc, "_percam_side", None)
     if callable(_side):
-        cam_sides = {cam["index"]: _side(cam) for cam in CAMERAS}
+        cam_sides = {cam["index"]: _side(cam) for cam in side_cams}
     else:
         cam_sides = {
             cam["index"]: ("left" if cam.get("look_x", 0.5) <= 0.5 else "right")
-            for cam in CAMERAS
+            for cam in side_cams
         }
-    sides_seen = {cam_sides[i] for i in visible_indexes}
+    sides_seen = {cam_sides[i] for i in visible_indexes} - {"kinect"}
 
     if sides_seen == {"left"}:
         target = "left" if "left" in MONITORS else None

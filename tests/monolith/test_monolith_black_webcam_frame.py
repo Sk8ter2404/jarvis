@@ -38,7 +38,9 @@ class _ProducerHarness(MonolithGlobalsTestCase):
                   getattr(bc, "_camera_black_frame_at", {}),
                   getattr(bc, "_camera_latest_black_frame", {}),
                   getattr(bc, "_camera_black_warned_at", {}),
-                  getattr(bc, "_camera_black_logged_run", {})):
+                  getattr(bc, "_camera_black_logged_run", {}),
+                  getattr(bc, "_camera_black_run_since", {}),
+                  getattr(bc, "_camera_black_run_last", {})):
             p = mock.patch.dict(d, clear=True)
             p.start()
             self.addCleanup(p.stop)
@@ -166,9 +168,18 @@ class BlackRunLogTests(_ProducerHarness):
         self.assertGreaterEqual(len(lines), 1, "the run start was not logged")
         self.assertLessEqual(len(lines), 3, lines)
 
+    def _age_the_black_run(self, seconds):
+        """Move the open black run's start ``seconds`` into the past (the
+        producer stamps it with the wall clock)."""
+        runs = self.bc._camera_black_run_since
+        for k in list(runs):
+            runs[k] -= seconds
+
     def test_the_end_of_a_logged_run_is_logged_once(self):
         def _run():
-            self._run_one_iteration(self.black)      # run starts: logged
+            self._run_one_iteration(self.black)      # run starts: < 2 s, quiet
+            self._age_the_black_run(3.0)
+            self._run_one_iteration(self.black)      # 3 s of black: logged
             self._run_one_iteration(self.lit)        # run ends: logged
             self._run_one_iteration(self.lit)        # nothing new
         lines = self._lines(_run)
@@ -176,6 +187,93 @@ class BlackRunLogTests(_ProducerHarness):
                          lines)
         self.assertEqual(len([ln for ln in lines if "real frames again" in ln]),
                          1, lines)
+
+    def test_one_black_first_frame_is_not_named(self):
+        """v3.0.29: the 11-26 line was ONE black first frame from a webcam
+        lit again within the second - a sensor warming up."""
+        def _run():
+            self._run_one_iteration(self.black)
+            self._run_one_iteration(self.lit)
+        self.assertEqual(self._lines(_run), [])
+
+    def test_two_seconds_of_black_is_named_without_the_usb_story(self):
+        bc = self.bc
+
+        def _run():
+            bc._warn_black_camera_frames("Right webcam", 0, 2.0, 5000.0)
+            bc._warn_black_camera_frames("Right webcam", 0, 2.0, 5001.9)
+            bc._warn_black_camera_frames("Right webcam", 0, 2.0, 5002.0)
+        lines = self._lines(_run)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertNotIn("USB", lines[0])
+        self.assertNotIn("Kinect", lines[0])
+        self.assertIn("2s so far", lines[0])
+        self.assertIn("privacy shutter", lines[0])
+
+    def test_a_new_run_waits_its_own_two_seconds(self):
+        bc = self.bc
+
+        def _run():
+            bc._warn_black_camera_frames("Right webcam", 0, 2.0, 6000.0)
+            bc._note_black_camera_frames_ended("Right webcam", 0)
+            # The run's start was dropped with its end: a fresh run is quiet
+            # for its own first 2 s, whatever the old start said.
+            bc._warn_black_camera_frames("Right webcam", 0, 2.0, 6100.0)
+            bc._warn_black_camera_frames("Right webcam", 0, 2.0, 6101.0)
+        self.assertEqual(self._lines(_run), [])
+
+    def test_a_run_that_ends_without_a_lit_frame_does_not_carry_over(self):
+        """v3.0.29 review: 1 s of black, then 10 minutes of read failures
+        (no frame at all, so no lit frame ends the run), then a reopen whose
+        first frame is black while the sensor warms up. That frame starts a
+        NEW run: quiet for its own first 2 s, never '601s so far'."""
+        bc = self.bc
+
+        def _run():
+            for t in (7000.0, 7000.5, 7001.0):
+                bc._warn_black_camera_frames("Right webcam", 0, 3.0, t)
+            bc._warn_black_camera_frames("Right webcam", 0, 3.0, 7601.0)
+            bc._warn_black_camera_frames("Right webcam", 0, 3.0, 7602.0)
+        self.assertEqual(self._lines(_run), [])
+
+    def test_a_run_restarted_after_a_gap_counts_from_its_own_start(self):
+        bc = self.bc
+
+        def _run():
+            bc._warn_black_camera_frames("Right webcam", 0, 3.0, 8000.0)
+            for t in (8600.0, 8601.0, 8602.0, 8603.0):
+                bc._warn_black_camera_frames("Right webcam", 0, 3.0, t)
+        lines = self._lines(_run)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("2s so far", lines[0])
+        self.assertNotIn("still delivering", lines[0])
+
+    def test_a_named_run_broken_by_a_gap_still_logs_its_recovery(self):
+        """v3.0.29 review (BOOT2-REG): a run NAMED in the log, then a gap of
+        more than _CAMERA_BLACK_RUN_BREAK_S with no frame at all (read
+        failures, a hub reset, a reopen), then black again within
+        _CAMERA_BLACK_WARN_GAP_S of the first line - so the new run's own line
+        is held back - then a lit frame. The log said the webcam was black; it
+        must also say it came back. The run break used to drop the logged flag
+        with the start stamp, and the recovery line never printed."""
+        bc = self.bc
+        t0 = 9003.0 + bc._CAMERA_BLACK_RUN_BREAK_S + 5.0   # > 5 s, no frame
+        self.assertLess((t0 + 7.0) - 9002.0, bc._CAMERA_BLACK_WARN_GAP_S,
+                        "setup: the second run must fall inside the warn gap")
+
+        def _run():
+            for t in (9000.0, 9001.0, 9002.0, 9003.0):     # named at 2 s
+                bc._warn_black_camera_frames("Right webcam", 0, 3.0, t)
+            for k in range(8):                              # black again
+                bc._warn_black_camera_frames("Right webcam", 0, 3.0, t0 + k)
+            bc._note_black_camera_frames_ended("Right webcam", 0)  # lit
+        lines = self._lines(_run)
+        named = [ln for ln in lines if "black frames" in ln]
+        self.assertEqual(len(named), 1, lines)
+        self.assertIn("2s so far", named[0])
+        self.assertEqual(
+            len([ln for ln in lines if "real frames again" in ln]), 1,
+            f"a run the log named ended with no recovery line: {lines}")
 
     def test_a_flickering_camera_cannot_flood_either(self):
         def _flicker():

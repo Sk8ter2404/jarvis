@@ -3569,7 +3569,10 @@ KINECT_TWO_HAND_ENABLED = True
 #                          "kinect" (the Kinect v2 COLOUR stream, published by
 #                          the face-tracking loop from the frames the bridge
 #                          already holds; needs KINECT_ENABLED; core/
-#                          handtrack_depth.py). Applies at once.
+#                          handtrack_depth.py). Applies at the next start
+#                          (v3.0.29: this used to say "at once", but nothing
+#                          changes it in a running JARVIS - user_settings is
+#                          read once at boot and there is no voice setter).
 #   HOLO_DEPTH_ENABLED     with "kinect" selected: also publish a 160x90 depth
 #                          plane registered to that colour frame so the /holo
 #                          page can hide the hologram behind nearer real objects
@@ -3584,6 +3587,34 @@ HOLO_DEPTH_ENABLED = False
 HAND_TRACK_PYTHON = r"C:\JARVIS-models\handtrack\venv\Scripts\python.exe"
 HAND_TRACK_MODEL = r"C:\JARVIS-models\handtrack\hand_landmarker.task"
 HAND_TRACK_PORT = 8793
+# HAND_TRACK_STALE_S (v3.0.29): the tracker (and the Kinect colour publisher
+#   below) exits when JARVIS stops touching its lifeline file for this many
+#   seconds (--stale-s; JARVIS's pid being gone still ends it at once). Was a
+#   hard-coded 15 s: any 15 s stall of the busy JARVIS process killed the
+#   tracker, the keeper restarted it and the hand was lost - three of those in
+#   10 min and it gave up. 120 rides out a stall; a JARVIS that has really
+#   gone is caught by the pid check, not this. Applies at the next tracker
+#   start. (Values under 5 s are raised to 5.)
+HAND_TRACK_STALE_S = 120.0
+# ─── Out-of-process Kinect colour publisher (v3.0.29) ───────────────────────
+# With HAND_TRACK_CAMERA = "kinect" the tracker's colour frames normally come
+# from JARVIS's own Kinect pump (core/handtrack_depth.py), on pykinect2's ONE
+# frame thread inside the busy monolith; 11-17 that measured ~12 fps with
+# 270-416 ms gaps against a 30 fps sensor. This starts a small child process
+# instead (tools/kinect_color_publisher.py, on JARVIS's own Python) that opens
+# a COLOUR-ONLY Kinect runtime of its own and writes 640x360 frames straight
+# into the tracker's frame segment; JARVIS's pump then skips the colour (one
+# writer only, decided by the child's heartbeat file) and keeps the depth.
+# OFF by default: it is a SECOND client of the Kinect service on a sensor that
+# drops off USB, untested live. Turn it on only after the '[kinect] colour
+# 30s' log lines show a 33.3 ms sensor interval with fewer than ~30 frames
+# delivered (software loss; a 66.7 ms interval means the room is too dark and
+# this cannot help). Applies when the tracker next starts.
+#   HAND_TRACK_KINECT_PUBLISHER         True = use the child publisher.
+#   HAND_TRACK_KINECT_PUBLISHER_PYTHON  its interpreter; "" = JARVIS's own
+#                                       (the one with pykinect2 + cv2).
+HAND_TRACK_KINECT_PUBLISHER = False
+HAND_TRACK_KINECT_PUBLISHER_PYTHON = ""
 # ─── HAND MOUSE / AIR MOUSE v2 (2026-10-15) ─────────────────────────────────
 # Drive the cursor with a pinch, seen by the webcam hand tracker above (so it
 # needs the tracker running). OFF by default; the owner turned the Kinect air
@@ -3628,6 +3659,32 @@ HAND_TRACK_PORT = 8793
 #   a laptop webcam - lower it to use the mouse from farther away), after being
 #   in view HAND_MOUSE_SETTLE_S; no engage within HAND_MOUSE_INPUT_QUIET_S of
 #   keyboard / mouse use. (Staying-usable thresholds are 3/4 of these.)
+# v3.0.29 (the Kinect as the main camera):
+#   HAND_MOUSE_MIN_SCORE / HAND_MOUSE_MIN_HAND_SIZE  None (the default) = the
+#                       CAMERA's own limits (tools/handtrack_gestures.py
+#                       CAMERA_LIMITS, the same ones the tracker's gesture
+#                       engine uses): webcam 0.80 / 0.10 (exactly the old
+#                       defaults), Kinect 0.70 / 0.06 (its wide view makes a
+#                       hand at desk distance ~0.065-0.09 of the frame height,
+#                       under the webcam floor - 21 of 31 engagements on 10-16
+#                       ended "hand too small" / "the hand left the view"). The
+#                       camera is the one each "hands" message names (the
+#                       tracker follows each frame's header), else
+#                       core/hand_tracker_launcher.camera_kind(). A number set
+#                       here wins for every camera (staying-usable = 3/4 of it).
+#   HAND_MOUSE_SIDE     "any" (default, as before) | "Right" | "Left": only the
+#                       hand the TRACKER labels so may ENGAGE the hand mouse.
+#                       Anything else counts as "any". UNVERIFIED which real
+#                       hand each label is: the 2026-11-27 Kinect log suggests
+#                       this MediaPipe build labels the owner's right hand
+#                       "Left" (core/hand_mouse.Params.side), so leave "any"
+#                       until a live check (right hand only, read the
+#                       tracker's gesture label) confirms the mapping.
+#   HAND_MOUSE_ENGAGE_HOLD_S  on top of the tracker's 0.6 s pinch_hold, the
+#                       pinch must also be confirmed here this long before it
+#                       engages (core/hand_mouse.Params.engage_pinch_s). 0.30 =
+#                       the behaviour before this key existed.
+# All of these apply at the next start (Params are built once per process).
 HAND_MOUSE_ENABLED = False
 AIR_MOUSE_ENGINE = "kinect"
 HAND_MOUSE_BOX = (0.20, 0.15, 0.80, 0.75)
@@ -3637,10 +3694,12 @@ HAND_MOUSE_CUE_SOUND = True
 HAND_MOUSE_RETICLE = True
 HAND_MOUSE_SCROLL_ENABLED = True
 HAND_TWO_HAND_ENABLED = False
-HAND_MOUSE_MIN_SCORE = 0.80
-HAND_MOUSE_MIN_HAND_SIZE = 0.10
+HAND_MOUSE_MIN_SCORE = None          # None = the camera's own (see above)
+HAND_MOUSE_MIN_HAND_SIZE = None      # None = the camera's own (see above)
 HAND_MOUSE_SETTLE_S = 0.40
 HAND_MOUSE_INPUT_QUIET_S = 1.0
+HAND_MOUSE_SIDE = "any"
+HAND_MOUSE_ENGAGE_HOLD_S = 0.30
 # ─── KINECT HAND STABILISER (2026-10-04, "hand tracking is unstable") ─────────
 # One shared stabiliser (audio/kinect_stabilizer.py) runs ONCE per real Kinect
 # body frame inside the bridge pump; the air-mouse, two-hand, gestures and
@@ -4751,6 +4810,15 @@ def _migrate_stale_default_overrides(path: str, data: dict) -> None:
         pass
 
 
+# None-default keys whose saved value is a FLOAT, not an int index (v3.0.29).
+# _apply_user_settings() gives them float(val) / None instead of int(val).
+_FLOAT_OR_NONE_KEYS = frozenset({"HAND_MOUSE_MIN_SCORE", "HAND_MOUSE_MIN_HAND_SIZE"})
+# None-default keys whose saved value is a LIST (v3.0.29). Only these take one:
+# a list saved on an int|None index (MICROPHONE_INDEX, SPEAKER_INDEX) is still
+# dropped, as before - the audio code compares those numerically.
+_LIST_OR_NONE_KEYS = frozenset({"HAND_MOUSE_SCREEN_RECT", "WHISPER_TEMPERATURES"})
+
+
 def _apply_user_settings() -> None:
     global _USER_SETTINGS_ERROR
     _USER_SETTINGS_ERROR = None
@@ -4820,7 +4888,26 @@ def _apply_user_settings() -> None:
         _is_int_or_none = cur is None or (isinstance(cur, int)
                                           and not isinstance(cur, bool))
         try:
-            if _is_int_or_none:
+            if key in _FLOAT_OR_NONE_KEYS:
+                # A None default that takes a FLOAT (v3.0.29: the hand mouse's
+                # limits, None = the camera's own). The int|None rung below
+                # would turn a saved 0.70 into int 0 - a score floor of zero.
+                if val is None or (isinstance(val, str) and val.strip() == ""):
+                    g[key] = None
+                elif not isinstance(val, bool):
+                    g[key] = float(val)
+            elif cur is None and isinstance(val, (list, tuple)):
+                # A None default that takes a LIST (v3.0.29): e.g.
+                # HAND_MOUSE_SCREEN_RECT [left, top, width, height] or
+                # WHISPER_TEMPERATURES [0.0, 0.2]. The int|None rung below did
+                # int(list), raised, and the key was silently dropped, so a
+                # saved two-monitor rect never applied. The consumers validate
+                # the contents themselves (a bad list falls back there).
+                # Only _LIST_OR_NONE_KEYS: a list on an int|None index such as
+                # MICROPHONE_INDEX is still dropped (v3.0.29 review).
+                if key in _LIST_OR_NONE_KEYS:
+                    g[key] = list(val)
+            elif _is_int_or_none:
                 if val is None or (isinstance(val, str) and val.strip() == ""):
                     # Only the genuinely-nullable knobs (None default) clear to
                     # None; a real int knob keeps its value rather than becoming
@@ -4851,6 +4938,30 @@ def _apply_user_settings() -> None:
             # other / mismatched types: keep the default rather than risk a bad value
         except Exception:
             continue
+    _normalize_cameras_setting()
+
+
+def _normalize_cameras_setting() -> None:
+    """Give every saved CAMERAS entry the keys its readers index directly
+    (v3.0.29, core/camera_tiles.normalize_cameras). A {"type": "kinect"}
+    entry saved without an "index" crashed boot with a KeyError in the boot
+    probe and then in the face-track poller. In place, so a module that
+    already holds the list sees the fix. One line per change. Never raises."""
+    try:
+        from core import camera_tiles as _ct
+        cams = globals().get("CAMERAS")
+        if not isinstance(cams, list):
+            return
+        fixed, notes = _ct.normalize_cameras(cams)
+        # Write back whenever anything was filled in, not only when a note
+        # was made: a missing label/primary/look_x/look_y is filled silently
+        # (no note) and the face loop reads cam["label"] directly.
+        if fixed != list(cams):
+            cams[:] = fixed
+        for n in notes:
+            print(f"  [config] CAMERAS: {n}")
+    except Exception:
+        pass
 
 
 _apply_user_settings()

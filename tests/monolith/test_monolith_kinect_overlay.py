@@ -1489,10 +1489,19 @@ class DshowNameToIndexTests(MonolithGlobalsTestCase):
         # The whole point: it enumerates FRESH each call, so a USB re-enumeration
         # that moves the device to a new index is reflected immediately (no cache
         # pinning it to the old index).
+        #
+        # v3.0.29: the SOFTWARE-camera half of the device fingerprint is
+        # remembered for a minute (_dshow_software_camera_names). In this fake
+        # only that half sees the shuffle - the real PnP half, which moves at
+        # once on a physical re-plug, does not change - so forget it between
+        # the two bus states, as a minute passing would.
+        self.bc._dshow_software_camera_names_reset()
+        self.addCleanup(self.bc._dshow_software_camera_names_reset)
         mod1, sub1 = self._fake_pygrabber(["Fullhan Webcam", "USB 2.0 Camera"])
         with mock.patch.dict("sys.modules",
                              {"pygrabber": mod1, "pygrabber.dshow_graph": sub1}):
             self.assertEqual(self.bc._dshow_name_to_index("fullhan"), 0)
+        self.bc._dshow_software_camera_names_reset()
         mod2, sub2 = self._fake_pygrabber(["USB 2.0 Camera", "Fullhan Webcam"])
         with mock.patch.dict("sys.modules",
                              {"pygrabber": mod2, "pygrabber.dshow_graph": sub2}):

@@ -197,6 +197,12 @@ class TwoHandGrab:
 
     def _step(self, msg: dict, now: float):
         fw, fh = msg.get("w") or 640, msg.get("h") or 480
+        # v3.0.29: the same camera-aware limits as the cursor (the camera the
+        # tracker says this frame came from; Params.use_camera only changes
+        # limits that HAND_MOUSE_MIN_* left unset).
+        cam = msg.get("camera")
+        if cam:
+            self.p.use_camera(cam)
         grabbed = self.ctrl.is_grabbed
         raw = msg.get("hands")
         if grabbed:

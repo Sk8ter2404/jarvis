@@ -12,7 +12,13 @@ INPUT (per frame)
       hands  list of {"side": "Left"|"Right", "score": 0-1, "lm": [[x, y, z]] * 21}
              lm are MediaPipe normalised image coordinates of the MIRRORED
              frame (the service flips the camera frame before detection, so
-             "Left"/"Right" are the owner's real hands and x runs like a mirror).
+             x runs like a mirror). "Left"/"Right" were meant to be the
+             owner's real hands; that is UNVERIFIED (v3.0.29): the Kinect log
+             of 2026-11-27 suggests this MediaPipe build labels them the other
+             way round, and the label flips on ~12% of gestures. Nothing
+             should depend on which label is which hand - see the Params.side
+             note in core/hand_mouse.py (the engaged hand mouse follows the
+             hand's path, never its label).
       w, h   frame size in pixels (distances are measured in pixels so a 4:3
              frame does not skew them).
     -> (infos, events)
