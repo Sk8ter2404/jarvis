@@ -21,8 +21,10 @@ LLM, no sleep, no threads. Stdlib unittest + unittest.mock only.
 """
 from __future__ import annotations
 
+import ast
 import contextlib
 import datetime
+import inspect
 import io
 import json
 import os
@@ -126,6 +128,42 @@ def _silence_stdout(testcase):
     testcase.addCleanup(cm.__exit__, None, None, None)
 
 
+# Every monolith name the skill reads (register(), _read_config(), the
+# sleep/standby gate in core.win_env, _enqueue_speech) with the value the real
+# module ships. MonolithStubContractTests AST-checks each name still exists in
+# bobert_companion.py (and that each config default still matches), so the
+# stub cannot silently drift from the real API.
+_BC_STUB_CONFIG = {
+    "WEEKLY_DIGEST_ENABLED": True,
+    "WEEKLY_DIGEST_POLL_MINUTES": 15,
+    "WEEKLY_DIGEST_CONFIDENCE_MIN": 0.5,
+    "WEEKLY_DIGEST_MAX_CARDS": 3,
+    "WEEKLY_DIGEST_LEAD_MINUTES": 30,
+}
+_BC_STUB_STATE = ("_sleep_mode", "_standby_mode")
+_BC_STUB_FUNCS = ("proactive_announce",)
+_BC_STUB_NAMES = tuple(_BC_STUB_CONFIG) + _BC_STUB_STATE + _BC_STUB_FUNCS
+
+
+def _stub_monolith():
+    """The default bobert_companion for every test here: only the names in
+    _BC_STUB_NAMES. Its proactive_announce records each line and accepts it,
+    like the live announcer, so nothing is ever written or spoken."""
+    bc = types.ModuleType("bobert_companion")
+    bc.__file__ = "<weekly_digest test stub>"
+    for name, value in _BC_STUB_CONFIG.items():
+        setattr(bc, name, value)
+    bc._sleep_mode = [False]
+    bc._standby_mode = [False]
+    bc.announced = []
+
+    def proactive_announce(message, source="skill"):
+        bc.announced.append((message, source))
+        return True
+    bc.proactive_announce = proactive_announce
+    return bc
+
+
 class _IsolatedSkillCase(unittest.TestCase):
     """Base case that quarantines sys.modules across every test.
 
@@ -141,6 +179,13 @@ class _IsolatedSkillCase(unittest.TestCase):
     def setUp(self):
         self._sysmod_before = dict(sys.modules)
         self.addCleanup(self._restore_sys_modules)
+        # A small stand-in for the monolith, so register()/_read_config()/the
+        # gates never import the real ~60k-line bobert_companion.py. Before
+        # this, EVERY test re-imported it (the teardown below drops it again),
+        # which took the file past 900 s on Windows with real deps installed.
+        # _restore_sys_modules puts back whatever was there before (or nothing).
+        # Tests that need a specific monolith still inject their own over it.
+        sys.modules["bobert_companion"] = _stub_monolith()
 
     def _restore_sys_modules(self):
         before = self._sysmod_before
@@ -569,7 +614,7 @@ class StatePersistenceTests(_IsolatedSkillCase):
 
     def test_save_state_failure_is_swallowed(self):
         # mkstemp raising → the except prints and returns; no exception escapes.
-        with mock.patch.object(self.mod.tempfile, "mkstemp",
+        with mock.patch.object(self.mod, "_mkstemp",
                                side_effect=OSError("disk full")):
             self.mod._save_state({"k": "v"})   # must not raise
         self.assertFalse(os.path.exists(self.mod._STATE_FILE))
@@ -596,14 +641,14 @@ class StatePersistenceTests(_IsolatedSkillCase):
         real_close = os.close
         real_unlink = os.unlink
         captured = {}
-        real_mkstemp = self.mod.tempfile.mkstemp
+        real_mkstemp = self.mod._mkstemp
 
         def spy_mkstemp(*a, **k):
             fd, path = real_mkstemp(*a, **k)
             captured["fd"], captured["path"] = fd, path
             return fd, path
 
-        with mock.patch.object(self.mod.tempfile, "mkstemp", side_effect=spy_mkstemp), \
+        with mock.patch.object(self.mod, "_mkstemp", side_effect=spy_mkstemp), \
              mock.patch.object(self.mod.os, "fdopen", side_effect=OSError("fdopen")), \
              mock.patch.object(self.mod.os, "close", side_effect=OSError("close")), \
              mock.patch.object(self.mod.os, "unlink", side_effect=OSError("unlink")):
@@ -917,10 +962,14 @@ class EnqueueSpeechTests(_IsolatedSkillCase):
 
     def test_enqueue_write_failure_returns_false(self):
         # mkstemp raising in the fallback writer → outer except → False.
+        # Only the skill's own alias is broken: the process-global
+        # tempfile.mkstemp other threads use stays the real one throughout.
         bc = types.ModuleType("bobert_companion")
+        real_global = tempfile.mkstemp
         with inject_modules(bobert_companion=bc), \
-             mock.patch.object(self.mod.tempfile, "mkstemp",
+             mock.patch.object(self.mod, "_mkstemp",
                                side_effect=OSError("disk full")):
+            self.assertIs(tempfile.mkstemp, real_global)
             ok = self.mod._enqueue_speech("doomed")
         self.assertFalse(ok)
 
@@ -944,7 +993,7 @@ class EnqueueSpeechTests(_IsolatedSkillCase):
         real_close = os.close
         real_unlink = os.unlink
         captured = {}
-        real_mkstemp = self.mod.tempfile.mkstemp
+        real_mkstemp = self.mod._mkstemp
 
         def spy_mkstemp(*a, **k):
             fd, path = real_mkstemp(*a, **k)
@@ -953,7 +1002,7 @@ class EnqueueSpeechTests(_IsolatedSkillCase):
 
         bc = types.ModuleType("bobert_companion")
         with inject_modules(bobert_companion=bc), \
-             mock.patch.object(self.mod.tempfile, "mkstemp", side_effect=spy_mkstemp), \
+             mock.patch.object(self.mod, "_mkstemp", side_effect=spy_mkstemp), \
              mock.patch.object(self.mod.os, "fdopen", side_effect=OSError("fdopen")), \
              mock.patch.object(self.mod.os, "close", side_effect=OSError("close")), \
              mock.patch.object(self.mod.os, "unlink", side_effect=OSError("unlink")):
@@ -1338,6 +1387,120 @@ class RegisterTests(_IsolatedSkillCase):
         _, actions = load_skill_isolated("weekly_digest_briefing")
         self.assertIn("weekly_digest_now", actions)
         self.assertIn("weekly_digest_status", actions)
+
+    def test_register_with_the_real_monolith(self):
+        # The ONE real-import smoke test: the base class's stub is taken away,
+        # so register() and _read_config() import bobert_companion for real
+        # (or reuse the copy an earlier test already cached). Under the CI
+        # import shim that import fails fast and register() takes its
+        # warn-and-continue branch: the actions must land either way.
+        prior = self._sysmod_before.get("bobert_companion")
+        if prior is not None:
+            sys.modules["bobert_companion"] = prior
+        else:
+            sys.modules.pop("bobert_companion", None)
+        _, actions = load_skill_isolated("weekly_digest_briefing")
+        self.assertIn("weekly_digest_now", actions)
+        self.assertIn("weekly_digest_status", actions)
+        bc = sys.modules.get("bobert_companion")
+        self.assertIsNot(getattr(bc, "__file__", None), "<weekly_digest test stub>")
+
+
+def _top_level_names(tree):
+    """{name: node} for module-level defs/assignments, including those nested in
+    top-level if/try blocks (the monolith guards some of its definitions)."""
+    out = {}
+
+    def visit(body):
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                out.setdefault(node.name, node)
+            elif isinstance(node, ast.Assign):
+                for tgt in node.targets:
+                    if isinstance(tgt, ast.Name):
+                        out.setdefault(tgt.id, node)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                out.setdefault(node.target.id, node)
+            elif isinstance(node, ast.If):
+                visit(node.body)
+                visit(node.orelse)
+            elif isinstance(node, ast.Try):
+                visit(node.body)
+                for h in node.handlers:
+                    visit(h.body)
+                visit(node.orelse)
+                visit(node.finalbody)
+    visit(tree.body)
+    return out
+
+
+def _star_exports(root, module):
+    """Names ``from <module> import *`` binds, read by AST (never imported):
+    the literal ``__all__`` when present, else the public top-level names."""
+    path = os.path.join(root, *module.split(".")) + ".py"
+    if not os.path.isfile(path):
+        return set()
+    with open(path, "rb") as fh:
+        tree = ast.parse(fh.read().decode("utf-8-sig"), path)
+    names = _top_level_names(tree)
+    node = names.get("__all__")
+    if isinstance(node, ast.Assign):
+        try:
+            return set(ast.literal_eval(node.value))
+        except ValueError:
+            pass
+    return {n for n in names if not n.startswith("_")}
+
+
+class MonolithStubContractTests(unittest.TestCase):
+    """The stub every test here runs against must not drift from the real
+    bobert_companion.py. Parse only: the monolith is never imported here."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = os.path.dirname(os.path.dirname(os.path.dirname(
+            os.path.abspath(__file__))))
+        path = os.path.join(cls.root, "bobert_companion.py")
+        with open(path, "rb") as fh:
+            cls.tree = ast.parse(fh.read().decode("utf-8-sig"), path)
+        cls.defs = _top_level_names(cls.tree)
+        cls.star = set()
+        for node in cls.tree.body:
+            if (isinstance(node, ast.ImportFrom) and node.module
+                    and any(a.name == "*" for a in node.names)):
+                cls.star |= _star_exports(cls.root, node.module)
+
+    def test_every_stubbed_name_exists_in_the_monolith(self):
+        missing = [n for n in _BC_STUB_NAMES
+                   if n not in self.defs and n not in self.star]
+        self.assertEqual(missing, [], "the weekly_digest stub fakes names the "
+                         "real bobert_companion no longer has: %s" % missing)
+
+    def test_stub_config_defaults_match_the_monolith(self):
+        for name, value in _BC_STUB_CONFIG.items():
+            node = self.defs.get(name)
+            self.assertIsInstance(node, (ast.Assign, ast.AnnAssign), name)
+            self.assertEqual(ast.literal_eval(node.value), value, name)
+
+    def test_stub_functions_take_the_real_parameters(self):
+        stub = _stub_monolith()
+        for name in _BC_STUB_FUNCS:
+            node = self.defs.get(name)
+            self.assertIsInstance(node, ast.FunctionDef, name)
+            real = [a.arg for a in node.args.args]
+            faked = list(inspect.signature(getattr(stub, name)).parameters)
+            self.assertEqual(real[:len(faked)], faked, name)
+
+    def test_the_stub_is_what_tests_here_see(self):
+        # The cost this file used to pay: a real monolith import per test.
+        case = _IsolatedSkillCase("run")
+        case.setUp()
+        try:
+            bc = sys.modules["bobert_companion"]
+            self.assertEqual(bc.__file__, "<weekly_digest test stub>")
+            self.assertEqual(set(_BC_STUB_NAMES) - set(vars(bc)), set())
+        finally:
+            case.doCleanups()
 
 
 # ════════════════════════════════════════════════════════════════════════════
