@@ -15042,6 +15042,12 @@ def _build_focus_recap(*, clear: bool, prefix: str = "While you were focused, si
     NAMED = 3
     fragments = []
     for msg, _src, _ts in items[:NAMED]:
+        if str(_src or "").split(":", 1)[0] == "agent_job":
+            # Agent mode (round 3): a job's report is web-written; the recap
+            # (SPEAK_VERBATIM, recorded as said) names it, never quotes it.
+            # "What did the agent find" reads the report itself.
+            fragments.append("a report from my Claude agent")
+            continue
         frag = (msg or "").strip().rstrip(".")
         if len(frag) > 80:
             frag = frag[:77].rstrip() + "…"
@@ -50152,6 +50158,12 @@ _CONTENT_RESULT_ACTIONS = frozenset({
 # that successful summary was re-summarised as a failure (H1, 2026-10-28).
 _CONTENT_RESULT_FAIL_PREFIXES = ("could not summarise the changelog:",
                                  "could not read the changelog:")
+# Agent mode's read actions (skills/agent_mode.py, security review round 3):
+# their results are never failures (_action_result_failed), so a job's report
+# is always spoken word for word and never reaches the follow-up brain round.
+_AGENT_READ_RESULT_ACTIONS = frozenset({
+    "job_status", "job_result", "cancel_job", "job_proposals",
+})
 
 
 def _is_content_result_action(name) -> bool:
@@ -50175,6 +50187,14 @@ def _action_result_failed(result, name=None) -> bool:
         if not isinstance(result, str):
             return False
         low = result.lower()
+        if (name is not None
+                and str(name).strip().lower() in _AGENT_READ_RESULT_ACTIONS):
+            # Agent mode: the result is a job's web-written report (or a code
+            # line about jobs). A report saying "didn't" / "failed" /
+            # "unknown" is not a failed action, and a "failure" would hand
+            # the job's words to the follow-up brain round, whose reply is
+            # parsed for actions. Only a crash of the action itself counts.
+            return _ACTION_CRASH_MARK in result
         if name is not None and _is_content_result_action(name):
             head = low.lstrip()
             return (head.startswith(_CONTENT_RESULT_FAIL_PREFIXES)
@@ -54987,7 +55007,9 @@ def _agent_mode_shortcut(text: str) -> bool:
             return False
         print("  [agent-mode] explicit hand-off")
         print(f"  JARVIS: {line}")
-        _append_turn(text, line)
+        # Round 3: an approval read-back holds the job's own proposal args
+        # (web-written): the history gets the skill's neutral line instead.
+        _append_turn(text, _agent_job_history_text(line) or line)
         _speak(line)
         set_state("idle")
         return True
@@ -59666,7 +59688,25 @@ def _hard_exit(code: int = 0, *, clean: bool = False) -> None:
         _llm_usage.flush()
     except Exception:
         pass
+    _stop_agent_jobs_now()
     _terminate_process_now(code)
+
+
+def _stop_agent_jobs_now() -> None:
+    """Agent mode (round 3): atexit never runs past _hard_exit, so the skill's
+    atexit stop_all never fired and a running Claude job outlived JARVIS,
+    unmetered and uncancellable. Stop every running job's OWN tree (its Job
+    Object and recorded PID, never a process by name) here. Only when the
+    agent manager was ever built. Never raises."""
+    try:
+        _am_mod = sys.modules.get("core.agent_mode")
+        mgr = getattr(_am_mod, "_MANAGER", [None])[0] if _am_mod is not None else None
+        if mgr is not None:
+            n = mgr.stop_all()
+            if n:
+                print(f"  [agent-mode] stopped {n} running job(s) on exit")
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":  # pragma: no cover - boot entrypoint; only runs when executed as a script, never under the import-based test harness

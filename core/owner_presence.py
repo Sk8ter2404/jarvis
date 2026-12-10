@@ -46,6 +46,11 @@ KEEP_WHOLE_SOURCES = frozenset({
     "morning", "arrival", "arrival_v2", "evening", "daily", "news", "recap",
     "handoff", "weekly_digest_briefing", "anticipation_briefing", "focus",
     "focus_mode", "bambu", "bambu_voice_companion", "print_companion",
+    # Agent mode (security review round 3): a job's report is web-written.
+    # Folded, its first words became recap text recorded as JARVIS's own
+    # turn (and inside "shall I list them?"); kept whole, it is recorded as
+    # its neutral history_text.
+    "agent_job",
 })
 
 
@@ -349,7 +354,11 @@ def plan_return_drain(items: list, *, now: float, stale_s: float,
             stale = age > float(stale_s)
             if (not stale or root in exempt or root in keep_whole
                     or is_urgent(item)
-                    or (never_fold is not None and never_fold(item))):
+                    or (never_fold is not None and never_fold(item))
+                    # A line queued with its own history_text must never be
+                    # recorded as anything else (round 3): the recap would
+                    # carry its words, not that text.
+                    or str(item.get("history_text") or "").strip()):
                 out.append(item)
                 continue
             if root in expire_quietly:

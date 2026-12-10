@@ -29,10 +29,16 @@ safe equivalent.
 shows an API key instead of the plan login, or a model event comes before any
 init). An abort is FORCED at once, from the reader thread, with no polite
 grace period: a polite taskkill is usually ignored by a windowless console
-process, and every second counts before the CLI's first model request. Only
-the init-time abort can land before that request; a model event arrives
-after a request was sent, so the no-init abort only stops further requests.
-Timeout and cancel stay polite first, then forced after ``grace_s``.
+process, and every millisecond counts before the CLI's first model request:
+the Popen handle and the job's Job Object are stopped first (ms), then the
+recorded-PID tree stop. Whether even that beats the CLI's first request is
+unproven (P3b), so core/agent_mode charges an init-time abort the per-job
+brake (round 3). A model event arrives after a request was sent, so the
+no-init abort only stops further requests. Timeout and cancel stay polite
+first, then forced after ``grace_s``.
+
+Every job's process is also put in a KillOnCloseJob (round 3): JARVIS holds
+its handle, so the job's whole tree dies with JARVIS however JARVIS exits.
 
 Stdlib only; every collaborator (popen, kill_tree, clock) is injectable so
 the contract is unit-tested against a fake CLI with no real Claude.
@@ -103,6 +109,122 @@ def default_kill_tree(pid: int, force: bool) -> bool:
         return False
 
 
+class KillOnCloseJob:
+    """A Windows Job Object with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE that holds
+    ONE job's process tree (round 3, billing): the handle is JARVIS's own and
+    is never inherited, so when JARVIS dies in ANY way - _hard_exit's
+    TerminateProcess included, which skips atexit - Windows closes it and
+    kills the job's whole tree. No job outlives JARVIS unwatched, unmetered
+    and uncancellable. ``terminate()`` stops the whole tree at once (no
+    taskkill.exe start-up, which took ~0.7 s). Only processes started by
+    run_claude are ever in it: never a process found by name. No-op off
+    Windows or on any error. Never raises."""
+
+    def __init__(self):
+        self.h = None
+        self._k32 = None
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            k32.CreateJobObjectW.restype = wintypes.HANDLE
+            k32.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+            k32.SetInformationJobObject.restype = wintypes.BOOL
+            k32.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int,
+                                                    ctypes.c_void_p, wintypes.DWORD)
+            k32.AssignProcessToJobObject.restype = wintypes.BOOL
+            k32.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+            k32.TerminateJobObject.restype = wintypes.BOOL
+            k32.TerminateJobObject.argtypes = (wintypes.HANDLE, wintypes.UINT)
+            k32.CloseHandle.restype = wintypes.BOOL
+            k32.CloseHandle.argtypes = (wintypes.HANDLE,)
+
+            class _IO(ctypes.Structure):
+                _fields_ = [(n, ctypes.c_ulonglong) for n in (
+                    "r_ops", "w_ops", "o_ops", "r_bytes", "w_bytes", "o_bytes")]
+
+            class _Basic(ctypes.Structure):
+                _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64),
+                            ("PerJobUserTimeLimit", ctypes.c_int64),
+                            ("LimitFlags", wintypes.DWORD),
+                            ("MinimumWorkingSetSize", ctypes.c_size_t),
+                            ("MaximumWorkingSetSize", ctypes.c_size_t),
+                            ("ActiveProcessLimit", wintypes.DWORD),
+                            ("Affinity", ctypes.c_size_t),
+                            ("PriorityClass", wintypes.DWORD),
+                            ("SchedulingClass", wintypes.DWORD)]
+
+            class _Ext(ctypes.Structure):
+                _fields_ = [("Basic", _Basic), ("Io", _IO),
+                            ("ProcessMemoryLimit", ctypes.c_size_t),
+                            ("JobMemoryLimit", ctypes.c_size_t),
+                            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                            ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+            h = k32.CreateJobObjectW(None, None)
+            if not h:
+                return
+            info = _Ext()
+            info.Basic.LimitFlags = 0x2000          # KILL_ON_JOB_CLOSE
+            if not k32.SetInformationJobObject(h, 9, ctypes.byref(info),
+                                               ctypes.sizeof(info)):
+                k32.CloseHandle(h)
+                return
+            self.h, self._k32 = h, k32
+        except Exception:
+            self.h = None
+
+    def assign(self, proc) -> bool:
+        """Put ``proc`` (the Popen this module started) in the job. False
+        when there is no job or no process handle (a fake popen)."""
+        try:
+            handle = getattr(proc, "_handle", None)
+            if not self.h or handle is None:
+                return False
+            return bool(self._k32.AssignProcessToJobObject(self.h, int(handle)))
+        except Exception:
+            return False
+
+    def terminate(self) -> bool:
+        try:
+            return bool(self.h and self._k32.TerminateJobObject(self.h, 1))
+        except Exception:
+            return False
+
+    def close(self) -> None:
+        """Close the handle: whatever is still in the job dies with it."""
+        try:
+            if self.h:
+                h, self.h = self.h, None
+                with _LIVE_LOCK:
+                    _LIVE_JOBS.discard(self)
+                self._k32.CloseHandle(h)
+        except Exception:
+            pass
+
+
+_LIVE_JOBS: set = set()
+_LIVE_LOCK = threading.Lock()
+
+
+def terminate_all_jobs() -> int:
+    """Stop every job tree this process started and still holds (its own Job
+    Objects only, never a process by name). For JARVIS's exit path, which
+    skips atexit. Returns how many. Never raises."""
+    n = 0
+    try:
+        with _LIVE_LOCK:
+            live = list(_LIVE_JOBS)
+        for j in live:
+            if j.terminate():
+                n += 1
+    except Exception:
+        pass
+    return n
+
+
 def _parse(line: str):
     s = line.strip()
     if not s:
@@ -125,7 +247,8 @@ def run_claude(argv: list, *, env: dict, cwd: str,
                popen: Callable = subprocess.Popen,
                kill_tree: Callable[[int, bool], bool] = default_kill_tree,
                clock: Callable[[], float] = time.monotonic,
-               on_start: Optional[Callable[[int], None]] = None) -> RunResult:
+               on_start: Optional[Callable[[int], None]] = None,
+               job_object: Optional[Callable[[], object]] = KillOnCloseJob) -> RunResult:
     """Run one job to its end, its timeout, its cancel or an abort. Never
     raises; every outcome is in the RunResult."""
     res = RunResult()
@@ -140,6 +263,45 @@ def run_claude(argv: list, *, env: dict, cwd: str,
         res.start_error = f"{type(e).__name__}: {e}"[:300]
         return res
     res.pid = getattr(proc, "pid", None)
+    # Round 3: its tree dies with JARVIS (KillOnCloseJob), and an abort lands
+    # in milliseconds.
+    jobobj = None
+    try:
+        jobobj = job_object() if job_object is not None else None
+        if jobobj is not None and jobobj.assign(proc):
+            with _LIVE_LOCK:
+                _LIVE_JOBS.add(jobobj)
+        elif jobobj is not None:
+            jobobj.close()
+            jobobj = None
+    except Exception:
+        jobobj = None
+    try:
+        return _watch(proc, res, t0, on_line=on_line, timeout_s=timeout_s,
+                      cancel_event=cancel_event, grace_s=grace_s, kill_tree=kill_tree,
+                      clock=clock, on_start=on_start, jobobj=jobobj)
+    finally:
+        if jobobj is not None:
+            jobobj.close()
+
+
+def _fast_stop(proc, jobobj) -> None:
+    """The abort's first move: TerminateProcess on the Popen handle (this PID
+    only, ~2 ms) and the job's own Job Object (its whole tree). Never
+    raises."""
+    try:
+        proc.kill()
+    except Exception:
+        pass
+    try:
+        if jobobj is not None:
+            jobobj.terminate()
+    except Exception:
+        pass
+
+
+def _watch(proc, res: RunResult, t0: float, *, on_line, timeout_s, cancel_event,
+           grace_s, kill_tree, clock, on_start, jobobj) -> RunResult:
     if on_start is not None and res.pid:
         try:
             on_start(int(res.pid))
@@ -174,9 +336,13 @@ def run_claude(argv: list, *, env: dict, cwd: str,
                         # An abort is the billing guard: stop the tree NOW and
                         # FORCED, from this reader thread, before the CLI can
                         # send a model request (a polite taskkill is usually
-                        # ignored by a windowless console process).
+                        # ignored by a windowless console process). Round 3:
+                        # the process handle and the Job Object first (ms),
+                        # then the recorded-PID tree stop (taskkill.exe takes
+                        # ~0.7 s to start) for anything left.
                         if res.pid:
                             res.killed = True
+                            _fast_stop(proc, jobobj)
                             _kill(int(res.pid), True)
         except Exception:
             pass

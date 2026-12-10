@@ -90,27 +90,52 @@ def main(argv=None) -> int:
                           + A.template_violations(t, names)}, indent=1))
         return 0
 
-    root = a.root or (tempfile.mkdtemp(prefix="agent_fake_") if a.fake else A.default_root())
-    m = A.JobManager(cli=cli, root=root, force_enabled=True,
-                     announce=lambda line, key: print("SPOKEN:", line),
-                     probe=(lambda c, e: A.probe_cli(c, env=e, verified=["9.9.9-fake"]))
-                     if a.fake else None,
-                     billing_check=(lambda: []) if a.fake else None)
-    if a.fake:
-        os.makedirs(os.path.join(root, "profile"), exist_ok=True)
-        open(os.path.join(root, "profile", A.SIGN_IN_FILE), "a").close()
-        m._profile = os.path.join(root, "profile")
+    m = build_manager(cli, a.root, fake=a.fake)
     ok, line, jid = m.start(a.template, a.task)
     print("ACK:", line)
     if not ok:
         return 1
     job = m.jobs[jid]
-    job.done.wait(A.limits()["timeout_s"] + 60)
+    wait_or_stop(m, job, A.limits()["timeout_s"] + 60)
     o = job.outcome
     print(json.dumps({"job": job.id, "outcome": o.kind if o else "", "spoken": o.spoken if o else "",
                       "proposals": job.proposals, "log": job.log_path, "folder": job.folder},
                      indent=1))
     return 0 if o and o.kind in ("done", "done_unstructured") else 1
+
+
+def build_manager(cli, root=None, *, fake: bool = False) -> "A.JobManager":
+    """The tool's JobManager. Round 3: a --fake run keeps its meter, logs and
+    profile under its own temp root, so it never uses up today's real job
+    or dollar caps or writes fake jobs into data/agent_jobs."""
+    root = root or (tempfile.mkdtemp(prefix="agent_fake_") if fake else A.default_root())
+    kw = {}
+    if fake:
+        kw["logs_dir"] = os.path.join(root, "logs")
+        kw["data_dir"] = os.path.join(root, "data")
+        kw["profile"] = os.path.join(root, "profile")
+        os.makedirs(kw["profile"], exist_ok=True)
+        open(os.path.join(kw["profile"], A.SIGN_IN_FILE), "a").close()
+    return A.JobManager(cli=cli, root=root, force_enabled=True,
+                        announce=lambda line, key: print("SPOKEN:", line),
+                        probe=(lambda c, e: A.probe_cli(c, env=e, verified=["9.9.9-fake"]))
+                        if fake else None,
+                        billing_check=(lambda: []) if fake else None, **kw)
+
+
+def wait_or_stop(m, job, timeout_s: float) -> bool:
+    """Wait for ``job``; on Ctrl-C, a wait that runs out or any error, stop
+    every running job's own tree (round 3: the CLI runs in its own process
+    group, so Ctrl-C never reaches it, and the job thread is a daemon - the
+    job would outlive this tool unwatched). True when the job ended."""
+    ended = False
+    try:
+        ended = bool(job.done.wait(timeout_s))
+        return ended
+    finally:
+        if not ended:
+            n = m.stop_all()
+            print(f"stopped {n} running job(s)", file=sys.stderr)
 
 
 if __name__ == "__main__":

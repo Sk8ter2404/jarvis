@@ -82,28 +82,42 @@ HISTORY_LINE = "I read out my Claude agent's job report; it was the job's report
 # record HISTORY_LINE instead when that line is a job's report.
 _JOB_LINES: collections.deque = collections.deque(maxlen=16)
 _JOB_KEY_WORDS = 6
+# What the conversation records for an approval read-back (round 3): the
+# read-back says the job's own proposal args, which are web-written.
+APPROVE_HISTORY_LINE = ("I read out proposal {n} of my Claude agent's job and asked for "
+                        "his yes; its details were the job's words, not mine.")
 
 
 def _norm(text) -> str:
     return " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))
 
 
-def _note_job_text(text) -> None:
+def _note_job_text(text, history: str = HISTORY_LINE) -> None:
+    """Remember a line this skill handed out whose words are the job's, and
+    the neutral line to record for it instead (history_text_for)."""
     n = _norm(text)
     if n:
-        _JOB_LINES.append(" ".join(n.split()[:_JOB_KEY_WORDS]))
+        _JOB_LINES.append((" ".join(n.split()[:_JOB_KEY_WORDS]), history))
+
+
+def _approve_history(line) -> str:
+    m = re.match(r"\s*proposal\s+(\d+)", str(line or ""), re.I)
+    return APPROVE_HISTORY_LINE.format(n=m.group(1) if m else "")
 
 
 def history_text_for(line):
-    """HISTORY_LINE when ``line`` (a voiced line about to be recorded as
-    JARVIS's turn) holds a job report this skill handed out, else None. The
-    match is on the report's first words, so the speak path's own rewrites
+    """The neutral line to record when ``line`` (a voiced line about to be
+    recorded as JARVIS's turn) holds a job report or an approval read-back
+    this skill handed out (HISTORY_LINE / APPROVE_HISTORY_LINE), else None.
+    The match is on the line's first words, so the speak path's own rewrites
     later in the line (currency, markup) cannot hide it; a false match only
-    records the neutral line. Never raises."""
+    records a neutral line. Never raises."""
     try:
         n = _norm(line)
-        if n and any(k and k in n for k in list(_JOB_LINES)):
-            return HISTORY_LINE
+        if n:
+            for key, hist in reversed(list(_JOB_LINES)):
+                if key and key in n:
+                    return hist
     except Exception:
         pass
     return None
@@ -236,7 +250,22 @@ def act_job_proposals(arg: str = "") -> str:
 
 
 def _queue(name: str, args: str) -> None:
-    _bc()._queue_pending_confirmation(name, args)
+    bc = _bc()
+    try:
+        # The same proposal offered twice must not run twice on one yes.
+        if (name, args) in list(getattr(bc, "_pending_confirmation", None) or []):
+            return
+    except Exception:
+        pass
+    bc._queue_pending_confirmation(name, args)
+
+
+def _approve(which: str) -> str:
+    """approve(), with its read-back noted so the conversation records the
+    neutral APPROVE_HISTORY_LINE, never the job's args (round 3)."""
+    line = _mgr().approve(which, _queue)
+    _note_job_text(line, _approve_history(line))
+    return line
 
 
 def act_approve_proposal(arg: str = "") -> str:
@@ -246,24 +275,38 @@ def act_approve_proposal(arg: str = "") -> str:
     if which is None:
         print("  [agent-mode] approve_proposal refused: not his own approval")
         return REFUSE_APPROVE
-    return _mgr().approve(which, _queue)
+    return _approve(which)
 
 
 def voice_shortcut(text: str):
     """The code route for an EXPLICIT hand-off phrase or an approval (no
     brain call): the line to say now, or None when this is neither. Only
     while AGENT_MODE is on. Never blocks: start() runs nothing slow on this
-    thread."""
+    thread. Round 3: "tell / let Claude ..." is never a hand-off (it is left
+    to the developer-note route); a hand-off or approval that does not name
+    him first ("have Claude research ..." after a bare "Jarvis" and his
+    greeting) gets the spoken how-to and starts nothing; only his first
+    sentence is sent, and he is told when more was cut."""
     try:
         if not _am.enabled():
             return None
         which = _am.approve_request(text)
         if which is not None:
-            return _mgr().approve(which, _queue)
-        hit = _am.explicit_request(text)
+            return _approve(which)
+        hit = _am.explicit_request_ex(text)
         if not hit:
+            kind = _am.unaddressed_request(text)
+            if kind == "approve":
+                return REFUSE_APPROVE
+            if kind == "hand":
+                print("  [agent-mode] hand-off not addressed: nothing started")
+                return REFUSE_HAND_OFF
             return None
-        _ok, line, _jid = _mgr().start(*hit)
+        template, task, cut = hit
+        ok, line, _jid = _mgr().start(template, task)
+        if ok and cut:
+            print(f"  [agent-mode] task cut to his first sentence ({cut} words left out)")
+            line += _am.TRIMMED_LINE
         return line
     except Exception:
         return None

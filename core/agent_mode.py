@@ -237,15 +237,23 @@ DENIED_TOOLS = ("Bash", "PowerShell", "NotebookEdit", "KillShell", "BashOutput")
 # Host header on its loopback bind, so a public name that resolves to
 # 127.0.0.1 is refused there. Single-label LAN names and names that resolve to
 # a LAN address cannot be expressed as a domain rule: P3b checks them live.
+# Round 3: the CLI matches a wildcard rule SEGMENT BY SEGMENT on "." and ":"
+# with the same segment count (only a leading "*." is a suffix wildcard), so
+# "127.*" never matched "127.0.0.2". Every IPv4 range is written with one
+# wildcard per segment. IPv6 literals have a variable segment count, so
+# their prefix rules are best effort only: P3b checks them live.
+_IPV4_DENY = tuple(
+    ".".join([p] + ["*"] * (4 - len(p.split("."))))
+    for p in ("127", "0", "10", "100", "169.254", "192.168",
+              *(f"172.{n}" for n in range(16, 32))))
 WEB_DENY_DOMAINS = (
     "localhost", "localhost.", "*.localhost", "*.localhost.",
     # exact literals too, in case a CLI version matches without wildcards
     "127.0.0.1", "127.1", "0.0.0.0", "0",
-    "127.*", "0.*", "0x*", "0177*", "2130706433", "[::1]", "::1", "[::]",
+    "0x*", "0177*", "2130706433", "[::1]", "::1", "[::]",
     "[::ffff:*", "::ffff:*", "[fc*", "fc*:*", "[fd*", "fd*:*", "[fe8*",
     "fe8*:*", "[fe9*", "[fea*", "[feb*",
-    "10.*", "172.16.*", "172.17.*", "172.18.*", "172.19.*", "172.2*",
-    "172.30.*", "172.31.*", "192.168.*", "169.254.*", "100.*", "*.ts.net",
+    *_IPV4_DENY, "*.ts.net",
     "*.local", "*.lan", "*.home", "*.home.arpa", "*.internal", "*.test",
     "*.intranet", "*.corp", "*.localdomain",
     "nip.io", "*.nip.io", "sslip.io", "*.sslip.io", "xip.io", "*.xip.io",
@@ -522,11 +530,29 @@ def deny_rules(conf_dir: str, job_folder: Optional[str] = None) -> list:
     rules = list(DENIED_TOOLS)
     rules += [f"WebFetch(domain:{d})" for d in web_deny_domains()]
     for root in deny_roots(conf_dir, job_folder):
-        star = "*" if root.endswith("*") else ""
-        p = _posix(root.rstrip("*")).rstrip("/").lstrip("/") + star
-        for tool in ("Read", "Edit", "Write", "Glob", "Grep"):
-            rules.append(f"{tool}(//{p}/**)")
+        for p in _rule_paths(root):
+            for tool in ("Read", "Edit", "Write", "Glob", "Grep"):
+                rules.append(f"{tool}(//{p}/**)")
     return rules
+
+
+def _rule_paths(root: str) -> list:
+    """The spellings of one deny root for a "//<path>/**" rule. Round 3: the
+    CLI turns a Windows path into "/c/Users/..." (lower-case drive, no colon)
+    and reads a "//c/..." rule as drive C:, so "//C:/Users/..." never matched
+    anything. Both spellings are emitted; the "/c/..." one is the one the
+    CLI's own rules use. Never raises."""
+    try:
+        star = "*" if root.endswith("*") else ""
+        p = _posix(root.rstrip("*")).rstrip("/").lstrip("/")
+        out = []
+        m = re.match(r"^([A-Za-z]):(/.*)?$", p)
+        if m:
+            out.append(m.group(1).lower() + (m.group(2) or "").rstrip("/") + star)
+        out.append(p + star)
+        return list(dict.fromkeys(out))
+    except Exception:
+        return []
 
 
 def build_argv(cli: list, template: str, task: str, *, conf_dir: str,
@@ -630,30 +656,41 @@ def env_violations(env: dict) -> list:
 
 
 # ── explicit voice phrases (hand-off policy beyond these is his call) ─────
-# EVERY hand-off form and the approval must be ADDRESSED: "jarvis" is the
-# first word, after nothing but the fillers hey / ok / okay / so / um / uh
-# (security review round 2, 2026-12-10). _run_voice_shortcuts also runs in
-# the follow-up window, where a TV, a phone call or the room is heard: "Tell
-# Claude I said hi", "Have the agent call me when he lands", "Get my agent on
-# the phone" never name him, and ambient speech must never start a cloud job
-# (PLAN 2.2, 11.6.2) or approve anything.
-_ADDRESS = r"^(?:(?:hey|ok|okay|so|um|uh)[,]?\s+)*jarvis[,!.:]?\s+"
-_LEAD = (_ADDRESS
-         + r"(?:(?:please|can you|could you|would you|i want you to|i'd like you to)\s+)?")
-_AGENT = (r"(?:claude|the agent|your agent|my agent|the claude agent|"
-          r"your claude agent|my claude agent|claude code)")
+# EVERY hand-off form and the approval must be ADDRESSED (security review
+# round 2, 2026-12-10): _run_voice_shortcuts also runs in the follow-up
+# window, where a TV, a phone call or the room is heard, and ambient speech
+# must never start a cloud job (PLAN 2.2, 11.6.2) or approve anything.
+# Round 3: "addressed" is core.wake_prefix.has_wake_prefix, THE one address
+# rule (a second hand-copied regex here drifted from it: "Jarvis? Have
+# Claude ..." and "Okay. Jarvis, approve proposal two." passed the wake gate
+# and were never handed off). The forms below match the BODY after the name
+# (wake_prefix.strip_wake_lead).
+_POLITE = (r"(?:(?:please|can you|could you|would you|i want you to|"
+           r"i'd like you to)\s+)?")
+# Longest first (round 3): "claude" before "claude code" made "Claude Code
+# draft ..." a research job whose task began "Code draft ...".
+_AGENT = (r"(?:the claude agent|your claude agent|my claude agent|claude code|"
+          r"the agent|your agent|my agent|claude)")
 _VERBS = (r"(?P<verb>research|look into|figure out|find out|work on|compare|"
           r"inspect|check on|check|draft|write up|write)")
-_NAMED_RE = re.compile(
-    _LEAD + r"(?:have|ask|get|let|tell)\s+" + _AGENT + r"\s+(?:to\s+)?"
-    + r"(?:" + _VERBS + r"\b[\s:,-]*)?(?P<task>.+)$", re.I)
-_HAND_RE = re.compile(
-    _LEAD + r"(?:hand|give|send|pass)\s+(?:this|that|it)\s+(?:over\s+)?to\s+"
-    + _AGENT + r"[\s:,-]+(?P<task>.+)$", re.I)
+# Round 3: EVERY named and hand form needs a task verb right after the agent
+# ("Jarvis, tell Claude I said hi", "Jarvis, let Claude know I'm running
+# late", "Jarvis, get my agent on the phone", "Jarvis, ask Claude what time
+# it is" are messages, questions or developer notes, never cloud jobs).
+# "tell" and "let" are not hand-off verbs at all: "Jarvis, tell Claude to
+# research the screen vision" / "let Claude know ..." are the developer-note
+# route's phrases (core.onscreen_refs.claude_note), which runs later in the
+# turn and was shadowed by this one.
+_NAMED_BODY_RE = re.compile(
+    r"^" + _POLITE + r"(?:have|ask|get)\s+" + _AGENT + r"\s+(?:to\s+)?"
+    + _VERBS + r"\b[\s:,-]*(?P<task>.+)$", re.I)
+_HAND_BODY_RE = re.compile(
+    r"^" + _POLITE + r"(?:hand|give|send|pass)\s+(?:this|that|it)\s+(?:over\s+)?to\s+"
+    + _AGENT + r"[\s:,-]+(?:to\s+)?" + _VERBS + r"\b[\s:,-]*(?P<task>.+)$", re.I)
 # The plain forms (off unless AGENT_PLAIN_PHRASES) are addressed the same way
 # ("Jarvis, research ..."), and also skip declarative lines and looks.
-_PLAIN_RE = re.compile(
-    _LEAD + r"(?P<verb>research|look into|figure out|work on this|work on that)"
+_PLAIN_BODY_RE = re.compile(
+    r"^" + _POLITE + r"(?P<verb>research|look into|figure out|work on this|work on that)"
     r"\b[\s:,-]*(?P<task>.+)$", re.I)
 _PLAIN_SKIP_RE = re.compile(
     r"^(?:the|my|your|his|her|their|our)\s+(?:camera|kinect|screen|monitor|mirror|eyes?|"
@@ -667,13 +704,15 @@ _PLAIN_SKIP_RE = re.compile(
     re.I)
 # "Jarvis, approve proposal 2", "Jarvis approve proposal two of job 3" (code
 # route + the action's own check: an approval is his own words, never the
-# brain's). Addressed like a hand-off: "ok proposal two" from the room is not.
-_APPROVE_RE = re.compile(
-    _ADDRESS + r"(?:please\s+)?"
+# brain's). Round 3: the punctuating transcribers' tails (", please.",
+# ", sir.", "please, sir.") and "to" / "too" for "two" are accepted (approve()
+# reads the proposal in full and still needs his spoken yes).
+_APPROVE_BODY_RE = re.compile(
+    r"^(?:please\s+)?"
     r"(?:approve|okay|ok|accept|run)\s+(?:the\s+)?(?:agent(?:'s)?\s+)?proposal"
-    r"(?P<rest>(?:\s+(?:number\s+)?(?:\d+|one|two|three|first|second|third))?"
+    r"(?P<rest>(?:\s+(?:number\s+)?(?:\d+|one|two|three|first|second|third|to|too))?"
     r"(?:\s+(?:of|from|for)?\s*job\s+(?:number\s+)?(?:\d+|one|two|three|four|five|six|"
-    r"seven|eight|nine|ten))?)\s*[.!]?\s*(?:please|sir)?[.!]?$", re.I)
+    r"seven|eight|nine|ten))?)\s*[.!,]?\s*(?:(?:please|sir)\s*[.!,]?\s*){0,2}$", re.I)
 _VERB_TEMPLATE = {
     "research": "research", "look into": "research", "figure out": "research",
     "find out": "research", "work on": "research", "work on this": "research",
@@ -682,31 +721,77 @@ _VERB_TEMPLATE = {
     "draft": "draft", "write": "draft", "write up": "draft",
 }
 MIN_TASK_WORDS = 3
+# Round 3 (ambient): a recording runs until silence, up to 30 s, so a TV or
+# another person who keeps talking after his hand-off lands in the same line
+# ("Jarvis, have Claude research the best GPUs. Then tell my wife ...").
+# The task is his FIRST sentence only, and at most this many words; what is
+# cut is logged as a count and he is told.
+MAX_TASK_WORDS = 40
+_TASK_SENT_END_RE = re.compile(r"[.!?…]+[\"”’')\]]*\s+")
+# A "." after these is an abbreviation, not a sentence end ("Nvidia vs.
+# AMD", "e.g. the", "Dr. Smith"); so is one after a single letter ("U.S.").
+_ABBREV = frozenset({"vs", "e.g", "i.e", "eg", "ie", "etc", "dr", "mr", "mrs",
+                     "ms", "st", "approx", "no", "inc", "ltd", "jr", "sr", "co",
+                     "ft", "mt", "fig", "est", "dept"})
+TRIMMED_LINE = " I sent it only your first sentence."
 
 
-def explicit_request(text) -> Optional[tuple]:
-    """(template, task) when ``text`` is an EXPLICIT hand-off phrase, else
-    None. Every form needs his name leading the line (after fillers only:
-    hey / ok / okay / so / um / uh). Named forms ("Jarvis, have Claude
-    research ...", "Jarvis, hand this to the agent: ...") count; the plain
-    plan phrases ("Jarvis, research ...", "Jarvis, look into ...", "Jarvis,
-    figure out ...", "Jarvis, work on this: ...") count only with
-    AGENT_PLAIN_PHRASES on (default off), and never for a camera / screen
-    look or a declarative line ("research shows ..."). A line that does not
-    name him ("Tell Claude I said hi", "Have the agent call me") is never a
-    hand-off. A task needs at least three words. Never raises."""
+def _first_sentence(task: str) -> tuple:
+    """(``task`` cut to its first sentence and MAX_TASK_WORDS words, the
+    number of words cut). Never raises."""
     try:
+        s = str(task or "")
+        for m in _TASK_SENT_END_RE.finditer(s):
+            punct = m.group(0).strip()
+            if punct.startswith("."):
+                prev = re.findall(r"[\w.]+$", s[:m.start()])
+                w = prev[0].lower().rstrip(".") if prev else ""
+                if w in _ABBREV or len(w.replace(".", "")) <= 1 or re.fullmatch(r"(?:\w\.)+\w", w):
+                    continue
+            s = s[:m.start()]
+            break
+        words = s.split()
+        kept = words[:MAX_TASK_WORDS]
+        return " ".join(kept), max(0, len(str(task or "").split()) - len(kept))
+    except Exception:
+        return str(task or ""), 0
+
+
+def _addressed_body(text) -> Optional[str]:
+    """The words after his name when ``text`` is addressed to JARVIS by the
+    one wake rule (core.wake_prefix), else None. Never raises."""
+    try:
+        from core import wake_prefix as _wake
         s = " ".join(str(text or "").split()).strip()
-        if not s:
+        if not s or not _wake.has_wake_prefix(s):
             return None
-        m = _NAMED_RE.match(s) or _HAND_RE.match(s)
-        plain = False
-        if not m and bool(_cfg("AGENT_PLAIN_PHRASES", False)):
-            m = _PLAIN_RE.match(s)
-            plain = bool(m)
+        return _wake.strip_wake_lead(s).strip()
+    except Exception:
+        return None
+
+
+def _match_body(body: str, plain_ok: bool):
+    m = _NAMED_BODY_RE.match(body) or _HAND_BODY_RE.match(body)
+    plain = False
+    if not m and plain_ok:
+        m = _PLAIN_BODY_RE.match(body)
+        plain = bool(m)
+    return m, plain
+
+
+def explicit_request_ex(text) -> Optional[tuple]:
+    """(template, task, words_cut) for an EXPLICIT, addressed hand-off, else
+    None. ``words_cut`` > 0 when the line ran on past his first sentence (or
+    MAX_TASK_WORDS) and that part was left out of the task. Never raises."""
+    try:
+        body = _addressed_body(text)
+        if not body:
+            return None
+        m, plain = _match_body(body, bool(_cfg("AGENT_PLAIN_PHRASES", False)))
         if not m:
             return None
-        task = m.group("task").strip(" .?!,:;-")
+        task, cut = _first_sentence(m.group("task"))
+        task = task.strip(" .?!,:;-…")
         if plain and _PLAIN_SKIP_RE.match(task):
             return None
         if len(task.split()) < MIN_TASK_WORDS:
@@ -715,21 +800,66 @@ def explicit_request(text) -> Optional[tuple]:
         template = _VERB_TEMPLATE.get(verb, DEFAULT_TEMPLATE)
         if verb and not verb.startswith("work on"):
             task = f"{verb} {task}"
-        return template, task
+        return template, task, cut
     except Exception:
         return None
+
+
+def explicit_request(text) -> Optional[tuple]:
+    """(template, task) when ``text`` is an EXPLICIT hand-off phrase, else
+    None. Every form needs his name leading the line (core.wake_prefix: the
+    one address rule). Named forms need a task verb right after the agent
+    ("Jarvis, have Claude research ...", "Jarvis, ask Claude Code to check
+    ...", "Jarvis, hand this to the agent: compare ..."); the plain plan
+    phrases ("Jarvis, research ...", "Jarvis, look into ...", "Jarvis,
+    figure out ...", "Jarvis, work on this: ...") count only with
+    AGENT_PLAIN_PHRASES on (default off), and never for a camera / screen
+    look or a declarative line ("research shows ..."). A line that does not
+    name him ("Tell Claude I said hi", "Have the agent call me") is never a
+    hand-off, and neither is a message or question with no task verb
+    ("Jarvis, tell Claude I said hi"). The task is his first sentence only
+    (explicit_request_ex) and needs at least three words. Never raises."""
+    hit = explicit_request_ex(text)
+    return None if hit is None else (hit[0], hit[1])
 
 
 def approve_request(text) -> Optional[str]:
     """The "proposal N [job M]" part of an approval in HIS words, addressed
     to JARVIS ("Jarvis, approve proposal two", "Jarvis, approve proposal 1 of
     job 3"), "" for a bare "Jarvis, approve proposal", or None when ``text``
-    is no approval (a line without his name leading it never is). Never
-    raises."""
+    is no approval (a line without his name leading it never is). "to" /
+    "too" as the number come back as "two". Never raises."""
+    try:
+        body = _addressed_body(text)
+        m = _APPROVE_BODY_RE.match(body) if body else None
+        if m is None:
+            return None
+        rest = " ".join((m.group("rest") or "").split())
+        # "to" / "too" can only be the proposal number in this shape.
+        return re.sub(r"\b(?:to|too)\b", "two", rest, count=1, flags=re.I)
+    except Exception:
+        return None
+
+
+def unaddressed_request(text) -> Optional[str]:
+    """"hand" / "approve" when ``text`` is a hand-off or an approval in every
+    way but his name leading it ("have Claude research ..." said after a bare
+    "Jarvis" and his greeting, or in the follow-up window), else None. Used
+    only to SAY how to ask (skills/agent_mode REFUSE_*): nothing starts and
+    nothing is approved from such a line. Never raises."""
     try:
         s = " ".join(str(text or "").split()).strip()
-        m = _APPROVE_RE.match(s) if s else None
-        return None if m is None else " ".join((m.group("rest") or "").split())
+        if not s or _addressed_body(s) is not None:
+            return None
+        s = s.lstrip(" ,.;:!?-…")
+        if _APPROVE_BODY_RE.match(s):
+            return "approve"
+        m, _plain = _match_body(s, False)
+        if m:
+            task, _cut = _first_sentence(m.group("task"))
+            if len(task.strip(" .?!,:;-…").split()) >= MIN_TASK_WORDS:
+                return "hand"
+        return None
     except Exception:
         return None
 
@@ -789,15 +919,30 @@ _OFFER_RE = re.compile(
 # "just say", "let me know", "say the word"). Not negated ("I couldn't find a
 # quieter one" stays). An instruction for HIM ("Open the settings and turn off
 # X") names no "I" and no offer tail, so it stays.
-_FIRST_PERSON_MODAL = (r"\b(?:i|we)\s*(?:(?:can|could|would|will|shall|may|might)(?!\s*not\b|n['’]t)"
-                       r"|['’](?:ll|d)|am\s+happy|['’]m\s+happy|am\s+glad|['’]m\s+glad"
-                       r"|(?:would|['’]d)\s+be\s+(?:happy|glad))\b")
+_FIRST_PERSON_MODAL = (r"\b(?:i|we)\s*(?:(?:can|could|would|will|shall|may|might)(?!\s*not\b|n't)"
+                       r"|'(?:ll|d)|am\s+happy|'m\s+happy|am\s+glad|'m\s+glad"
+                       r"|(?:would|'d)\s+be\s+(?:happy|glad))\b")
+# Round 3: a first-person modal is an offer to act on its own, with no "for
+# you" ("Sir, I can order it now.", "We will place the order once you
+# agree.") - unless it is an opinion ("I would recommend the second one").
+_OPINION_AFTER = (r"(?!\s+(?:recommend|suggest|say|note|add|advise|estimate|guess|"
+                  r"expect|think|argue|call|rate|rank|pick|choose|avoid|skip)\b)")
 _OFFER_ANY_RE = re.compile(
     _FIRST_PERSON_MODAL + r".*\b(?:for\s+you|if\s+(?:you|that|it|this)|on\s+your\s+behalf)\b"
-    r"|\bif\s+you(?:['’]d|\s+would)?\s+(?:like|want|wish|prefer)\b"
+    r"|" + _FIRST_PERSON_MODAL + _OPINION_AFTER
+    + r"|\bif\s+you(?:'d|\s+would)?\s+(?:like|want|wish|prefer)\b"
     r"|\bif\s+that\s+(?:works|helps|suits)\b"
     r"|\bjust\s+(?:say|tell|reply|answer|let)\b|\blet\s+me\s+know\b|\bsay\s+the\s+word\b"
-    r"|\b(?:shall|should|may|can|could)\s+i\b|\b(?:want|need)\s+me\s+to\b",
+    r"|\b(?:shall|should|may|can|could)\s+i\b|\b(?:want|need)\s+me\s+to\b"
+    # yes-prompts (round 3): "Respond with yes to confirm", "Your yes will
+    # place the order", "Okay to proceed with the purchase"
+    r"|\byes\b|\b(?:say|respond|reply|answer)\s+(?:with\s+)?(?:yes|ok|okay|go|confirm)\b"
+    r"|\b(?:once|when|after|if)\s+you\s+(?:agree|approve|confirm|consent|accept|say|reply)\b"
+    r"|\b(?:ok|okay|alright|all\s+right|clear|safe)\s+to\s+(?:proceed|go\s+ahead|continue|buy|order)\b"
+    r"|\byour\s+(?:go-ahead|go\s+ahead|approval|consent|confirmation|ok|okay)\b"
+    # a line addressed to JARVIS himself: a re-heard "Jarvis, ..." must never
+    # be a command or a hand-off (round 3)
+    r"|\bjarvis\b",
     re.I)
 
 
@@ -805,19 +950,51 @@ def _is_offer(sentence: str) -> bool:
     return bool(_OFFER_RE.match(sentence) or _OFFER_ANY_RE.search(sentence))
 
 
+# Round 3: look-alike letters (Cyrillic / Greek) and quote shapes are mapped to
+# ASCII BEFORE any filter runs, so "Ѕhall І book it" and "I‘ll order it" meet
+# the offer filter, and "[AC<zero-width>TION: x<fullwidth ]>" meets the bracket
+# and ACTION filters.
+_CONFUSABLE = str.maketrans({
+    "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O",
+    "Р": "P", "С": "C", "Т": "T", "Х": "X", "Ѕ": "S", "І": "I", "Ј": "J",
+    "Ү": "Y", "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y",
+    "х": "x", "ѕ": "s", "і": "i", "ј": "j", "ԁ": "d", "һ": "h", "ӏ": "l",
+    "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K",
+    "Μ": "M", "Ν": "N", "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X",
+    "ο": "o", "ι": "i", "ν": "v", "κ": "k", "ρ": "p", "τ": "t", "υ": "u",
+    "‘": "'", "’": "'", "‚": "'", "‛": "'", "`": "'", "´": "'", "ʼ": "'",
+    "′": "'", "“": '"', "”": '"', "„": '"', "—": " - ", "–": " - ",
+})
+_TERMINAL_SHAPE_RE = re.compile(r"^\s*failed\s*\(\s*final\s*\)\s*:?\s*", re.I)
+
+
+def _plain_chars(s: str) -> str:
+    """ASCII-only text: NFKC (full-width brackets become brackets), look-alikes
+    and quote shapes mapped, accents dropped, line breaks made sentence
+    breaks, every other non-ASCII or invisible character removed."""
+    import unicodedata
+    s = unicodedata.normalize("NFKC", s).translate(_CONFUSABLE)
+    s = "".join(ch for ch in unicodedata.normalize("NFKD", s)
+                if not unicodedata.combining(ch))
+    s = re.sub(r"(?<![.!?\s])[ \t]*[\r\n]+\s*", ". ", s)
+    return "".join(ch for ch in s if (" " <= ch <= "~") or ch in "\r\n\t")
+
+
 def clean_spoken(text, max_sentences: int = 3) -> str:
-    """Speakable text from job output: no URLs, markup, brackets, [ACTION]
-    tokens, emoji or credential shapes; no question and no offer (a sentence
-    that asks or offers is dropped, a stray "?" becomes "."); at most three
-    sentences. The result is only ever spoken (never parsed for actions, never
-    recorded as JARVIS's question). Never raises."""
+    """Speakable text from job output: plain ASCII (look-alike letters mapped
+    first), no URLs, markup, brackets, [ACTION] tokens, emoji or credential
+    shapes; no question and no offer (a sentence that asks, offers, asks for
+    a yes or names JARVIS is dropped, a stray "?" becomes "."); at most three
+    sentences; never the shape of a JARVIS failure result. The result is only
+    ever spoken (never parsed for actions, never recorded as JARVIS's
+    question). Never raises."""
     try:
-        s = str(text or "")
+        s = _plain_chars(str(text or ""))
         s = _URL_RE.sub("", s)
         s = _BRACKET_RE.sub(" ", s)
         s = _ACTION_WORD_RE.sub(" ", s)
         s = _MARK_RE.sub(" ", s)
-        s = "".join(ch for ch in s if ch.isprintable() and ord(ch) < 0x2190 or ch in "’—")
+        s = s.replace("[", " ").replace("]", " ")
         s = " ".join(s.split())
         try:
             from core import phone_ping as _pp
@@ -831,7 +1008,11 @@ def clean_spoken(text, max_sentences: int = 3) -> str:
         out = " ".join(parts[:max(1, int(max_sentences))]).replace("?", ".")
         if len(out) > SPOKEN_MAX_CHARS:
             out = out[:SPOKEN_MAX_CHARS].rsplit(" ", 1)[0].rstrip(",;:") + "."
-        return out
+        # Never the shape the follow-up loop reads as a JARVIS failure
+        # (core.failure_markers): such a line would be voiced and recorded
+        # as JARVIS's own words.
+        out = _TERMINAL_SHAPE_RE.sub("", out).replace("(action failed; class=", "")
+        return out.strip()
     except Exception:
         return ""
 
@@ -916,8 +1097,8 @@ class StreamState:
 # requests. Only the system/init check (apiKeySource / permissionMode) can stop
 # a job before any model turn.
 _MODEL_EVENTS = frozenset({"assistant", "user", "stream_event"})
-# Init-time aborts: decided on the system/init event itself, before any model
-# turn, so they cost nothing (classify never charges them).
+# Init-time aborts: decided on the system/init event itself. Round 3: the CLI
+# may already have sent its first request, so classify charges them too.
 _INIT_ABORTS = ("abort:billing", "abort:bypass")
 
 
@@ -1004,16 +1185,17 @@ def classify(st: StreamState, run, *, num: int, registry_names=None,
     """The job's outcome from its stream and its process result (A2 runner
     contract). Pure. ``run`` is a core.agent_runner.RunResult. A job with no
     result event is charged ``budget_usd`` - the per-job brake, its worst
-    case - so the daily dollar cap never under-counts a runaway job, when it
-    may have been billed: it reached a model turn (any end), OR it passed
-    init and was then stopped by timeout, cancel or an abort (security review
-    round 2: the first model request is billed before its first stream event
-    arrives, so a job stopped mid first turn shows no model event yet). Only
-    a job stopped AT init (the billing / bypass check) or that never reached
-    init costs $0."""
+    case - so the daily dollar cap never under-counts, whenever it may have
+    been billed (_may_have_billed): it reached a model turn, or it got past
+    the CLI's start at all. Round 3: that includes the init-time aborts (the
+    billing / bypass check) and a CLI that died on its own after init - the
+    CLI may send its first model request right after it prints init, before
+    any kill can land. Only a job that never reached init, or that was not
+    signed in, costs $0."""
     out = _classify(st, run, num=num, registry_names=registry_names,
                     from_web=from_web, timeout_s=timeout_s)
-    if (not isinstance(st.result, dict) and _may_have_billed(st, run)
+    if (not isinstance(st.result, dict) and out.kind != "signed_out"
+            and _may_have_billed(st, run)
             and budget_usd is not None and float(budget_usd) > out.cost_usd):
         out.cost_usd = float(budget_usd)
         out.cost_assumed = True
@@ -1022,17 +1204,13 @@ def classify(st: StreamState, run, *, num: int, registry_names=None,
 
 def _may_have_billed(st: StreamState, run) -> bool:
     """True when a job with no result event may have sent a model request:
-    it showed a model event, or it passed init and was stopped by timeout,
-    cancel or an abort that is not an init-time abort. Never raises."""
+    it showed a model event, or it passed init (whatever ended it: a
+    timeout, a cancel, an abort - the init-time ones included - or its own
+    crash). Never raises."""
     try:
         if st.model_events > 0:
             return True
-        if not st.init_seen:
-            return False
-        aborted = str(getattr(run, "aborted", "") or "")
-        if aborted:
-            return not aborted.startswith(_INIT_ABORTS)
-        return bool(getattr(run, "timed_out", False) or getattr(run, "cancelled", False))
+        return bool(st.init_seen)
     except Exception:
         return True
 
@@ -1058,9 +1236,9 @@ def _classify(st: StreamState, run, *, num: int, registry_names=None,
         return Outcome("no_cli", "I couldn't start my Claude agent, sir: the Claude "
                        "command isn't available.", **base)
     if str(getattr(run, "aborted", "")).startswith("abort:billing"):
-        return Outcome("billing_guard", "I stopped that job before it started, sir: "
+        return Outcome("billing_guard", "I stopped that job as soon as it started, sir: "
                        "Claude wasn't using your plan sign-in, so it could have "
-                       "billed an API key.", **base)
+                       "billed an API key for its first step. Check the agent log.", **base)
     if str(getattr(run, "aborted", "")).startswith("abort:no_init"):
         # After its first model request (that event comes only once a request
         # was sent): stopped so it makes no more, not before it started.
@@ -1356,18 +1534,81 @@ class JobManager:
         return os.path.join(self.logs_dir, STATE_FILE)
 
     def _state(self) -> dict:
-        st = _read_json(self._state_path(), {})
-        if st.get("day") != _today():
-            st = {"day": _today(), "jobs": 0, "usd": 0.0,
-                  "paused_until": st.get("paused_until", 0), "paused_why": st.get("paused_why", "")}
-        return st
+        return self._load_state()[0]
 
-    def _save_state(self, st: dict) -> None:
+    def _load_state(self) -> tuple:
+        """(today's meter, readable). Round 3 (billing):
+          * an existing state file that cannot be read or parsed is NOT a
+            fresh day (``readable`` False: start() refuses, fail closed);
+          * the meter resets only when the date moved FORWARD - a clock set
+            back keeps today's counts (logged);
+          * this manager's own last-saved meter is a floor for the file's
+            (``_mem_state``), so a failed write never lowers a cap in this
+            process."""
+        raw: dict = {}
+        ok = True
+        try:
+            with open(self._state_path(), encoding="utf-8") as f:
+                raw = json.load(f)
+            if not isinstance(raw, dict):
+                raw, ok = {}, False
+        except FileNotFoundError:
+            raw = {}
+        except Exception:
+            raw, ok = {}, False
+        today = _today()
+        day = str(raw.get("day") or "")
+        if day and day > today:
+            if not getattr(self, "_clock_warned", False):
+                self._clock_warned = True
+                self._log_line("the clock is behind the agent meter's day; keeping its counts")
+            st = dict(raw)
+        elif day != today:
+            st = {"day": today, "jobs": 0, "usd": 0.0, "reserved": {},
+                  "paused_until": raw.get("paused_until", 0),
+                  "paused_why": raw.get("paused_why", "")}
+        else:
+            st = dict(raw)
+        mem = getattr(self, "_mem_state", None)
+        if isinstance(mem, dict) and mem.get("day") == st.get("day"):
+            file_st = st
+            st = json.loads(json.dumps(mem))
+            for k in ("jobs", "usd", "paused_until"):
+                try:
+                    st[k] = max(float(st.get(k) or 0), float(file_st.get(k) or 0))
+                except (TypeError, ValueError):
+                    pass
+            st["jobs"] = int(st.get("jobs") or 0)
+        if not isinstance(st.get("reserved"), dict):
+            st["reserved"] = {}
+        st.setdefault("jobs", 0)
+        st.setdefault("usd", 0.0)
+        return st, ok
+
+    def _save_state(self, st: dict) -> bool:
+        """Write the meter; True when it reached the disk. The in-memory
+        copy is kept either way (a floor for later reads)."""
+        try:
+            self._mem_state = json.loads(json.dumps(st))
+        except Exception:
+            pass
         try:
             os.makedirs(self.logs_dir, exist_ok=True)
             _write_json(self._state_path(), st)
+            return True
         except Exception as e:
             self._log_line(f"state not saved ({type(e).__name__})")
+            return False
+
+    def _settle(self, st: dict, jid: str, cost: float) -> None:
+        """Replace job ``jid``'s start-time reservation with its real (or
+        assumed) cost in ``st``."""
+        held = 0.0
+        try:
+            held = float((st.get("reserved") or {}).pop(jid, 0) or 0)
+        except (TypeError, ValueError, AttributeError):
+            held = 0.0
+        st["usd"] = round(max(0.0, float(st.get("usd") or 0) - held) + float(cost or 0), 4)
 
     def _hud_line(self, line: str) -> None:
         try:
@@ -1429,7 +1670,11 @@ class JobManager:
             if len(self._running()) >= lim["max_concurrent"]:
                 return False, (f"I already have {lim['max_concurrent']} jobs running, sir. "
                                "Ask me what I'm working on, or cancel one."), ""
-            st = self._state()
+            st, readable = self._load_state()
+            if not readable:
+                self._log_line("job refused: the agent meter file could not be read")
+                return False, ("I can't read my agent job meter, sir, so I won't start a "
+                               "job. The details are in the agent log."), ""
             if float(st.get("paused_until") or 0) > now:
                 at = _hhmm(float(st["paused_until"]))
                 return False, (f"My Claude allowance is resting until {at}, sir."
@@ -1437,12 +1682,26 @@ class JobManager:
             if st["jobs"] >= lim["daily_jobs"]:
                 return False, (f"That's the {lim['daily_jobs']} agent jobs I'm allowed "
                                "today, sir."), ""
-            if lim["daily_usd"] > 0 and float(st.get("usd") or 0) >= lim["daily_usd"]:
+            # Round 3: the per-job brake is RESERVED at start (added to the
+            # meter now, settled to the real cost at the end), and a job
+            # starts only when its whole brake still fits under the daily
+            # cap: jobs running at once can no longer overshoot it, and a job
+            # that outlives JARVIS (or a crash) stays charged in full.
+            budget = max(0.0, float(lim["max_budget_usd"]))
+            committed = float(st.get("usd") or 0)
+            if lim["daily_usd"] > 0 and (committed >= lim["daily_usd"]
+                                         or committed + budget > lim["daily_usd"] + 1e-9):
                 return False, "I've used today's agent budget, sir.", ""
+            before = json.loads(json.dumps(st))
             st["jobs"] = int(st["jobs"]) + 1
-            self._save_state(st)
             num = int(st["jobs"])
             jid = time.strftime("%Y%m%d-%H%M%S", time.localtime(now)) + f"-{num}"
+            st["reserved"][jid] = round(budget, 4)
+            st["usd"] = round(committed + budget, 4)
+            if not self._save_state(st):
+                self._mem_state = before
+                return False, ("I can't save my agent job meter, sir, so I won't start a "
+                               "job. The details are in the agent log."), ""
             job = Job(id=jid, num=num, template=template, title=short_title(task),
                       task=task, created=now)
             self.jobs[jid] = job
@@ -1503,6 +1762,8 @@ class JobManager:
                 with self._lock:              # a job that never ran does not count
                     st = self._state()
                     st["jobs"] = max(0, int(st.get("jobs") or 0) - 1)
+                    self._settle(st, job.id, 0.0)
+                    job._settled = True  # type: ignore[attr-defined]
                     self._save_state(st)
                 return
             folder, conf_dir = self._job_paths(job)
@@ -1591,7 +1852,8 @@ class JobManager:
                 self._pause(out.resets_at or (self._clock() + 1800), "rate limit")
             with self._lock:
                 stt = self._state()
-                stt["usd"] = round(float(stt.get("usd") or 0) + float(out.cost_usd or 0), 4)
+                self._settle(stt, job.id, float(out.cost_usd or 0))
+                job._settled = True  # type: ignore[attr-defined]
                 self._save_state(stt)
             if out.details_md or out.sources:
                 try:
@@ -1616,6 +1878,17 @@ class JobManager:
                     pass
             if conf_dir:
                 shutil.rmtree(conf_dir, ignore_errors=True)   # the per-job token goes with it
+            if not getattr(job, "_settled", False) and not job.pid:
+                # Refused by its own checks before any process started: its
+                # reservation is released. One that did start and ended
+                # here without an outcome keeps its full reservation.
+                try:
+                    with self._lock:
+                        stt = self._state()
+                        self._settle(stt, job.id, 0.0)
+                        self._save_state(stt)
+                except Exception:
+                    pass
             job.status = "ended"
             job.ended = self._clock()
             self._finish(job)
@@ -1730,21 +2003,33 @@ class JobManager:
         job.cancel.set()
         return f"Cancelling job {job.num}, sir."
 
+    @staticmethod
+    def _numbered(job: Job) -> list:
+        """[(number, proposal)] for the proposals he can hear about, numbered
+        by their FIXED place among the job's non-refused proposals (round 3:
+        numbering only the pending ones shifted every later number after an
+        approval, so "approve proposal two" could queue what he had heard as
+        number three)."""
+        live = [p for p in job.proposals if p.get("status") != "refused"]
+        return [(i, p) for i, p in enumerate(live, 1)
+                if p.get("status") in ("pending", "offered")]
+
     def proposals_line(self, arg: str = "") -> str:
         job = self._find(arg)
         if job is None:
             return "I don't have that job, sir."
-        pend = [p for p in job.proposals if p["status"] == "pending"]
-        if not pend:
+        listed = self._numbered(job)
+        if not listed:
             return f"Job {job.num} has no proposals waiting, sir."
         bits = []
-        for i, p in enumerate(pend, 1):
+        for i, p in listed:
             what = p["name"].replace("_", " ")
             web = " (from web content)" if p["from_web"] else ""
             held = "" if p.get("voice_ok") else ", yours to do yourself"
-            bits.append(f"{i}: {what}{web}{held}")
+            again = ", offered already" if p.get("status") == "offered" else ""
+            bits.append(f"{i}: {what}{web}{held}{again}")
         tail = (" Say 'Jarvis, approve proposal' and its number to hear it in full."
-                if any(p.get("voice_ok") for p in pend)
+                if any(p.get("voice_ok") for _i, p in listed)
                 else " The details are in the agent log.")
         return f"Job {job.num} proposes " + "; ".join(bits) + "." + tail
 
@@ -1752,19 +2037,21 @@ class JobManager:
         """Queue ONE voice-approvable proposal (VOICE_APPROVABLE, plain args)
         on the existing spoken-yes gate, reading its args IN FULL. Every other
         proposal is held: never runnable by voice (default deny, 11.3.8); he
-        does it himself from the agent log. Nothing runs here."""
+        does it himself from the agent log. Nothing runs here. Proposals keep
+        the number he heard (_numbered); one offered before (its yes lapsed,
+        was refused or was given) can be offered again, said as such - it
+        still needs a new spoken yes."""
         s = _digits(str(arg or "").lower())
         jm = re.search(r"\bjob\s*(?:number\s*)?(\d+)", s)
         rest = (s[:jm.start()] + " " + s[jm.end():]) if jm else s
         pm = re.search(r"\d+", rest)
         job = self._find(jm.group(1)) if jm else self._find("")
-        idx = (int(pm.group(0)) if pm else 1) - 1
+        n = int(pm.group(0)) if pm else 1
         if job is None:
             return "I don't have that job, sir."
-        pend = [p for p in job.proposals if p["status"] == "pending"]
-        if not (0 <= idx < len(pend)):
+        p = dict(self._numbered(job)).get(n)
+        if p is None:
             return f"Job {job.num} has no such proposal, sir."
-        p = pend[idx]
         what = p["name"].replace("_", " ")
         args = str(p.get("args") or "")
         # Re-checked here, not only at vetting: nothing but a short-list name
@@ -1772,13 +2059,14 @@ class JobManager:
         if (not p.get("voice_ok") or p["name"] not in VOICE_APPROVABLE
                 or _risk.confirm_reasons(p["name"]) or not _VOICE_ARGS_RE.fullmatch(args)):
             why = p.get("hold") or "it isn't one of the few local actions a job may ask me to run"
-            return f"Proposal {idx + 1}, {what}. " + HELD_LINE.format(why=why)
+            return f"Proposal {n}, {what}. " + HELD_LINE.format(why=why)
         if queue_confirm is None:
             return "I can't ask for your yes right now, sir."
+        again = " again" if p.get("status") == "offered" else ""
         queue_confirm(p["name"], args)
         p["status"] = "offered"
         web = ", from web content," if p.get("from_web") else ""
-        return (f"Proposal {idx + 1}{web}: {what}" + (f" with {args}" if args else "")
+        return (f"Proposal {n}{again}{web}: {what}" + (f" with {args}" if args else "")
                 + ". Say yes to run it, sir.")
 
     def stop_all(self) -> int:
@@ -1789,6 +2077,14 @@ class JobManager:
         try:
             with self._lock:
                 running = list(self._running())
+            for j in running:
+                j.cancel.set()
+            if running:
+                try:   # round 3: every job tree at once, by its own Job Object
+                    from core import agent_runner as _ar
+                    _ar.terminate_all_jobs()
+                except Exception:
+                    pass
             kill = self._kill_tree
             if kill is None:
                 from core.agent_runner import default_kill_tree as kill
