@@ -332,8 +332,10 @@ class HardExitStopsJobsTests(_DispatchBase):
     jobs itself."""
 
     def test_hard_exit_stops_the_jobs(self):
+        # Round 4: by stop_all_now (no lock, no taskkill.exe), never stop_all.
         calls = []
-        stub = types.SimpleNamespace(stop_all=lambda: calls.append("stop") or 1)
+        stub = types.SimpleNamespace(stop_all_now=lambda: calls.append("stop") or 1,
+                                     stop_all=lambda: calls.append("locked stop") or 1)
         self._p(am, "_MANAGER", [stub])
         self._p(self.bc, "_terminate_process_now", lambda code: calls.append(("exit", code)))
         from core import llm_usage
@@ -361,6 +363,91 @@ class PresenceDrainRuleTests(unittest.TestCase):
         for e in out:
             if e.get("source") == "recap":
                 self.assertNotIn("deposit", e["message"].lower())
+
+
+
+# ── security review round 4 (2026-12-10) ───────────────────────────────────
+AGENT_READ_NAMES = ("cancel_job", "job_result", "job_status", "job_proposals")
+
+
+@requires_monolith
+class UnregisteredAgentNameFollowUpTests(_DispatchBase):
+    """R4-1: with AGENT_MODE off the agent read actions are NOT registered.
+    A brain reply that invents one ("cancel the print job" ->
+    [ACTION: cancel_job]) is an unknown action and still gets the follow-up
+    correction round and its honest line, exactly as at v3.0.32."""
+
+    def test_an_invented_agent_name_gets_the_follow_up_round(self):
+        for name in AGENT_READ_NAMES:
+            with self.subTest(name=name):
+                self._actions.pop(name, None)
+                self.spoken.clear()
+                self.assertTrue(self.bc._action_result_failed(f"unknown action: {name}", name))
+                self._dispatch("cancel the print job", f"[ACTION: {name}]",
+                               ["Sorry sir, let me fix that."])
+                self.assertEqual(self.gfr.call_count, 1)
+                self.assertEqual(self._followup_names(), [name])
+                self.assertTrue(self.spoken)
+
+    def test_a_registered_agent_read_action_keeps_the_report_rule(self):
+        self._actions["job_result"] = lambda arg="": "The cause is unknown for now, sir."
+        self.assertFalse(self.bc._action_result_failed(
+            "The cause is unknown for now, sir.", "job_result"))
+
+
+BROWSER_SPOKEN = "The browser task is done, sir. The cheapest flight is 212 dollars."
+BROWSER_HIST = ("The browser task is done, sir. The cheapest flight is 212 dollars "
+                "on the first airline. https://example.test/flight")
+
+
+@requires_monolith
+class AwayRecapRecordedOnceTests(AwayRecapHistoryTests):
+    """R4-2: the away recap records a drained line once. A line queued with a
+    history_text that is NOT an agent job's (a background browser result) is
+    recorded exactly as at v3.0.32 (its history_text by the drainer, its
+    spoken words in the recap turn); an agent job's neutral line is recorded
+    once, in the recap turn."""
+
+    test_a_drained_job_report_is_recorded_as_its_history_text = None   # run once, above
+    test_a_plain_queued_line_is_still_recorded_as_said = None
+
+    def _ask(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(self.bc._away_recap_shortcut(ASK_AWAY))
+
+    def _said(self) -> str:
+        return " ".join(str(m.get("content")) for m in self.history
+                        if m.get("role") == "assistant")
+
+    def test_a_browser_line_is_recorded_once_as_at_v3032(self):
+        e = self._e(BROWSER_SPOKEN, "browser", 60)
+        e["history_text"] = BROWSER_HIST
+        self._write([e])
+        self._ask()
+        self.assertEqual(self._said().count("example.test/flight"), 1)
+        self.assertIn(BROWSER_SPOKEN, self.history[-1]["content"])
+        self.assertEqual(self.history[-2], {"role": "user", "content": ASK_AWAY})
+
+    def test_a_job_report_is_recorded_once(self):
+        self._queue_job_report()
+        self._ask()
+        self.assertEqual(self._said().count(self.mod.HISTORY_LINE), 1)
+        self.assertIn(self.mod.HISTORY_LINE, self.history[-1]["content"])
+        self.assertEqual(_job_text_in(self.history), [])
+
+
+class KeepWholeAgentJobTests(unittest.TestCase):
+    """R4-12: "agent_job" in KEEP_WHOLE_SOURCES keeps a stale job report out
+    of the recap on its own, even with no history_text on the line."""
+
+    def test_a_stale_job_line_without_history_text_is_not_folded(self):
+        from core import owner_presence as op
+        now = time.time()
+        items = [{"ts": now - 3600, "message": STALE_REPORT, "source": "agent_job:j1"},
+                 {"ts": now - 3600, "message": "The washer finished, sir.", "source": "washer"}]
+        out, _dropped, folded = op.plan_return_drain(items, now=now, stale_s=600)
+        self.assertEqual([f["source"] for f in folded], ["washer"])
+        self.assertIn(items[0], out)
 
 
 if __name__ == "__main__":

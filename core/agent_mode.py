@@ -345,13 +345,20 @@ def _num(name: str, default: float, lo: float, hi: float) -> float:
 
 
 def limits() -> dict:
+    daily_usd = _num("AGENT_DAILY_USD", 12.0, 0.0, 500.0)
+    budget = _num("AGENT_MAX_BUDGET_USD", 3.0, 0.1, 50.0)
+    if daily_usd > 0 and budget > daily_usd:
+        # Round 4: a per-job brake above the daily cap could never be
+        # reserved, so no job could ever start ("I've used today's agent
+        # budget" with nothing spent). One job may spend the whole day's cap.
+        budget = daily_usd
     return {
         "max_turns": int(_num("AGENT_MAX_TURNS", 25, 1, 100)),
-        "max_budget_usd": _num("AGENT_MAX_BUDGET_USD", 3.0, 0.1, 50.0),
+        "max_budget_usd": budget,
         "timeout_s": _num("AGENT_TIMEOUT_S", 600.0, 10.0, 3600.0),
         "max_concurrent": int(_num("AGENT_MAX_CONCURRENT", 2, 1, 4)),
         "daily_jobs": int(_num("AGENT_DAILY_JOBS", 8, 0, 100)),
-        "daily_usd": _num("AGENT_DAILY_USD", 12.0, 0.0, 500.0),
+        "daily_usd": daily_usd,
     }
 
 
@@ -730,10 +737,42 @@ MAX_TASK_WORDS = 40
 _TASK_SENT_END_RE = re.compile(r"[.!?…]+[\"”’')\]]*\s+")
 # A "." after these is an abbreviation, not a sentence end ("Nvidia vs.
 # AMD", "e.g. the", "Dr. Smith"); so is one after a single letter ("U.S.").
-_ABBREV = frozenset({"vs", "e.g", "i.e", "eg", "ie", "etc", "dr", "mr", "mrs",
-                     "ms", "st", "approx", "no", "inc", "ltd", "jr", "sr", "co",
-                     "ft", "mt", "fig", "est", "dept"})
+_ABBREV = frozenset({"vs", "e.g", "i.e", "eg", "ie", "dr", "mr", "mrs",
+                     "ms", "st", "approx", "no", "mt", "fig", "prof"})
+# Round 4: these may also END a sentence ("prices in the U.K. Then buy",
+# "the top 5. Also delete", "plan B. Then", "apples etc. Then"): the "." ends
+# it only when the next word starts with a capital (and is not itself an
+# abbreviation or an initial: "the U.S. Ph.D. programs", "J. K. Rowling").
+_ABBREV_OR_END = frozenset({"etc", "inc", "ltd", "jr", "sr", "co", "ft", "est",
+                            "dept", "ph.d", "phd", "a.m", "p.m", "jan", "feb",
+                            "mar", "apr", "jun", "jul", "aug", "sep", "sept",
+                            "oct", "nov", "dec"})
 TRIMMED_LINE = " I sent it only your first sentence."
+
+
+def _dot_ends_sentence(before: str, after: str) -> bool:
+    """Does the "." closing ``before`` end the sentence, given the words
+    ``after`` it? Never raises."""
+    prev = re.findall(r"[\w.]+$", before)
+    w = prev[0].lower().rstrip(".") if prev else ""
+    if w in _ABBREV:
+        return False
+    short = (w in _ABBREV_OR_END or len(w.replace(".", "")) <= 1
+             or bool(re.fullmatch(r"(?:\w\.)+\w", w)))
+    if not short:
+        return True
+    if len(w) == 1 and re.search(r"(?:^|\s)\w\.\s+\w$", before):
+        return False          # an initial after an initial: "J. K. Rowling"
+    nxt = (after.split() or [""])[0]
+    if not nxt[:1].isupper():
+        return False          # "Ph.D. programs", "U.S. market", "Jan. 5"
+    core = nxt.rstrip(".,;:!?").lower()
+    if (nxt.rstrip(",;:!?").endswith(".")
+            and (core in _ABBREV or core in _ABBREV_OR_END
+                 or len(core.replace(".", "")) <= 1
+                 or re.fullmatch(r"(?:\w\.)+\w", core))):
+        return False          # "U.S. Ph.D.", "J. K. Rowling"
+    return True
 
 
 def _first_sentence(task: str) -> tuple:
@@ -743,11 +782,9 @@ def _first_sentence(task: str) -> tuple:
         s = str(task or "")
         for m in _TASK_SENT_END_RE.finditer(s):
             punct = m.group(0).strip()
-            if punct.startswith("."):
-                prev = re.findall(r"[\w.]+$", s[:m.start()])
-                w = prev[0].lower().rstrip(".") if prev else ""
-                if w in _ABBREV or len(w.replace(".", "")) <= 1 or re.fullmatch(r"(?:\w\.)+\w", w):
-                    continue
+            if (punct.startswith(".")
+                    and not _dot_ends_sentence(s[:m.start()], s[m.end():])):
+                continue
             s = s[:m.start()]
             break
         words = s.split()
@@ -803,6 +840,32 @@ def explicit_request_ex(text) -> Optional[tuple]:
         return template, task, cut
     except Exception:
         return None
+
+
+def cut_too_short(text) -> bool:
+    """True when ``text`` is an addressed hand-off that explicit_request_ex
+    refused ONLY because his first sentence left fewer than MIN_TASK_WORDS
+    words ("Jarvis, have Claude research GPUs. Then compare the prices"):
+    the skill then says how to ask instead of passing the line to the brain,
+    which cannot start a job (round 4). Never raises."""
+    try:
+        if explicit_request_ex(text) is not None:
+            return False
+        body = _addressed_body(text)
+        if not body:
+            return False
+        m, plain = _match_body(body, bool(_cfg("AGENT_PLAIN_PHRASES", False)))
+        if not m:
+            return False
+        task, cut = _first_sentence(m.group("task"))
+        task = task.strip(" .?!,:;-…")
+        whole = m.group("task").strip(" .?!,:;-…")
+        if plain and (_PLAIN_SKIP_RE.match(task) or _PLAIN_SKIP_RE.match(whole)):
+            return False
+        return (cut > 0 and len(task.split()) < MIN_TASK_WORDS
+                and len(whole.split()) >= MIN_TASK_WORDS)
+    except Exception:
+        return False
 
 
 def explicit_request(text) -> Optional[tuple]:
@@ -968,16 +1031,99 @@ _CONFUSABLE = str.maketrans({
 _TERMINAL_SHAPE_RE = re.compile(r"^\s*failed\s*\(\s*final\s*\)\s*:?\s*", re.I)
 
 
-def _plain_chars(s: str) -> str:
-    """ASCII-only text: NFKC (full-width brackets become brackets), look-alikes
-    and quote shapes mapped, accents dropped, line breaks made sentence
-    breaks, every other non-ASCII or invisible character removed."""
+# Round 4: the characters that carry meaning are SAID before the ASCII filter,
+# so "-5 °C", "2½ hours", "3×10⁸", "≤ 2 pages" and "€40" keep their sense
+# (they became "5 C", "212 hours", "3108", "2 pages" and "40").
+_CURRENCY_WORDS = {"€": "euros", "£": "pounds", "¥": "yen", "₹": "rupees",
+                   "₩": "won", "₽": "rubles", "¢": "cents", "₿": "bitcoin",
+                   "₺": "lira", "₪": "shekels", "₫": "dong", "₱": "pesos"}
+_CURRENCY_CLASS = "[" + "".join(_CURRENCY_WORDS) + "]"
+_NUM = r"\d[\d,]*(?:\.\d+)?"
+_CURRENCY_BEFORE_RE = re.compile("(" + _CURRENCY_CLASS + r")\s?(" + _NUM + ")")
+_CURRENCY_AFTER_RE = re.compile("(" + _NUM + r")\s?(" + _CURRENCY_CLASS + ")")
+_FRACTION_WORDS = {"½": ("half", "a half"), "¼": ("a quarter", "a quarter"),
+                   "¾": ("three quarters", "three quarters"),
+                   "⅓": ("a third", "a third"), "⅔": ("two thirds", "two thirds")}
+_SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺", "0123456789-+")
+_POWER_RE = re.compile(r"(\d)\s?([⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁺]+)")
+_SQUARED_RE = re.compile(r"([A-Za-z])([²³])(?![⁰¹²³⁴⁵⁶⁷⁸⁹])")
+_SPOKEN_SYMBOLS = str.maketrans({
+    "\u2212": "-", "\u2012": "-", "\u2010": "-", "\u2011": "-", "\u2044": "/",
+    "≤": " at most ", "≥": " at least ", "≠": " not equal to ", "≈": " about ",
+    "±": " plus or minus ", "×": " times ", "÷": " divided by ", "°": " degrees ",
+    "‰": " per mille", "→": " to ",
+})
+_MICRO_RE = re.compile("(\\d)\\s?[\u00b5\u03bc](?=[A-Za-z])")
+# Latin letters that do not decompose under NFKD (they would be dropped).
+_LATIN_EXTRA = str.maketrans({
+    "ø": "o", "Ø": "O", "ł": "l", "Ł": "L", "ß": "ss", "æ": "ae", "Æ": "AE",
+    "œ": "oe", "Œ": "OE", "đ": "d", "Đ": "D", "þ": "th", "Þ": "Th",
+    "ð": "d", "Ð": "D", "ı": "i", "ħ": "h", "Ħ": "H", "ŋ": "ng",
+})
+_OTHER_SCRIPT = "a name in another script"
+_LETTER_RUN_RE = re.compile(r"[^\W\d_]+")
+_OTHER_SCRIPT_RUNS_RE = re.compile(
+    re.escape(_OTHER_SCRIPT) + r"(?:[\s,]+" + re.escape(_OTHER_SCRIPT) + r")+")
+
+
+def _say_symbols(s: str) -> str:
+    """Currency, fractions, powers, degrees, minus and comparison signs as
+    words (before NFKC, which turns "½" into "1/2" glued to its number)."""
+    s = _CURRENCY_BEFORE_RE.sub(lambda m: f"{m.group(2)} {_CURRENCY_WORDS[m.group(1)]}", s)
+    s = _CURRENCY_AFTER_RE.sub(lambda m: f"{m.group(1)} {_CURRENCY_WORDS[m.group(2)]}", s)
+    for sym, word in _CURRENCY_WORDS.items():
+        s = s.replace(sym, f" {word} ")
+    for frac, (alone, after_num) in _FRACTION_WORDS.items():
+        s = re.sub(r"(\d)\s?" + frac, r"\1 and " + after_num, s)
+        s = s.replace(frac, alone)
+    s = _POWER_RE.sub(lambda m: f"{m.group(1)} to the power of "
+                      + m.group(2).translate(_SUPERSCRIPTS).replace("-", "minus "), s)
+    s = _SQUARED_RE.sub(lambda m: m.group(1) + (" squared" if m.group(2) == "²" else " cubed"), s)
+    s = _MICRO_RE.sub(lambda m: m.group(1) + " micro", s).translate(_SPOKEN_SYMBOLS)
+    # a vulgar fraction NFKC writes as "1/8" right after a whole number
     import unicodedata
-    s = unicodedata.normalize("NFKC", s).translate(_CONFUSABLE)
+    return re.sub("(\\d)([\u2150-\u215e\u2189])",
+                  lambda m: m.group(1) + " and " + unicodedata.normalize("NFKC", m.group(2)), s)
+
+
+def _is_plain_ascii(s: str) -> bool:
+    return all(" " < c <= "~" for c in s)
+
+
+def _latin_or_mapped(run: str) -> str:
+    """One run of letters: Latin (accents and ø/ß/æ ... kept as ASCII), a
+    look-alike spelling (Cyrillic / Greek letters that ALL map: "Ѕhall",
+    "І") mapped to ASCII so the offer filter meets it, or anything else (a
+    real word in another script: "Москва", "北京", "서울") one placeholder,
+    never a half-mapped fake word or a silent gap."""
+    import unicodedata
+    plain = "".join(ch for ch in unicodedata.normalize(
+        "NFKD", run.translate(_LATIN_EXTRA)) if not unicodedata.combining(ch))
+    if _is_plain_ascii(plain):
+        return run
+    mapped = "".join(ch for ch in unicodedata.normalize(
+        "NFKD", run.translate(_CONFUSABLE).translate(_LATIN_EXTRA))
+        if not unicodedata.combining(ch))
+    if _is_plain_ascii(mapped):
+        return mapped
+    return f" {_OTHER_SCRIPT} "
+
+
+def _plain_chars(s: str) -> str:
+    """ASCII-only text: meaningful symbols said as words (_say_symbols), NFKC
+    (full-width brackets become brackets), look-alikes and quote shapes
+    mapped, a word in another script named (never garbled), accents
+    dropped, line breaks made sentence breaks, every other non-ASCII or
+    invisible character removed."""
+    import unicodedata
+    s = unicodedata.normalize("NFKC", _say_symbols(s)).replace("\u2044", "/")
+    s = _LETTER_RUN_RE.sub(lambda m: _latin_or_mapped(m.group(0)), s)
+    s = s.translate(_CONFUSABLE).translate(_LATIN_EXTRA)
     s = "".join(ch for ch in unicodedata.normalize("NFKD", s)
                 if not unicodedata.combining(ch))
     s = re.sub(r"(?<![.!?\s])[ \t]*[\r\n]+\s*", ". ", s)
-    return "".join(ch for ch in s if (" " <= ch <= "~") or ch in "\r\n\t")
+    s = "".join(ch for ch in s if (" " <= ch <= "~") or ch in "\r\n\t")
+    return _OTHER_SCRIPT_RUNS_RE.sub(_OTHER_SCRIPT, s)
 
 
 def clean_spoken(text, max_sentences: int = 3) -> str:
@@ -1441,6 +1587,10 @@ class Job:
     step: int = 0
     last_tool: str = ""
     pid: Optional[int] = None
+    # Round 4: True once run_claude has returned: its process is gone and
+    # its PID may already belong to another program, so no stop path may
+    # kill by that PID any more.
+    proc_gone: bool = False
     outcome: Optional[Outcome] = None
     proposals: list = field(default_factory=list)
     cancel: threading.Event = field(default_factory=threading.Event, repr=False)
@@ -1547,22 +1697,51 @@ class JobManager:
             process."""
         raw: dict = {}
         ok = True
+        bad_content = False
+        rewrite = False
+        today = _today()
         try:
             with open(self._state_path(), encoding="utf-8") as f:
                 raw = json.load(f)
             if not isinstance(raw, dict):
-                raw, ok = {}, False
+                raw, ok, bad_content = {}, False, True
         except FileNotFoundError:
             raw = {}
+        except (ValueError, UnicodeDecodeError):
+            raw, ok, bad_content = {}, False, True
         except Exception:
             raw, ok = {}, False
-        today = _today()
+        if bad_content:
+            # Round 4: a meter that reads but does not parse (empty, cut
+            # short) is moved aside ONCE and replaced by a "lost" marker for
+            # today: still fail closed today (today's spend is unknown), and
+            # tomorrow starts a fresh meter on its own instead of refusing
+            # every day until someone edits the file.
+            raw = self._quarantine_meter(today)
+        if raw.get("meter_lost") and str(raw.get("day") or "") == today:
+            ok = False
         day = str(raw.get("day") or "")
         if day and day > today:
-            if not getattr(self, "_clock_warned", False):
-                self._clock_warned = True
-                self._log_line("the clock is behind the agent meter's day; keeping its counts")
-            st = dict(raw)
+            try:
+                ahead = (_dt.date.fromisoformat(day) - _dt.date.fromisoformat(today)).days
+            except (TypeError, ValueError):
+                ahead = 10 ** 6
+            if ahead <= 1:
+                # A clock set back a little (time zone, DST, a fix): keep
+                # the counts.
+                if not getattr(self, "_clock_warned", False):
+                    self._clock_warned = True
+                    self._log_line("the clock is behind the agent meter's day; keeping its counts")
+                st = dict(raw)
+            else:
+                # Round 4: a day further ahead is a clock that jumped forward
+                # and came back. Its counts are a floor for TODAY only, so
+                # the caps are not frozen until that date comes round.
+                self._log_line(f"the agent meter's day {day[:10]!r} is {ahead if ahead < 10 ** 6 else 'far'}"
+                               " days ahead of the clock; its counts apply to today only")
+                st = dict(raw)
+                st["day"] = today
+                rewrite = True
         elif day != today:
             st = {"day": today, "jobs": 0, "usd": 0.0, "reserved": {},
                   "paused_until": raw.get("paused_until", 0),
@@ -1579,11 +1758,38 @@ class JobManager:
                 except (TypeError, ValueError):
                     pass
             st["jobs"] = int(st.get("jobs") or 0)
+            if file_st.get("meter_lost"):
+                st["meter_lost"] = True
         if not isinstance(st.get("reserved"), dict):
             st["reserved"] = {}
         st.setdefault("jobs", 0)
         st.setdefault("usd", 0.0)
+        if rewrite:
+            self._save_state(st)       # the far-ahead day is not kept on disk
         return st, ok
+
+    def _quarantine_meter(self, today: str) -> dict:
+        """Move an unparsable meter file aside and write today's "lost"
+        marker in its place; the marker (or {} when the move failed).
+        Logs the full paths and the way out. Never raises."""
+        path = self._state_path()
+        bad = path + ".bad-" + time.strftime("%Y%m%d-%H%M%S")
+        try:
+            os.replace(path, bad)
+        except Exception as e:
+            self._log_line(f"the agent meter file {path} could not be read and could not be "
+                           f"moved aside ({type(e).__name__}); no job starts until it is "
+                           "fixed or deleted (deleting it restarts today's counts at zero)")
+            return {}
+        marker = {"day": today, "jobs": 0, "usd": 0.0, "reserved": {}, "meter_lost": True}
+        try:
+            _write_json(path, marker)
+        except Exception as e:
+            self._log_line(f"the lost-meter marker was not saved ({type(e).__name__})")
+        self._log_line(f"the agent meter file {path} could not be read; it is now {bad}. "
+                       "No job starts today (today's spend is unknown); tomorrow starts a "
+                       f"fresh meter. To start jobs today anyway, delete {path}.")
+        return marker
 
     def _save_state(self, st: dict) -> bool:
         """Write the meter; True when it reached the disk. The in-memory
@@ -1672,7 +1878,12 @@ class JobManager:
                                "Ask me what I'm working on, or cancel one."), ""
             st, readable = self._load_state()
             if not readable:
-                self._log_line("job refused: the agent meter file could not be read")
+                self._log_line("job refused: the agent meter file "
+                               f"{self._state_path()} could not be read"
+                               + (" (moved aside today; tomorrow starts a fresh meter, "
+                                  "or delete it to start today)" if st.get("meter_lost")
+                                  else " (fix or delete it; deleting restarts today's "
+                                       "counts at zero)"))
                 return False, ("I can't read my agent job meter, sir, so I won't start a "
                                "job. The details are in the agent log."), ""
             if float(st.get("paused_until") or 0) > now:
@@ -1688,6 +1899,8 @@ class JobManager:
             # cap: jobs running at once can no longer overshoot it, and a job
             # that outlives JARVIS (or a crash) stays charged in full.
             budget = max(0.0, float(lim["max_budget_usd"]))
+            if lim["daily_usd"] > 0:
+                budget = min(budget, float(lim["daily_usd"]))   # as limits() clamps it
             committed = float(st.get("usd") or 0)
             if lim["daily_usd"] > 0 and (committed >= lim["daily_usd"]
                                          or committed + budget > lim["daily_usd"] + 1e-9):
@@ -1833,6 +2046,7 @@ class JobManager:
                 run = runner(argv, env=env, cwd=folder, on_line=_on_line,
                              timeout_s=lim["timeout_s"], cancel_event=job.cancel,
                              on_start=lambda pid: setattr(job, "pid", pid), **kw)
+                job.proc_gone = True
             finally:
                 log_f.close()
             job._tools_used = list(st.tools_used)  # type: ignore[attr-defined]
@@ -2026,7 +2240,8 @@ class JobManager:
             what = p["name"].replace("_", " ")
             web = " (from web content)" if p["from_web"] else ""
             held = "" if p.get("voice_ok") else ", yours to do yourself"
-            again = ", offered already" if p.get("status") == "offered" else ""
+            again = (", offered already (if you said yes then, it ran)"
+                     if p.get("status") == "offered" else "")
             bits.append(f"{i}: {what}{web}{held}{again}")
         tail = (" Say 'Jarvis, approve proposal' and its number to hear it in full."
                 if any(p.get("voice_ok") for _i, p in listed)
@@ -2066,8 +2281,14 @@ class JobManager:
         queue_confirm(p["name"], args)
         p["status"] = "offered"
         web = ", from web content," if p.get("from_web") else ""
+        # Round 4: nothing tells this manager whether the earlier yes ran it
+        # (the spoken-yes runner is JARVIS's own), so a second offer says it
+        # may have run already: a duplicate reminder is his choice, not a
+        # surprise.
+        ran = (" If you said yes to it before, it already ran once." if again else "")
         return (f"Proposal {n}{again}{web}: {what}" + (f" with {args}" if args else "")
-                + ". Say yes to run it, sir.")
+                + "." + ran + (" Say yes to run it again, sir." if again
+                                 else " Say yes to run it, sir."))
 
     def stop_all(self) -> int:
         """JARVIS is exiting: stop every running job's OWN process tree (its
@@ -2090,12 +2311,43 @@ class JobManager:
                 from core.agent_runner import default_kill_tree as kill
             for j in running:
                 j.cancel.set()
-                if j.pid:
+                if j.pid and not j.proc_gone:
                     try:
                         kill(int(j.pid), True)
                         n += 1
                     except Exception:
                         pass
+        except Exception:
+            pass
+        return n
+
+    def stop_all_now(self) -> int:
+        """_hard_exit's stop (round 4): it must not wait. No lock (a job
+        thread may hold it during a meter write) and no taskkill.exe start
+        (~0.7 s a job): every job tree goes by its own Job Object
+        (agent_runner.terminate_all_jobs, lock-free). Only when fewer Job
+        Objects were stopped than jobs still have a live process (no Job
+        Object on this system) is each recorded PID force-killed, as
+        stop_all does. Returns the number of jobs stopped. Never raises."""
+        n = 0
+        try:
+            running = [j for j in list(self.jobs.values())
+                       if j.status in ("queued", "running")]
+            for j in running:
+                j.cancel.set()
+            live = [j for j in running if j.pid and not j.proc_gone]
+            from core import agent_runner as _ar
+            n = _ar.terminate_all_jobs()
+            if n >= len(live):
+                return n
+            kill = self._kill_tree or _ar.default_kill_tree
+            n = 0
+            for j in live:
+                try:
+                    kill(int(j.pid), True)
+                    n += 1
+                except Exception:
+                    pass
         except Exception:
             pass
         return n

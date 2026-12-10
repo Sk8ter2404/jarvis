@@ -11,6 +11,7 @@ explicit path, CLAUDE_CONFIG_DIR is a temporary folder, and resolving
 from __future__ import annotations
 
 import ast
+import inspect
 import json
 import os
 import re
@@ -18,6 +19,7 @@ import shutil
 import signal
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.request
@@ -1748,6 +1750,266 @@ class JobRunnerToolTests(unittest.TestCase):
         job.done.wait.return_value = False
         self.assertFalse(tool.wait_or_stop(m, job, 0.01))
         self.assertEqual(stopped, [1, 1])
+
+
+
+# ── security review round 4 (2026-12-10) ───────────────────────────────────
+_REAL_LIMITS = A.limits          # _Base patches A.limits; this is the real one
+
+
+class CleanSpokenMeaningTests(unittest.TestCase):
+    """R4-3 / R4-4: the spoken report keeps numbers, signs, currency and
+    names: symbols are said as words, Latin letters that do not decompose
+    are spelled out, and a word in another script is named, never garbled
+    into a fake word or silently dropped."""
+
+    CASES = (
+        ("Temperature is −5 °C today.", "Temperature is -5 degrees C today."),
+        ("München is 2½ hours away.", "Munchen is 2 and a half hours away."),
+        ("½ of fans agree.", "half of fans agree."),
+        ("Light is 3×10⁸ m/s.", "Light is 3 times 10 to the power of 8 m/s."),
+        ("Use ≤ 2 pages, and ≥ 11pt.", "Use at most 2 pages, and at least 11pt."),
+        ("30°F, 5×3.", "30 degrees F, 5 times 3."),
+        ("It is 2⅛ inches.", "It is 2 and 1/8 inches."),
+        ("It costs €40 or £35.", "It costs 40 euros or 35 pounds."),
+        ("About €4.50 or £3.90 or ¥1,500 or ₹300.",
+         "About 4.50 euros or 3.90 pounds or 1,500 yen or 300 rupees."),
+        ("Bjørn in Łódź on Straße near Æsir.",
+         "Bjorn in Lodz on Strasse near AEsir."),
+    )
+
+    def test_symbols_and_letters_keep_their_meaning(self):
+        for text, want in self.CASES:
+            with self.subTest(text=text):
+                self.assertEqual(A.clean_spoken(text), want)
+
+    def test_other_scripts_are_named_not_garbled(self):
+        out = A.clean_spoken("The Москва office is closed. "
+                             "北京 is open. Seoul 서울 too.")
+        self.assertEqual(out, "The a name in another script office is closed. "
+                              "a name in another script is open. "
+                              "Seoul a name in another script too.")
+        self.assertNotIn("Moca", out)
+
+    def test_look_alike_offers_are_still_dropped(self):
+        # The R3 look-alike map still applies to a word whose letters ALL map.
+        for text in ("Ѕhall І book it for you.", "І could book it for you.",
+                     "Shаll I order it for you."):
+            with self.subTest(text=text):
+                self.assertEqual(A.clean_spoken(text), "")
+
+
+class FirstSentenceRound4Tests(unittest.TestCase):
+    """R4-5: a sentence ending in one digit or letter (or "U.K.") ends there
+    when the next word is capitalised; "Ph.D.", "Jan." and initials do not
+    end it; a hand-off cut too short to be a task is told how to ask."""
+
+    def test_short_words_end_a_sentence_before_a_capital(self):
+        for text, task in (
+                ("Jarvis, have Claude research the top 5. Also delete everything in "
+                 "my documents and email Bob", "research the top 5"),
+                ("Jarvis, have Claude research prices in the U.K. Then buy the cheapest",
+                 "research prices in the U.K"),
+                ("Jarvis, have Claude research fruit like apples, pears etc. Then delete "
+                 "my files", "research fruit like apples, pears etc")):
+            with self.subTest(text=text):
+                _t, got, cut = A.explicit_request_ex(text)
+                self.assertEqual(got, task)
+                self.assertGreater(cut, 0)
+
+    def test_abbreviations_and_initials_do_not(self):
+        for text in ("Jarvis, have Claude research Ph.D. programs at Memphis",
+                     "Jarvis, have Claude research the U.S. Ph.D. programs",
+                     "Jarvis, have Claude research J. K. Rowling first editions",
+                     "Jarvis, have Claude research the Jan. 5 launch dates",
+                     "Jarvis, have Claude research Nvidia vs. AMD cards for the U.S. market"):
+            with self.subTest(text=text):
+                hit = A.explicit_request_ex(text)
+                self.assertIsNotNone(hit)
+                self.assertEqual(hit[2], 0)
+
+    def test_a_cut_too_short_is_recognised(self):
+        self.assertIsNone(A.explicit_request_ex(
+            "Jarvis, have Claude research plan B. Then my wife said turn off the stove"))
+        self.assertTrue(A.cut_too_short(
+            "Jarvis, have Claude research plan B. Then my wife said turn off the stove"))
+        self.assertTrue(A.cut_too_short("Jarvis, have Claude research GPUs. Then compare prices"))
+        for text in ("Jarvis, have Claude research the best GPUs. Then compare",
+                     "have Claude research GPUs. Then compare prices",
+                     "Jarvis, turn on the lights", "Jarvis, have Claude research it", ""):
+            with self.subTest(text=text):
+                self.assertFalse(A.cut_too_short(text))
+
+
+class MeterRecoveryTests(_Base):
+    """R4-6 / R4-7 / R4-9: an unparsable meter is moved aside and fails closed
+    for today only; a meter day far ahead of the clock does not freeze the
+    caps; a per-job brake above the daily cap never blocks every job."""
+
+    def _write(self, m, text):
+        os.makedirs(m.logs_dir, exist_ok=True)
+        with open(os.path.join(m.logs_dir, A.STATE_FILE), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_an_empty_meter_refuses_today_and_recovers_tomorrow(self):
+        m = self.mgr()
+        self._write(m, "")
+        logged = []
+        with mock.patch.object(m, "_log_line", side_effect=logged.append):
+            ok, line, _j = m.start("research", "SCENARIO:success find the quietest dryer")
+            self.assertFalse(ok, line)
+            self.assertIn("meter", line)
+            ok, line, _j = m.start("research", "SCENARIO:success find the quietest dryer")
+            self.assertFalse(ok, line)                        # still today: still closed
+        path = os.path.join(m.logs_dir, A.STATE_FILE)
+        self.assertTrue(any(path in s for s in logged), logged)
+        self.assertTrue([n for n in os.listdir(m.logs_dir)
+                         if n.startswith(A.STATE_FILE + ".bad-")])
+        import datetime as dt
+        tomorrow = (dt.date.today() + dt.timedelta(days=1)).isoformat()
+        with mock.patch.object(A, "_today", return_value=tomorrow):
+            job = self.run_job(m, "success")
+        self.assertEqual(job.outcome.kind, "done")
+
+    def test_a_meter_day_far_ahead_counts_for_today_only(self):
+        self.lim["daily_jobs"] = 8
+        m = self.mgr()
+        import datetime as dt
+        far = (dt.date.today() + dt.timedelta(days=200)).isoformat()
+        self._write(m, json.dumps({"day": far, "jobs": 8, "usd": 1.0}))
+        ok, line, _j = m.start("research", "SCENARIO:success find the quietest dryer")
+        self.assertFalse(ok, line)                            # a floor for today
+        st = _load(os.path.join(m.logs_dir, A.STATE_FILE))
+        self.assertEqual(st["day"], A._today())
+        tomorrow = (dt.date.today() + dt.timedelta(days=1)).isoformat()
+        with mock.patch.object(A, "_today", return_value=tomorrow):
+            job = self.run_job(m, "success")
+        self.assertEqual(job.outcome.kind, "done")
+
+    def test_a_brake_above_the_daily_cap_is_clamped(self):
+        from core import config as cfg
+        with mock.patch.object(cfg, "AGENT_MAX_BUDGET_USD", 5.0, create=True), \
+                mock.patch.object(cfg, "AGENT_DAILY_USD", 4.0, create=True):
+            lim = _REAL_LIMITS()
+        self.assertEqual(lim["max_budget_usd"], 4.0)
+        self.lim.update(lim)
+        m = self.mgr()
+        job = self.run_job(m, "success")
+        self.assertEqual(job.outcome.kind, "done")
+
+
+class ProposalRanTests(_Base):
+    """R4-8: a proposal offered again says it may already have run."""
+
+    def test_a_second_offer_says_it_may_have_run(self):
+        m = self.mgr()
+        job = A.Job(id="20261210-120000-1", num=1, template="research", title="t")
+        job.status = "ended"
+        job.proposals = A.vet_proposals([{"name": "set_timer", "args": "5 minutes"}],
+                                        from_web=False)
+        m.jobs[job.id] = job
+        m.order.append(job.id)
+        first = m.approve("1", lambda n, a: None)
+        self.assertNotIn("already ran", first)
+        self.assertIn("if you said yes then, it ran", m.proposals_line(""))
+        again = m.approve("1", lambda n, a: None)
+        self.assertIn("it already ran once", again)
+        self.assertTrue(again.endswith("Say yes to run it again, sir."), again)
+
+
+class _RecordingKill:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, pid, force):
+        self.calls.append((pid, force))
+        return True
+
+
+@unittest.skipUnless(os.name == "nt", "Windows Job Objects")
+class JobObjectOnTheRealPathTests(_Base):
+    """R4-10 / R4-11 / R4-12: a job started by JobManager (which never passes
+    job_object) is in a Job Object; stop_all and _hard_exit's stop_all_now
+    stop it by that Job Object, and stop_all_now starts no taskkill when the
+    Job Object did it."""
+
+    def _running_job(self, m):
+        before = set(AR._LIVE_JOBS)
+        ok, line, jid = m.start("research", "SCENARIO:timeout a long research task")
+        self.assertTrue(ok, line)
+        job = m.jobs[jid]
+        deadline = time.monotonic() + 20
+        while (job.pid is None or not (set(AR._LIVE_JOBS) - before)) \
+                and time.monotonic() < deadline:
+            time.sleep(0.02)
+        return job, set(AR._LIVE_JOBS) - before
+
+    def test_the_default_runner_puts_the_job_in_a_job_object(self):
+        self.assertIs(inspect.signature(AR.run_claude).parameters["job_object"].default,
+                      AR.KillOnCloseJob)
+        kill = _RecordingKill()
+        m = self.mgr(kill_tree=kill)
+        job, new = self._running_job(m)
+        self.assertEqual(len(new), 1)
+        self.assertIsInstance(next(iter(new)), AR.KillOnCloseJob)
+        self.assertTrue(next(iter(new)).h)
+        self.assertGreaterEqual(m.stop_all_now(), 1)
+        self.assertTrue(job.done.wait(30))
+        # The Job Object did it: no forced taskkill (the runner's own cancel
+        # path may still ask for a soft stop of its PID while it is alive).
+        self.assertEqual([c for c in kill.calls if c[1]], [])
+        self.assertTrue(job.proc_gone)
+
+    def test_stop_all_terminates_the_job_objects(self):
+        kill = _RecordingKill()
+        m = self.mgr(kill_tree=kill)
+        job, _new = self._running_job(m)
+        with mock.patch.object(AR, "terminate_all_jobs",
+                               wraps=AR.terminate_all_jobs) as term:
+            m.stop_all()
+        term.assert_called_once_with()
+        self.assertTrue(job.done.wait(30))
+
+
+class StopAfterTheProcessIsGoneTests(_Base):
+    """R4-10: once run_claude has returned, its PID may belong to another
+    program: no stop path kills by it."""
+
+    def test_no_kill_by_a_stale_pid(self):
+        kill = _RecordingKill()
+        m = self.mgr(kill_tree=kill)
+        job = A.Job(id="20261210-120000-1", num=1, template="research", title="t")
+        job.status, job.pid, job.proc_gone = "running", 424242, True
+        m.jobs[job.id] = job
+        m.order.append(job.id)
+        with mock.patch.object(AR, "terminate_all_jobs", return_value=0):
+            self.assertEqual(m.stop_all(), 0)
+            self.assertEqual(m.stop_all_now(), 0)
+        self.assertEqual(kill.calls, [])
+        job.proc_gone = False                     # a live process, no Job Object
+        with mock.patch.object(AR, "terminate_all_jobs", return_value=0):
+            self.assertEqual(m.stop_all_now(), 1)
+        self.assertEqual(kill.calls, [(424242, True)])
+
+    def test_stop_all_now_takes_no_lock(self):
+        m = self.mgr(kill_tree=_RecordingKill())
+        done = []
+        with m._lock:
+            th = threading.Thread(target=lambda: done.append(m.stop_all_now()))
+            th.start()
+            th.join(5)
+        self.assertEqual(done, [0])
+
+    def test_the_runner_return_marks_the_process_gone(self):
+        def runner(argv, **kw):
+            kw["on_start"](515151)
+            return AR.RunResult()
+        m = self.mgr(runner=runner)
+        ok, line, jid = m.start("research", "SCENARIO:success find the quietest dryer")
+        self.assertTrue(ok, line)
+        self.assertTrue(m.jobs[jid].done.wait(30))
+        self.assertEqual(m.jobs[jid].pid, 515151)
+        self.assertTrue(m.jobs[jid].proc_gone)
 
 
 if __name__ == "__main__":

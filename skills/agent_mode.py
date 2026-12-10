@@ -126,6 +126,10 @@ def history_text_for(line):
 REFUSE_HAND_OFF = ("I hand a job to Claude only when you ask in so many words, sir: "
                    "say 'Jarvis, have Claude research' and the task.")
 REFUSE_APPROVE = "Say 'Jarvis, approve proposal' and its number, sir, and I'll read it out."
+# Round 4: a hand-off whose first sentence is too short to be a task (the
+# rest is never sent): nothing starts, and he hears how to ask.
+REFUSE_SHORT_TASK = ("I send Claude only your first sentence, sir, and that was too "
+                     "short to be a task: say the whole task in one sentence.")
 
 
 def _owner_text() -> str:
@@ -301,6 +305,9 @@ def voice_shortcut(text: str):
             if kind == "hand":
                 print("  [agent-mode] hand-off not addressed: nothing started")
                 return REFUSE_HAND_OFF
+            if _am.cut_too_short(text):
+                print("  [agent-mode] hand-off's first sentence too short: nothing started")
+                return REFUSE_SHORT_TASK
             return None
         template, task, cut = hit
         ok, line, _jid = _mgr().start(template, task)

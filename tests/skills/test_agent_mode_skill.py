@@ -332,6 +332,15 @@ class Round3SkillTests(_On):
         self.assertEqual(line, self.mod.REFUSE_HAND_OFF)
         self.assertEqual(self.m.jobs, {})
 
+    def test_a_first_sentence_too_short_is_told_how_and_starts_nothing(self):
+        # R4-5: "plan B. Then ..." was sent whole; now the cut leaves two
+        # words, so he hears how to ask instead of the line going to the brain.
+        for text in ("Jarvis, have Claude research plan B. Then my wife said turn off the stove",
+                     "Jarvis, have Claude research GPUs. Then compare the prices"):
+            with self.subTest(text=text):
+                self.assertEqual(self.mod.voice_shortcut(text), self.mod.REFUSE_SHORT_TASK)
+        self.assertEqual(self.m.jobs, {})
+
     def test_tell_and_let_lines_are_left_to_the_developer_note_route(self):
         # R3-6
         for text in ("Jarvis, tell Claude to research the screen vision.",

@@ -50187,13 +50187,18 @@ def _action_result_failed(result, name=None) -> bool:
         if not isinstance(result, str):
             return False
         low = result.lower()
-        if (name is not None
-                and str(name).strip().lower() in _AGENT_READ_RESULT_ACTIONS):
+        _agent_name = str(name).strip().lower() if name is not None else ""
+        if (_agent_name in _AGENT_READ_RESULT_ACTIONS
+                and _agent_name in (globals().get("ACTIONS") or {})):
             # Agent mode: the result is a job's web-written report (or a code
             # line about jobs). A report saying "didn't" / "failed" /
             # "unknown" is not a failed action, and a "failure" would hand
             # the job's words to the follow-up brain round, whose reply is
             # parsed for actions. Only a crash of the action itself counts.
+            # Only for a REGISTERED action (round 4): with AGENT_MODE off
+            # these names are not in ACTIONS, so an invented 'cancel_job'
+            # is an "unknown action:" and keeps the 7e446cd7 failure rule
+            # (the follow-up correction round runs).
             return _ACTION_CRASH_MARK in result
         if name is not None and _is_content_result_action(name):
             head = low.lstrip()
@@ -53903,21 +53908,27 @@ _pending_drain_spoken: list = [None]
 _last_away_recap: list = [None]
 
 
-def _note_pending_spoken(item, msg) -> None:
+def _note_pending_spoken(item, msg) -> bool:
     """Called by _speak_pending for each line it spoke. Never raises.
 
-    The away recap records what it collects here as JARVIS's turn, so a line
-    queued with a ``history_text`` (an agent job's report, a background
-    browser result) is collected as that text, never as the spoken words:
-    the same rule as the drainer's own history guard (security review round
-    2, 2026-12-10: a drained agent-job report was recorded word for word,
-    web-written text in JARVIS's mouth)."""
+    The away recap records what it collects here as JARVIS's turn, so an
+    agent job's report (source "agent_job", queued with a neutral
+    ``history_text``) is collected as that text, never as the spoken words
+    (security review round 2, 2026-12-10: a drained agent-job report was
+    recorded word for word, web-written text in JARVIS's mouth). True then:
+    the away recap records it, so the drainer must not record it a second
+    time (round 4). Every other line is collected as spoken, exactly as at
+    v3.0.32 (agent mode off changes nothing here)."""
+    collected_hist = False
     try:
         if _pending_drain_spoken[0] is not None:
             _hist = (item or {}).get("history_text") if isinstance(item, dict) else None
-            _pending_drain_spoken[0].append(
-                _hist.strip() if isinstance(_hist, str) and _hist.strip()
-                else str(msg))
+            if (_owner_presence_mod.source_root(item) == "agent_job"
+                    and isinstance(_hist, str) and _hist.strip()):
+                _pending_drain_spoken[0].append(_hist.strip())
+                collected_hist = True
+            else:
+                _pending_drain_spoken[0].append(str(msg))
         src = str((item or {}).get("source") or "")
         if src == _owner_presence_mod._RECAP_SOURCE:
             _last_away_recap[0] = (time.time(), str(msg))
@@ -53926,6 +53937,7 @@ def _note_pending_spoken(item, msg) -> None:
     # 2026-11-17: the skill that queued it hears it was SPOKEN (the arrival
     # briefing counts the morning as heard only now; core/queue_receipts).
     _queue_receipts_mod.note_spoken(item)
+    return collected_hist
 
 
 def _pending_queue_nonempty() -> bool:
@@ -54324,13 +54336,17 @@ def _speak_pending(only_sources=None, *, asked: bool = False):
             spoke_any = True
             # 2026-11-17 (_away_recap_shortcut): what the drain said, for the
             # turn's history, and the last away recap, to say it again.
-            _note_pending_spoken(item, msg)
+            _recap_has_it = _note_pending_spoken(item, msg)
             # A queued line that asks something (a pattern offer, the recap's
             # closing question) goes into the conversation so the owner's
             # answer has its question (_note_spoken_question) — and so does
             # an offer phrased as a statement (proactive_announce offer=True).
             _hist = item.get("history_text")
-            if isinstance(_hist, str) and _hist.strip():
+            if _recap_has_it:
+                # Round 4: an agent job's history_text collected by the away
+                # recap, which records it in its own turn - not twice.
+                pass
+            elif isinstance(_hist, str) and _hist.strip():
                 # v3.0.8 F3: a queued statement that must be remembered (a
                 # background browser result) is recorded as its skill gave it.
                 _note_spoken_question(_hist)
@@ -59697,12 +59713,14 @@ def _stop_agent_jobs_now() -> None:
     atexit stop_all never fired and a running Claude job outlived JARVIS,
     unmetered and uncancellable. Stop every running job's OWN tree (its Job
     Object and recorded PID, never a process by name) here. Only when the
-    agent manager was ever built. Never raises."""
+    agent manager was ever built. Round 4: stop_all_now - no lock and no
+    taskkill.exe start, so this exit still cannot wait on a job thread.
+    Never raises."""
     try:
         _am_mod = sys.modules.get("core.agent_mode")
         mgr = getattr(_am_mod, "_MANAGER", [None])[0] if _am_mod is not None else None
         if mgr is not None:
-            n = mgr.stop_all()
+            n = mgr.stop_all_now()
             if n:
                 print(f"  [agent-mode] stopped {n} running job(s) on exit")
     except Exception:
