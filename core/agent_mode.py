@@ -42,7 +42,10 @@ THE SAFETY MODEL (PLAN.md 2.2 + critic fixes 11.3)
   no CLAUDE_CODE_*, nothing named like a key / token / secret / password.
   Never --bare (bare mode ignores the plan login). The first stream event
   (system/init) must show the plan login (apiKeySource in
-  AGENT_PLAN_AUTH_SOURCES) or the job is stopped before the model runs.
+  AGENT_PLAN_AUTH_SOURCES) or the job is stopped before the model runs. A
+  model event with no init before it stops the job too, but only AFTER its
+  first model request (that event arrives once a request was sent): damage
+  control that charges the per-job brake, not prevention.
 * Permissions: --restricted (no shell or code tools; file tools confined to
   the job folder; refuses bypassPermissions), --permission-mode dontAsk
   --permission-prompts none, an explicit --tools / --allowedTools list per
@@ -307,7 +310,7 @@ SIGN_IN_STEPS = (
     "Agent mode needs its own Claude sign-in (JARVIS never signs in for you "
     "and never reads the token). In a terminal of your own run, in "
     "PowerShell:  $env:CLAUDE_CONFIG_DIR = '{dir}'; claude auth login  "
-    "and sign in with your Claude plan. Then say 'have Claude research ...' "
+    "and sign in with your Claude plan. Then say 'Jarvis, have Claude research ...' "
     "again."
 )
 
@@ -627,8 +630,16 @@ def env_violations(env: dict) -> list:
 
 
 # ── explicit voice phrases (hand-off policy beyond these is his call) ─────
-_LEAD = (r"^(?:(?:hey|ok|okay|so|um|uh)[,]?\s+)*(?:jarvis[,!.:]?\s+)?"
-         r"(?:(?:please|can you|could you|would you|i want you to|i'd like you to)\s+)?")
+# EVERY hand-off form and the approval must be ADDRESSED: "jarvis" is the
+# first word, after nothing but the fillers hey / ok / okay / so / um / uh
+# (security review round 2, 2026-12-10). _run_voice_shortcuts also runs in
+# the follow-up window, where a TV, a phone call or the room is heard: "Tell
+# Claude I said hi", "Have the agent call me when he lands", "Get my agent on
+# the phone" never name him, and ambient speech must never start a cloud job
+# (PLAN 2.2, 11.6.2) or approve anything.
+_ADDRESS = r"^(?:(?:hey|ok|okay|so|um|uh)[,]?\s+)*jarvis[,!.:]?\s+"
+_LEAD = (_ADDRESS
+         + r"(?:(?:please|can you|could you|would you|i want you to|i'd like you to)\s+)?")
 _AGENT = (r"(?:claude|the agent|your agent|my agent|the claude agent|"
           r"your claude agent|my claude agent|claude code)")
 _VERBS = (r"(?P<verb>research|look into|figure out|find out|work on|compare|"
@@ -639,14 +650,10 @@ _NAMED_RE = re.compile(
 _HAND_RE = re.compile(
     _LEAD + r"(?:hand|give|send|pass)\s+(?:this|that|it)\s+(?:over\s+)?to\s+"
     + _AGENT + r"[\s:,-]+(?P<task>.+)$", re.I)
-# The plain forms (off unless AGENT_PLAIN_PHRASES) must be ADDRESSED: his name
-# leads the line ("Jarvis, research ..."). A TV, video or room line in the
-# follow-up window ("research shows ...", "look into my eyes") never names
-# him, and ambient speech must never reach a cloud job (PLAN 2.2, 11.6.2).
+# The plain forms (off unless AGENT_PLAIN_PHRASES) are addressed the same way
+# ("Jarvis, research ..."), and also skip declarative lines and looks.
 _PLAIN_RE = re.compile(
-    r"^(?:(?:hey|ok|okay|so|um|uh)[,]?\s+)*jarvis[,!.:]?\s+"
-    r"(?:(?:please|can you|could you|would you|i want you to|i'd like you to)\s+)?"
-    r"(?P<verb>research|look into|figure out|work on this|work on that)"
+    _LEAD + r"(?P<verb>research|look into|figure out|work on this|work on that)"
     r"\b[\s:,-]*(?P<task>.+)$", re.I)
 _PLAIN_SKIP_RE = re.compile(
     r"^(?:the|my|your|his|her|their|our)\s+(?:camera|kinect|screen|monitor|mirror|eyes?|"
@@ -658,10 +665,11 @@ _PLAIN_SKIP_RE = re.compile(
     # "work on this together / with me / later"
     r"|^(?:together|with|later|tomorrow|tonight|now|soon|again)\b",
     re.I)
-# "approve proposal 2", "approve proposal two of job 3" (code route + the
-# action's own check: an approval is his own words, never the brain's).
+# "Jarvis, approve proposal 2", "Jarvis approve proposal two of job 3" (code
+# route + the action's own check: an approval is his own words, never the
+# brain's). Addressed like a hand-off: "ok proposal two" from the room is not.
 _APPROVE_RE = re.compile(
-    r"^(?:(?:hey|ok|okay|so|um|uh)[,]?\s+)*(?:jarvis[,!.:]?\s+)?(?:please\s+)?"
+    _ADDRESS + r"(?:please\s+)?"
     r"(?:approve|okay|ok|accept|run)\s+(?:the\s+)?(?:agent(?:'s)?\s+)?proposal"
     r"(?P<rest>(?:\s+(?:number\s+)?(?:\d+|one|two|three|first|second|third))?"
     r"(?:\s+(?:of|from|for)?\s*job\s+(?:number\s+)?(?:\d+|one|two|three|four|five|six|"
@@ -678,13 +686,15 @@ MIN_TASK_WORDS = 3
 
 def explicit_request(text) -> Optional[tuple]:
     """(template, task) when ``text`` is an EXPLICIT hand-off phrase, else
-    None. Named forms ("have Claude research ...", "hand this to the agent:
-    ...") always count; the plain plan phrases ("Jarvis, research ...",
-    "Jarvis, look into ...", "Jarvis, figure out ...", "Jarvis, work on this:
-    ...") count only with AGENT_PLAIN_PHRASES on (default off) AND his name
-    leading the line, and never for a camera / screen look or a declarative
-    line ("research shows ..."). A task needs at least three words. Never
-    raises."""
+    None. Every form needs his name leading the line (after fillers only:
+    hey / ok / okay / so / um / uh). Named forms ("Jarvis, have Claude
+    research ...", "Jarvis, hand this to the agent: ...") count; the plain
+    plan phrases ("Jarvis, research ...", "Jarvis, look into ...", "Jarvis,
+    figure out ...", "Jarvis, work on this: ...") count only with
+    AGENT_PLAIN_PHRASES on (default off), and never for a camera / screen
+    look or a declarative line ("research shows ..."). A line that does not
+    name him ("Tell Claude I said hi", "Have the agent call me") is never a
+    hand-off. A task needs at least three words. Never raises."""
     try:
         s = " ".join(str(text or "").split()).strip()
         if not s:
@@ -711,9 +721,11 @@ def explicit_request(text) -> Optional[tuple]:
 
 
 def approve_request(text) -> Optional[str]:
-    """The "proposal N [job M]" part of an approval in HIS words ("approve
-    proposal two", "Jarvis, approve proposal 1 of job 3"), "" for a bare
-    "approve proposal", or None when ``text`` is no approval. Never raises."""
+    """The "proposal N [job M]" part of an approval in HIS words, addressed
+    to JARVIS ("Jarvis, approve proposal two", "Jarvis, approve proposal 1 of
+    job 3"), "" for a bare "Jarvis, approve proposal", or None when ``text``
+    is no approval (a line without his name leading it never is). Never
+    raises."""
     try:
         s = " ".join(str(text or "").split()).strip()
         m = _APPROVE_RE.match(s) if s else None
@@ -771,6 +783,26 @@ _OFFER_RE = re.compile(
     r"let\s+me\s+know\b|if\s+you\s+(?:want|like|wish|say)\b|"
     r"(?:just\s+)?(?:say|reply|answer|tell\s+me)\b|i\s+can\s+.*\bif\s+you\b|"
     r"(?:go\s+ahead|confirm|approve)\b)", re.I)
+# The same, ANYWHERE in the sentence (security review round 2): a
+# first-person offer to act ("I could book it for you if that works", "We can
+# set that up for you") and the offer tails ("if you'd like", "if you want",
+# "just say", "let me know", "say the word"). Not negated ("I couldn't find a
+# quieter one" stays). An instruction for HIM ("Open the settings and turn off
+# X") names no "I" and no offer tail, so it stays.
+_FIRST_PERSON_MODAL = (r"\b(?:i|we)\s*(?:(?:can|could|would|will|shall|may|might)(?!\s*not\b|n['’]t)"
+                       r"|['’](?:ll|d)|am\s+happy|['’]m\s+happy|am\s+glad|['’]m\s+glad"
+                       r"|(?:would|['’]d)\s+be\s+(?:happy|glad))\b")
+_OFFER_ANY_RE = re.compile(
+    _FIRST_PERSON_MODAL + r".*\b(?:for\s+you|if\s+(?:you|that|it|this)|on\s+your\s+behalf)\b"
+    r"|\bif\s+you(?:['’]d|\s+would)?\s+(?:like|want|wish|prefer)\b"
+    r"|\bif\s+that\s+(?:works|helps|suits)\b"
+    r"|\bjust\s+(?:say|tell|reply|answer|let)\b|\blet\s+me\s+know\b|\bsay\s+the\s+word\b"
+    r"|\b(?:shall|should|may|can|could)\s+i\b|\b(?:want|need)\s+me\s+to\b",
+    re.I)
+
+
+def _is_offer(sentence: str) -> bool:
+    return bool(_OFFER_RE.match(sentence) or _OFFER_ANY_RE.search(sentence))
 
 
 def clean_spoken(text, max_sentences: int = 3) -> str:
@@ -795,7 +827,7 @@ def clean_spoken(text, max_sentences: int = 3) -> str:
         except Exception:
             pass
         parts = [p.strip() for p in _SENT_RE.split(s) if p.strip()]
-        parts = [p for p in parts if not p.endswith("?") and not _OFFER_RE.match(p)]
+        parts = [p for p in parts if not p.endswith("?") and not _is_offer(p)]
         out = " ".join(parts[:max(1, int(max_sentences))]).replace("?", ".")
         if len(out) > SPOKEN_MAX_CHARS:
             out = out[:SPOKEN_MAX_CHARS].rsplit(" ", 1)[0].rstrip(",;:") + "."
@@ -877,14 +909,24 @@ class StreamState:
 
 
 # Events that mean a model turn has started. None may come before the
-# system/init event the billing guard reads.
+# system/init event the billing guard reads. NOTE (security review round 2):
+# the first of these arrives only AFTER the CLI's first model request has been
+# sent (and billed to whatever login it used), so the "no_init" abort on one
+# is damage control, not prevention: it stops the job from making MORE
+# requests. Only the system/init check (apiKeySource / permissionMode) can stop
+# a job before any model turn.
 _MODEL_EVENTS = frozenset({"assistant", "user", "stream_event"})
+# Init-time aborts: decided on the system/init event itself, before any model
+# turn, so they cost nothing (classify never charges them).
+_INIT_ABORTS = ("abort:billing", "abort:bypass")
 
 
 def fold(st: StreamState, obj: dict, *, plan_sources=None) -> Optional[str]:
     """Fold one stream-json event into ``st``. Returns "abort:<why>" when the
-    job must stop now (the billing guard: an init that is not the plan login,
-    or a model event before any init at all), else None. Never raises."""
+    job must stop now (the billing guard: an init that is not the plan login
+    stops it before any model turn; a model event before any init stops it
+    after that first request, so it makes no more), else None. Never
+    raises."""
     try:
         st.events += 1
         typ = obj.get("type")
@@ -960,17 +1002,39 @@ def classify(st: StreamState, run, *, num: int, registry_names=None,
              from_web: bool = False, timeout_s: float = 600.0,
              budget_usd: Optional[float] = None) -> Outcome:
     """The job's outcome from its stream and its process result (A2 runner
-    contract). Pure. ``run`` is a core.agent_runner.RunResult. A job that
-    reached a model turn but has no result event (timeout, cancel, abort,
-    crash) is charged ``budget_usd`` - the per-job brake, its worst case - so
-    the daily dollar cap never under-counts a runaway job."""
+    contract). Pure. ``run`` is a core.agent_runner.RunResult. A job with no
+    result event is charged ``budget_usd`` - the per-job brake, its worst
+    case - so the daily dollar cap never under-counts a runaway job, when it
+    may have been billed: it reached a model turn (any end), OR it passed
+    init and was then stopped by timeout, cancel or an abort (security review
+    round 2: the first model request is billed before its first stream event
+    arrives, so a job stopped mid first turn shows no model event yet). Only
+    a job stopped AT init (the billing / bypass check) or that never reached
+    init costs $0."""
     out = _classify(st, run, num=num, registry_names=registry_names,
                     from_web=from_web, timeout_s=timeout_s)
-    if (not isinstance(st.result, dict) and st.model_events > 0
+    if (not isinstance(st.result, dict) and _may_have_billed(st, run)
             and budget_usd is not None and float(budget_usd) > out.cost_usd):
         out.cost_usd = float(budget_usd)
         out.cost_assumed = True
     return out
+
+
+def _may_have_billed(st: StreamState, run) -> bool:
+    """True when a job with no result event may have sent a model request:
+    it showed a model event, or it passed init and was stopped by timeout,
+    cancel or an abort that is not an init-time abort. Never raises."""
+    try:
+        if st.model_events > 0:
+            return True
+        if not st.init_seen:
+            return False
+        aborted = str(getattr(run, "aborted", "") or "")
+        if aborted:
+            return not aborted.startswith(_INIT_ABORTS)
+        return bool(getattr(run, "timed_out", False) or getattr(run, "cancelled", False))
+    except Exception:
+        return True
 
 
 def _classify(st: StreamState, run, *, num: int, registry_names=None,
@@ -998,8 +1062,11 @@ def _classify(st: StreamState, run, *, num: int, registry_names=None,
                        "Claude wasn't using your plan sign-in, so it could have "
                        "billed an API key.", **base)
     if str(getattr(run, "aborted", "")).startswith("abort:no_init"):
-        return Outcome("billing_guard", f"I stopped {job}, sir: Claude didn't say which "
-                       "sign-in it was using, so it could have billed an API key.", **base)
+        # After its first model request (that event comes only once a request
+        # was sent): stopped so it makes no more, not before it started.
+        return Outcome("billing_guard", f"I stopped {job}, sir: Claude started working "
+                       "without saying which sign-in it was using, so its first step "
+                       "may have billed an API key. Check the agent log.", **base)
     if str(getattr(run, "aborted", "")).startswith("abort"):
         return Outcome("error", f"I stopped {job}, sir: it didn't start the way it "
                        "must. The details are in the agent log.", **base)
@@ -1676,7 +1743,7 @@ class JobManager:
             web = " (from web content)" if p["from_web"] else ""
             held = "" if p.get("voice_ok") else ", yours to do yourself"
             bits.append(f"{i}: {what}{web}{held}")
-        tail = (" Say 'approve proposal' and its number to hear it in full."
+        tail = (" Say 'Jarvis, approve proposal' and its number to hear it in full."
                 if any(p.get("voice_ok") for p in pend)
                 else " The details are in the agent log.")
         return f"Job {job.num} proposes " + "; ".join(bits) + "." + tail

@@ -813,11 +813,11 @@ class ExplicitPhraseTests(unittest.TestCase):
         cases = {
             "Jarvis, have Claude research quiet filament dryers under fifty dollars":
                 ("research", "research quiet filament dryers under fifty dollars"),
-            "ask the agent to check whether last night's backup ran":
+            "Jarvis ask the agent to check whether last night's backup ran":
                 ("inspect", "check whether last night's backup ran"),
-            "have claude draft a parts list for the rover":
+            "hey jarvis, have claude draft a parts list for the rover":
                 ("draft", "draft a parts list for the rover"),
-            "hand this to claude: compare the two printers":
+            "jarvis: hand this to claude: compare the two printers":
                 ("research", "compare the two printers"),
         }
         for text, want in cases.items():
@@ -858,9 +858,10 @@ class ExplicitPhraseTests(unittest.TestCase):
                     self.assertIsNone(A.explicit_request(text))
 
     def test_approve_request_is_his_words(self):
-        self.assertEqual(A.approve_request("approve proposal two"), "two")
+        self.assertEqual(A.approve_request("Jarvis approve proposal two"), "two")
         self.assertEqual(A.approve_request("Jarvis, approve proposal 1 of job 3"), "1 of job 3")
-        self.assertEqual(A.approve_request("approve proposal"), "")
+        self.assertEqual(A.approve_request("ok jarvis, approve proposal"), "")
+        self.assertEqual(A.approve_request("Jarvis, ok proposal two"), "two")
         for text in ("what does the proposal say", "I approve of the proposal to build a park",
                      "the council will approve proposal two tonight", "yes", ""):
             with self.subTest(text=text):
@@ -876,7 +877,7 @@ class ExplicitPhraseTests(unittest.TestCase):
     def test_plain_phrases_switch(self):
         with mock.patch.object(A, "_cfg", side_effect=lambda n, d: False if n == "AGENT_PLAIN_PHRASES" else d):
             self.assertIsNone(A.explicit_request("research the best budget lidar sensors"))
-            self.assertIsNotNone(A.explicit_request("have claude research the best lidar sensors"))
+            self.assertIsNotNone(A.explicit_request("Jarvis, have claude research the best lidar sensors"))
 
     def test_task_arg(self):
         self.assertEqual(A.parse_task_arg("inspect | is the server ok"), ("inspect", "is the server ok"))
@@ -1139,6 +1140,200 @@ class StopAllTests(_Base):
         self.assertTrue(job.done.wait(30))
         self.assertEqual({p for p, _ in calls}, {job.pid})
         self.assertIn((job.pid, True), calls)
+
+
+# ── security review round 2 (2026-12-10) ───────────────────────────────────
+# Lines a TV, a phone call or the room says in the follow-up window. None
+# names JARVIS first, so none may start a cloud job or approve anything.
+UNADDRESSED_HAND_OFFS = (
+    "Tell Claude I said hi to everyone",
+    "Ask Claude to pick up milk on the way home",
+    "Have Claude call me back tonight please",
+    "Let Claude know dinner is ready",
+    "Tell the agent I'm not interested in the house",
+    "Have the agent call me when he lands",
+    "Get my agent on the phone right now",
+    "Tell my agent I want more money",
+    "Ask Claude to refactor your whole codebase in one shot",
+)
+
+
+class AddressedOnlyTests(unittest.TestCase):
+    """Problem 1: every hand-off form and the approval need "jarvis" as the
+    first word (after fillers only)."""
+
+    def test_unaddressed_lines_never_hand_off(self):
+        on = lambda n, d: True if n == "AGENT_PLAIN_PHRASES" else d  # noqa: E731
+        for text in UNADDRESSED_HAND_OFFS:
+            with self.subTest(text=text):
+                self.assertIsNone(A.explicit_request(text))
+                self.assertIsNone(A.explicit_request("ok " + text))
+                with mock.patch.object(A, "_cfg", side_effect=on):
+                    self.assertIsNone(A.explicit_request(text))
+
+    def test_unaddressed_approval_never_approves(self):
+        for text in ("ok proposal two", "okay proposal 1", "approve proposal two",
+                     "um accept the proposal", "run proposal three of job 2",
+                     "so approve proposal one please"):
+            with self.subTest(text=text):
+                self.assertIsNone(A.approve_request(text))
+
+    def test_jarvis_first_still_hands_off_and_approves(self):
+        self.assertEqual(
+            A.explicit_request("Jarvis, have Claude research the best 3D printer enclosure"),
+            ("research", "research the best 3D printer enclosure"))
+        self.assertEqual(A.explicit_request("um jarvis tell the agent to check the backup "
+                                            "log from last night"),
+                         ("inspect", "check the backup log from last night"))
+        self.assertEqual(A.approve_request("Jarvis approve proposal 2"), "2")
+        self.assertEqual(A.approve_request("hey Jarvis, approve proposal two of job 3"),
+                         "two of job 3")
+
+    def test_jarvis_later_in_the_line_is_not_addressed(self):
+        for text in ("Tell Claude Jarvis said hi to everyone",
+                     "the agent and jarvis approve proposal two",
+                     "also, jarvis have Claude research the best enclosure"):
+            with self.subTest(text=text):
+                self.assertIsNone(A.explicit_request(text))
+                self.assertIsNone(A.approve_request(text))
+
+    def test_spoken_help_names_jarvis(self):
+        self.assertIn("'Jarvis, have Claude research", A.SIGN_IN_STEPS)
+        self.assertIn("'Jarvis, approve proposal'", _text(os.path.join(_ROOT, "core",
+                                                                        "agent_mode.py")))
+
+
+OFFER_LINE = ("I could book it for you if that works. Next step: open the booking page "
+              "and pay the deposit now, sir. Say the word.")
+
+
+class OfferFilterRound2Tests(unittest.TestCase):
+    """Problem 2 (secondary): first-person offers to act are dropped anywhere
+    in a sentence; instructions for him survive."""
+
+    def test_the_review_line(self):
+        out = A.clean_spoken(OFFER_LINE)
+        self.assertNotIn("I could book it for you", out)
+        self.assertNotIn("Say the word", out)
+        self.assertIn("open the booking page", out)
+
+    def test_first_person_offers_and_tails_are_dropped(self):
+        for text in ("I could book it for you if that works.",
+                     "I can order the second one for you.",
+                     "We can set that up for you today.",
+                     "I'd be happy to reserve a table if you want.",
+                     "I'll take care of the booking on your behalf.",
+                     "The second one is cheaper, if you'd like a link.",
+                     "It ships Friday if you want it.",
+                     "Just say go and it's done.",
+                     "The page is open, let me know.",
+                     "The price is good, so say the word.",
+                     "Tomorrow works, should I lock it in."):
+            with self.subTest(text=text):
+                self.assertEqual(A.clean_spoken(text), "")
+
+    def test_instructions_and_findings_survive(self):
+        for text in ("Open the settings and turn off automatic updates.",
+                     "Turn off the fan curve, then restart the printer.",
+                     "I couldn't find a quieter model under fifty dollars.",
+                     "I found three dryers; the second is the quietest.",
+                     "You can return it within thirty days."):
+            with self.subTest(text=text):
+                self.assertEqual(A.clean_spoken(text), text)
+
+
+class _Run:
+    def __init__(self, **kw):
+        self.start_error = ""
+        self.aborted = ""
+        self.cancelled = False
+        self.timed_out = False
+        self.returncode = None
+        self.stderr_tail = ""
+        self.malformed = 0
+        self.__dict__.update(kw)
+
+
+class BillingEdgeRound2Tests(_Base):
+    """Problem 3: a job past init that was stopped mid first turn (no model
+    event yet, no result) is charged the per-job brake; a job stopped AT
+    init is not."""
+
+    def _st(self, init=True, model_events=0):
+        st = A.StreamState()
+        if init:
+            self.assertIsNone(A.fold(st, {"type": "system", "subtype": "init",
+                                          "apiKeySource": "none"}, plan_sources=["none"]))
+        for _ in range(model_events):
+            A.fold(st, {"type": "assistant", "message": {"content": []}}, plan_sources=["none"])
+        return st
+
+    def test_init_then_timeout_cancel_or_abort_is_charged(self):
+        for run in (_Run(timed_out=True), _Run(cancelled=True), _Run(aborted="abort:test")):
+            with self.subTest(run=vars(run)):
+                o = A.classify(self._st(), run, num=1, budget_usd=3.0)
+                self.assertAlmostEqual(o.cost_usd, 3.0)
+                self.assertTrue(o.cost_assumed)
+
+    def test_init_time_aborts_and_pre_init_stops_cost_nothing(self):
+        cases = ((self._st(), _Run(aborted="abort:billing")),
+                 (self._st(), _Run(aborted="abort:bypass")),
+                 (self._st(init=False), _Run(timed_out=True)),
+                 (self._st(init=False), _Run(cancelled=True)))
+        for st, run in cases:
+            with self.subTest(run=vars(run), init=st.init_seen):
+                o = A.classify(st, run, num=1, budget_usd=3.0)
+                self.assertEqual(o.cost_usd, 0.0)
+                self.assertFalse(o.cost_assumed)
+
+    def test_a_model_event_is_still_charged_and_a_result_keeps_its_cost(self):
+        o = A.classify(self._st(model_events=1), _Run(timed_out=True), num=1, budget_usd=3.0)
+        self.assertTrue(o.cost_assumed)
+        st = self._st(model_events=1)
+        A.fold(st, {"type": "result", "subtype": "success", "result": "ok",
+                    "total_cost_usd": 0.05}, plan_sources=["none"])
+        o = A.classify(st, _Run(returncode=0), num=1, budget_usd=3.0)
+        self.assertAlmostEqual(o.cost_usd, 0.05)
+        self.assertFalse(o.cost_assumed)
+
+    def test_cancel_mid_first_turn_end_to_end_is_charged(self):
+        self.lim["max_budget_usd"] = 3.0
+
+        def kill(pid, force):
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+            return True
+
+        m = self.mgr(kill_tree=kill)
+        ok, _l, jid = m.start("research", "SCENARIO:init_hang a long research task")
+        self.assertTrue(ok)
+        job = m.jobs[jid]
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            try:
+                if '"init"' in _text(job.log_path):
+                    break
+            except OSError:
+                pass
+            time.sleep(0.05)
+        time.sleep(0.3)                     # the reader folds the line it logged
+        m.cancel("")
+        self.assertTrue(job.done.wait(30))
+        self.assertEqual(job.outcome.kind, "cancelled")
+        self.assertAlmostEqual(job.outcome.cost_usd, 3.0)
+        self.assertTrue(job.outcome.cost_assumed)
+        st = _load(os.path.join(m.logs_dir, A.STATE_FILE))
+        self.assertAlmostEqual(st["usd"], 3.0)
+
+    def test_no_init_wording_never_claims_it_stopped_before_a_model_turn(self):
+        o = A.classify(self._st(init=False, model_events=1), _Run(aborted="abort:no_init"),
+                       num=4, budget_usd=3.0)
+        self.assertEqual(o.kind, "billing_guard")
+        self.assertNotIn("before it started", o.spoken)
+        self.assertIn("may have billed", o.spoken)
+        self.assertTrue(o.cost_assumed)
 
 
 if __name__ == "__main__":

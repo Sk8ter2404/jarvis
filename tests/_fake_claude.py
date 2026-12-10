@@ -12,7 +12,7 @@ so a test can prove what a job really received.
 Scenarios: success, proposals, injection, no_structured, auth, error,
 rate_limit, rate_warning, timeout, malformed, malformed_then_ok, denials,
 api_key, max_turns, budget, slow, too_many, write_outside, no_init, offer,
-exfil.
+exfil, init_hang (init, then no model event: stopped mid first turn).
 """
 from __future__ import annotations
 
@@ -98,6 +98,10 @@ def main(argv) -> int:
                text="Failed to authenticate: OAuth session expired and could not be refreshed")
         return 1
     init()
+    if scen == "init_hang":
+        time.sleep(60)          # past init, no model event yet: the first
+        result(good())          # request may be in flight (and billed)
+        return 0
     if scen == "success":
         tool("WebSearch")
         tool("WebFetch")

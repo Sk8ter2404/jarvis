@@ -53884,10 +53884,20 @@ _last_away_recap: list = [None]
 
 
 def _note_pending_spoken(item, msg) -> None:
-    """Called by _speak_pending for each line it spoke. Never raises."""
+    """Called by _speak_pending for each line it spoke. Never raises.
+
+    The away recap records what it collects here as JARVIS's turn, so a line
+    queued with a ``history_text`` (an agent job's report, a background
+    browser result) is collected as that text, never as the spoken words:
+    the same rule as the drainer's own history guard (security review round
+    2, 2026-12-10: a drained agent-job report was recorded word for word,
+    web-written text in JARVIS's mouth)."""
     try:
         if _pending_drain_spoken[0] is not None:
-            _pending_drain_spoken[0].append(str(msg))
+            _hist = (item or {}).get("history_text") if isinstance(item, dict) else None
+            _pending_drain_spoken[0].append(
+                _hist.strip() if isinstance(_hist, str) and _hist.strip()
+                else str(msg))
         src = str((item or {}).get("source") or "")
         if src == _owner_presence_mod._RECAP_SOURCE:
             _last_away_recap[0] = (time.time(), str(msg))
@@ -54723,7 +54733,9 @@ def _repeat_last_line_shortcut(text: str) -> bool:
         print(f"  JARVIS: {line}")
         _last_user_text[0] = text
         _last_turn_ctx_at[0] = time.monotonic()   # TTS_TURN_CONTEXT_TTL_S
-        _append_turn(text, line)
+        # An agent job's report said again is recorded as the skill's neutral
+        # line, never as JARVIS's own words (security review round 2).
+        _append_turn(text, _agent_job_history_text(line) or line)
         _speak(line)
         set_state("idle")
         return True
@@ -54943,6 +54955,21 @@ def _run_alarm_list_shortcut(text: str) -> bool:
     return _run_action_shortcut(
         text, "alarms", _fast_paths.is_alarm_list_request, ("list_alarms",),
         empty_reply="I could not read the alarm list just now, sir.")
+
+
+def _agent_job_history_text(line) -> "str | None":
+    """The neutral line to record in conversation_history instead of
+    ``line`` when ``line`` is (or holds) an agent job's spoken report
+    (skills/agent_mode.history_text_for), else None. Job text is web-written
+    and must never become JARVIS's own words in the history. None when the
+    skill is not loaded. Never raises."""
+    try:
+        mod = sys.modules.get("skill_agent_mode")
+        fn = getattr(mod, "history_text_for", None) if mod is not None else None
+        out = fn(line) if callable(fn) else None
+        return out if isinstance(out, str) and out.strip() else None
+    except Exception:
+        return None
 
 
 def _agent_mode_shortcut(text: str) -> bool:

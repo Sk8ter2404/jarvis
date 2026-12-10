@@ -4,15 +4,18 @@ core/agent_mode.py; this skill is the voice side.
 
 Code route only (voice_shortcut, from HIS OWN WORDS; not registered actions,
 so the brain cannot dispatch them - security review 2026-12-10):
-  * a hand-off ("have Claude research ...") starts a job (research / inspect /
-    draft). A short line is said AT ONCE from code; the job runs on its own
-    thread and its 1-3 sentence result is said later (proactive_announce,
-    held in the quiet hours), the full answer kept in data/agent_jobs/.
-  * "approve proposal <n> [of job <m>]" puts ONE voice-approvable proposal (a
-    short list of local, reversible actions with plain args, read out in
-    full) on the existing spoken-yes gate (bobert_companion.
+  * a hand-off ("Jarvis, have Claude research ...": his name leads the line)
+    starts a job (research / inspect / draft). A short line is said AT ONCE
+    from code; the job runs on its own thread and its 1-3 sentence result is
+    said later (proactive_announce, held in the quiet hours), the full
+    answer kept in data/agent_jobs/.
+  * "Jarvis, approve proposal <n> [of job <m>]" puts ONE voice-approvable
+    proposal (a short list of local, reversible actions with plain args,
+    read out in full) on the existing spoken-yes gate (bobert_companion.
     _pending_confirmation). Every other proposal is held for him to do
     himself (default deny).
+A line that does not name him first (a TV, a call, the room in the
+follow-up window) never hands off and never approves.
 act_agent_task / act_approve_proposal re-check the owner utterance of the
 turn in progress (core/owner_turn) and take the task from it, never from an
 argument (no history, no memory facts, no injected web text).
@@ -37,8 +40,10 @@ is the owner's call (PLAN.md 7.3).
 from __future__ import annotations
 
 import atexit
+import collections
 import importlib
 import os
+import re
 import sys
 import threading
 
@@ -71,9 +76,42 @@ _atexit_done = [False]
 # What the conversation records when a job's result is spoken (instead of the
 # job's own words): a statement from code, no question, no offer.
 HISTORY_LINE = "I read out my Claude agent's job report; it was the job's report, not a question."
+# The job reports this skill handed out to be spoken (normalised, newest
+# last). "What did you say?" (bobert_companion._repeat_last_line_shortcut)
+# says the last line again and records it: history_text_for tells it to
+# record HISTORY_LINE instead when that line is a job's report.
+_JOB_LINES: collections.deque = collections.deque(maxlen=16)
+_JOB_KEY_WORDS = 6
+
+
+def _norm(text) -> str:
+    return " ".join(re.findall(r"[a-z0-9]+", str(text or "").lower()))
+
+
+def _note_job_text(text) -> None:
+    n = _norm(text)
+    if n:
+        _JOB_LINES.append(" ".join(n.split()[:_JOB_KEY_WORDS]))
+
+
+def history_text_for(line):
+    """HISTORY_LINE when ``line`` (a voiced line about to be recorded as
+    JARVIS's turn) holds a job report this skill handed out, else None. The
+    match is on the report's first words, so the speak path's own rewrites
+    later in the line (currency, markup) cannot hide it; a false match only
+    records the neutral line. Never raises."""
+    try:
+        n = _norm(line)
+        if n and any(k and k in n for k in list(_JOB_LINES)):
+            return HISTORY_LINE
+    except Exception:
+        pass
+    return None
+
+
 REFUSE_HAND_OFF = ("I hand a job to Claude only when you ask in so many words, sir: "
-                   "say 'have Claude research' and the task.")
-REFUSE_APPROVE = "Say 'approve proposal' and its number, sir, and I'll read it out."
+                   "say 'Jarvis, have Claude research' and the task.")
+REFUSE_APPROVE = "Say 'Jarvis, approve proposal' and its number, sir, and I'll read it out."
 
 
 def _owner_text() -> str:
@@ -102,6 +140,7 @@ def _in_quiet_hours() -> bool:
 def _announce(line: str, key: str) -> None:
     """The later result line. Held (HUD + job log only) when results are not
     to be spoken or in the quiet hours: "what did the agent find" says it."""
+    _note_job_text(line)
     if not bool(_am._cfg("AGENT_SPEAK_RESULTS", True)) or _in_quiet_hours():
         print(f"  [agent-mode] result held (ask 'what did the agent find'): {key}")
         return
@@ -179,7 +218,13 @@ def act_job_status(arg: str = "") -> str:
 
 
 def act_job_result(arg: str = "") -> str:
-    return _mgr().result(arg)
+    """The job's report, cleaned again with today's filter (a record written
+    before a filter change is never spoken raw). SPEAK_VERBATIM: the brain
+    turn records only its own reply (the [ACTION: job_result] token), never
+    this text; a repeat of it records HISTORY_LINE (history_text_for)."""
+    line = _am.clean_spoken(_mgr().result(arg)) or "There's nothing I can read out from it, sir."
+    _note_job_text(line)
+    return line
 
 
 def act_cancel_job(arg: str = "") -> str:

@@ -29,7 +29,9 @@ safe equivalent.
 shows an API key instead of the plan login, or a model event comes before any
 init). An abort is FORCED at once, from the reader thread, with no polite
 grace period: a polite taskkill is usually ignored by a windowless console
-process, and every second counts before the CLI's first model request.
+process, and every second counts before the CLI's first model request. Only
+the init-time abort can land before that request; a model event arrives
+after a request was sent, so the no-init abort only stops further requests.
 Timeout and cancel stay polite first, then forced after ``grace_s``.
 
 Stdlib only; every collaborator (popen, kill_tree, clock) is injectable so

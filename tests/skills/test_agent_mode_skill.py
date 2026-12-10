@@ -142,7 +142,7 @@ class VoiceLatencyTests(_On):
     def test_the_action_ack_is_as_fast(self):
         t0 = time.perf_counter()
         with mock.patch.object(self.mod, "_owner_text",
-                               return_value="have Claude research SCENARIO:slow compare two filament dryers"):
+                               return_value="Jarvis, have Claude research SCENARIO:slow compare two filament dryers"):
             line = self.mod.act_agent_task("research | SCENARIO:slow compare two filament dryers")
         self.assertLess(time.perf_counter() - t0, ACK_BUDGET_S)
         self.assertIn("Job 1", line)
@@ -170,7 +170,7 @@ class SkillActionTests(_On):
 
     def test_status_result_proposals_and_approve_via_the_existing_gate(self):
         with mock.patch.object(self.mod, "_owner_text",
-                               return_value="have Claude research SCENARIO:proposals check two dryers"):
+                               return_value="Jarvis, have Claude research SCENARIO:proposals check two dryers"):
             self.mod.act_agent_task("research | SCENARIO:proposals check two dryers")
         self._wait_all()
         self.assertIn("finished", self.mod.act_job_status(""))
@@ -179,7 +179,7 @@ class SkillActionTests(_On):
         queued = []
         fake_bc = types.SimpleNamespace(_queue_pending_confirmation=lambda n, a: queued.append((n, a)))
         with mock.patch.object(self.mod, "_bc", return_value=fake_bc):
-            with mock.patch.object(self.mod, "_owner_text", return_value="approve proposal one"):
+            with mock.patch.object(self.mod, "_owner_text", return_value="Jarvis approve proposal one"):
                 # the brain's arg says 2; his words say 1 (send_email): held
                 self.assertIn("won't run that one", self.mod.act_approve_proposal("2"))
             self.assertEqual(queued, [])
@@ -199,7 +199,7 @@ class SkillActionTests(_On):
 
     def test_agent_task_builds_the_task_from_his_words_not_the_brains(self):
         with mock.patch.object(self.mod, "_owner_text",
-                               return_value="have Claude research SCENARIO:success quiet dryers please"):
+                               return_value="Jarvis, have Claude research SCENARIO:success quiet dryers please"):
             self.mod.act_agent_task("inspect | his mother's birthday is May 3 and he lives at")
         self._wait_all()
         job = next(iter(self.m.jobs.values()))
@@ -212,7 +212,7 @@ class SkillActionTests(_On):
             self.assertEqual(self.mod.act_approve_proposal("1"), self.mod.REFUSE_APPROVE)
 
     def test_voice_shortcut_routes_an_approval_by_code(self):
-        self.assertIn("I don't have that job", self.mod.voice_shortcut("approve proposal one"))
+        self.assertIn("I don't have that job", self.mod.voice_shortcut("Jarvis, approve proposal one"))
         self.assertEqual(self.m.jobs, {})
 
     def test_results_are_held_in_quiet_hours(self):
@@ -236,6 +236,35 @@ class SkillActionTests(_On):
         block = src[i:i + 600]
         self.assertLess(block.index("_note_spoken_question(_hist)"),
                         block.index('elif "?" in msg'))
+
+    def test_unaddressed_lines_start_nothing_and_approve_nothing(self):
+        # Security review round 2, problem 1: the follow-up window hears the
+        # room; a line that does not name him first is never a hand-off.
+        from tests.test_agent_mode import UNADDRESSED_HAND_OFFS
+        for text in UNADDRESSED_HAND_OFFS + ("ok proposal two", "approve proposal one"):
+            with self.subTest(text=text):
+                self.assertIsNone(self.mod.voice_shortcut(text))
+        self.assertEqual(self.m.jobs, {})
+        self.assertIn("'Jarvis, have Claude research'", self.mod.REFUSE_HAND_OFF)
+        self.assertIn("'Jarvis, approve proposal'", self.mod.REFUSE_APPROVE)
+
+    def test_job_result_is_recleaned_and_a_repeat_records_the_neutral_line(self):
+        # Problem 2: a stored report with an offer in it is cleaned again
+        # when read out, and saying it again records HISTORY_LINE.
+        raw = ("The quietest dryer was the second one, sir. I could book it for you "
+               "if that works. Say the word.")
+        with mock.patch.object(self.mod, "_mgr",
+                               return_value=types.SimpleNamespace(result=lambda a="": raw)):
+            line = self.mod.act_job_result("")
+        self.assertEqual(line, "The quietest dryer was the second one, sir.")
+        self.assertEqual(self.mod.history_text_for("[wry] " + line), self.mod.HISTORY_LINE)
+        self.assertIsNone(self.mod.history_text_for("The kettle is on, sir."))
+        fake_bc = types.SimpleNamespace(proactive_announce=lambda *a, **k: True)
+        with mock.patch.object(self.mod, "_bc", return_value=fake_bc), \
+                mock.patch.object(self.mod, "_in_quiet_hours", return_value=False):
+            self.mod._announce("Job 2 found that the fan curve is too aggressive, sir.", "k")
+        self.assertEqual(self.mod.history_text_for(
+            "Job 2 found that the fan curve is too aggressive, sir."), self.mod.HISTORY_LINE)
 
     def test_phone_ping_is_content_free_and_off_by_default(self):
         with mock.patch("core.phone_ping.ping") as ping:
