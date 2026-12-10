@@ -850,13 +850,14 @@ def restore_persisted_alarms() -> int:
             label = str(row.get("label") or "")
         except Exception:
             continue
+        if not math.isfinite(at) or at < 0 or at > now + 366 * 86400.0:
+            continue                      # a damaged row never rings, and
+                                          # its volume pair is not trusted
         saved = _saved_from_row(row)
         if saved and not restored_volume:
             # A ring was cut off mid-way: the PC may still be at its level.
             restored_volume = True
             _restore_volume(saved)
-        if not math.isfinite(at) or at < 0 or at > now + 366 * 86400.0:
-            continue                      # a damaged row never rings
         late = now - at
         if late > ALARM_LATE_RING_S:
             print(f"  [alarm] missed while I was off: {_clock(at)} {label}".rstrip())
@@ -930,11 +931,13 @@ def is_ringing() -> bool:
     return _ringing[0] is not None
 
 
-def _ring_while_busy(aid: int, label: str, at, tries: int, cur: dict) -> None:
+def _ring_while_busy(aid: int, label: str, at, tries: int, cur: dict,
+                     saved: dict | None = None) -> None:
     """An alarm came due while another rings. It used to be dropped without
     a word, so a 7:05 backup behind a still-ringing 7:00 never rang. A true
     duplicate (same label, same minute) is one alarm; anything else waits
-    and tries again."""
+    and tries again, keeping its row-451 pair (``saved``): a re-ring of one
+    that was cut off must still know his level from before it."""
     if (label == cur.get("label") and at is not None
             and cur.get("at") is not None
             and abs(float(at) - float(cur["at"])) < ALARM_DUP_S):
@@ -943,7 +946,7 @@ def _ring_while_busy(aid: int, label: str, at, tries: int, cur: dict) -> None:
     else:
         print(f"  [alarm] #{aid} came due while #{cur['id']} rings; trying "
               f"again in {int(ALARM_BUSY_RETRY_S)} s")
-        _arm(ALARM_BUSY_RETRY_S, label, at=at, tries=tries)
+        _arm(ALARM_BUSY_RETRY_S, label, at=at, tries=tries, saved=saved)
     _persist()
 
 
@@ -1047,7 +1050,7 @@ def ring(aid: int, label: str = "", at: float | None = None,
         if cur is None:
             _ringing[0] = me
     if cur is not None:
-        _ring_while_busy(aid, label, at, tries, cur)
+        _ring_while_busy(aid, label, at, tries, cur, saved)
         return
     unproven = 0          # input seen but not counted as his (_input_is_his)
     try:

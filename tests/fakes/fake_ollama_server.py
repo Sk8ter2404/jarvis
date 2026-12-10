@@ -23,6 +23,9 @@ Scripts (set the attributes, or pass them to the constructor):
   relieve_at      time.monotonic() after which the wedge has lifted on its own
   relieve_after_first_s   the wedge lifts on its own this long after the
                   first chat request arrived
+  probe_answers   a 1-token request (options.num_predict == 1) answers even
+                  while the wedge holds every real turn (a runner that can
+                  still say one word but not a reply)
 
 It records every request as (monotonic time, method, path, body dict) in
 ``requests``; ``chat_posts()`` / ``unloads()`` filter them. ``restart()``
@@ -48,7 +51,7 @@ class FakeOllama:
                  cold_load_s: float = 0.0, recover_after=None,
                  relieve_on_unload: bool = False,
                  relieve_on_restart: bool = False, relieve_at=None,
-                 relieve_after_first_s=None):
+                 relieve_after_first_s=None, probe_answers: bool = False):
         self.chat_model = chat_model
         self.vision_model = vision_model
         self.loaded = set([chat_model] if loaded is None else loaded)
@@ -60,6 +63,7 @@ class FakeOllama:
         self.relieve_on_restart = relieve_on_restart
         self.relieve_at = relieve_at
         self.relieve_after_first_s = relieve_after_first_s
+        self.probe_answers = probe_answers
         self.requests: list = []
         self.restarts = 0
         self._lock = threading.Lock()
@@ -207,6 +211,9 @@ class FakeOllama:
                     self.relieve_after_first_s)
             cold = model not in self.loaded
         mode = self.mode
+        if self.probe_answers and mode == "hang" and (
+                ((body or {}).get("options") or {}).get("num_predict") == 1):
+            mode = "ok"
         if mode == "hang":
             hang = (self.recover_after is None or nth <= int(self.recover_after))
             if hang and self._wedged() and not self._wait_relief():

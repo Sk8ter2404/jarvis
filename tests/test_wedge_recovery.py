@@ -209,6 +209,25 @@ class RecoveryTimeTests(_WedgeBase):
         self.assertTrue(any("[wedge] after reap: 1 llama-server" in ln
                             for ln in self.lines))
 
+    def test_a_probe_that_answers_does_not_hide_a_wedge_from_the_reap(self):
+        # Verifier, 2026-12-10: a runner that still answers a 1-token probe
+        # while every real turn hangs until the reap. When a passing probe
+        # cleared the 2-timeout count, nothing ever reaped (and nothing shed:
+        # that needs a failed probe) - 400 s and no answer. Only a real turn
+        # that answers may clear the count. RAM is short here on purpose: a
+        # passing probe still never sheds.
+        self._serve(mode="hang", relieve_on_restart=True, cold_load_s=3 * K,
+                    probe_answers=True)
+        t0, first, done = self._turns_until_answer(400)
+        self.assertEqual(self.reaps, 1)
+        self.assertLessEqual((done - first) / K, 45.0)
+        self._wait_wedge_threads()
+        self.assertTrue(any("[wedge] probe ok" in ln and "why=timeout" in ln
+                            for ln in self.lines), self.lines)
+        self.assertEqual(self.fake.unloads(), [])
+        self.assertEqual(self.spoken, [])
+        self.assertFalse(self.bc._lt.PAUSE.active())
+
 
 class DeadlineTests(_WedgeBase):
     def _one_turn(self):
@@ -238,12 +257,39 @@ class DeadlineTests(_WedgeBase):
 
     def test_background_jobs_keep_the_flat_budget(self):
         self._serve(mode="ok")
-        self.assertEqual(self.bc._local_generate_timeout(BRAIN, True),
-                         self.bc._LOCAL_GENERATE_TIMEOUT)
-        self.assertEqual(self.bc._local_generate_timeout(BRAIN, False),
-                         (1, 20 * K))
-        self.assertEqual(self.bc._local_generate_timeout("other:tag", False),
-                         self.bc._LOCAL_GENERATE_TIMEOUT)
+        flat = self.bc._LOCAL_GENERATE_TIMEOUT
+        self.assertEqual(self.bc._local_generate_timeout(BRAIN, True), flat)
+        self.assertEqual(
+            self.bc._local_generate_timeout(BRAIN, True, "voice_turn"), flat)
+        for caller in ("voice_turn", "voice_followup"):
+            self.assertEqual(
+                self.bc._local_generate_timeout(BRAIN, False, caller),
+                (1, 20 * K))
+        self.assertEqual(
+            self.bc._local_generate_timeout("other:tag", False, "voice_turn"),
+            flat)
+
+    def test_only_his_voice_turn_gets_the_warm_deadline(self):
+        # A long foreground generation (a 1,500-token skill draft) can be
+        # healthy past 20 s on a loaded model: it keeps the flat 50 s.
+        self._serve(mode="ok")
+        flat = self.bc._LOCAL_GENERATE_TIMEOUT
+        for caller in ("skill_generator", "", "untagged", "boot_changelog_summary"):
+            with self.subTest(caller=caller):
+                self.assertEqual(
+                    self.bc._local_generate_timeout(BRAIN, False, caller), flat)
+
+    def test_a_long_foreground_generation_past_20_s_still_answers(self):
+        self._serve(mode="slow", slow_s=30 * K)      # warm, healthy, slow
+        t0 = time.monotonic()
+        text = self.bc._call_local_llm(
+            "You are a helpful assistant.",
+            [{"role": "user", "content": "draft a skill"}],
+            max_tokens=1500, caller="skill_generator")
+        secs = (time.monotonic() - t0) / K
+        self.assertEqual(text, "Fine, sir.")
+        self.assertGreaterEqual(secs, 29.0)
+        self.assertEqual(self.bc._WEDGE_STATE["text"]["timeouts"], 0)
 
     def test_a_runner_at_another_window_counts_as_cold(self):
         self._serve(mode="ok")
@@ -258,15 +304,22 @@ class DeadlineTests(_WedgeBase):
              mock.patch.object(self.bc, "_local_num_ctx", return_value=16384):
             self.assertTrue(self.bc._local_model_resident(BRAIN))
 
-    def test_a_passing_probe_clears_the_wedge_at_once(self):
+    def test_a_passing_probe_leaves_the_reap_count_to_real_turns(self):
         self._serve(mode="ok")
         self.bc._WEDGE_STATE["text"]["timeouts"] = 1
         self.assertTrue(self.bc._wedge_probe(BRAIN, "timeout"))
-        self.assertEqual(self.bc._WEDGE_STATE["text"]["timeouts"], 0)
+        # The probe proves a 1-token answer, not a working turn: the count
+        # stays, so a second real timeout still reaps.
+        self.assertEqual(self.bc._WEDGE_STATE["text"]["timeouts"], 1)
+        self.assertTrue(any("real turns still watched (1/2" in ln
+                            for ln in self.lines), self.lines)
         (post,) = self.fake.chat_posts()
         body = post[3]
         self.assertEqual(body["options"]["num_predict"], 1)
         self.assertEqual(body["model"], BRAIN)
+        # A real turn that answers is what clears it.
+        self.assertEqual(self._turn(), "Fine, sir.")
+        self.assertEqual(self.bc._WEDGE_STATE["text"]["timeouts"], 0)
 
     def test_other_failures_are_a_failed_probe(self):
         for mode in ("http400", "oom"):
@@ -407,6 +460,66 @@ class NoNewKillPathTests(MonolithGlobalsTestCase):
                     for c in ast.walk(n)))
         self.assertIn("_reap_wedged_ollama", sites)
         self.assertEqual(sorted(set(sites) & set(self._D7_FUNCS)), [])
+
+    # Process-kill sites in the tracked, non-test Python files at v3.0.32 (the
+    # tree D7 was built on), counted by _kill_sites below. Only totals are
+    # kept, never file names (the repo is public; some skills are private).
+    # The files D7 touched are pinned one by one.
+    _KILL_SITES_V3032_TOTAL = 88
+    _KILL_SITES_V3032_D7_FILES = {
+        "bobert_companion.py": 15,
+        "core/config.py": 0,
+        "core/local_traffic.py": 0,
+    }
+
+    @staticmethod
+    def _kill_sites(src: str) -> int:
+        """Calls of .kill / .terminate / .TerminateProcess, and string
+        constants naming taskkill or Stop-Process."""
+        n = 0
+        for node in ast.walk(ast.parse(src)):
+            if isinstance(node, ast.Call):
+                f = node.func
+                if isinstance(f, ast.Attribute) and f.attr in (
+                        "kill", "terminate", "TerminateProcess"):
+                    n += 1
+            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+                low = node.value.lower()
+                if "taskkill" in low or "stop-process" in low:
+                    n += 1
+        return n
+
+    def _read(self, rel: str) -> str:
+        with open(os.path.join(_ROOT, *rel.split("/")), "rb") as fh:
+            return fh.read().decode("utf-8")
+
+    def test_no_new_kill_sites_in_the_files_d7_touched(self):
+        for rel, base in self._KILL_SITES_V3032_D7_FILES.items():
+            with self.subTest(file=rel):
+                self.assertLessEqual(self._kill_sites(self._read(rel)), base)
+
+    def test_no_new_kill_sites_anywhere_in_the_tracked_tree(self):
+        import subprocess
+        if not os.path.exists(os.path.join(_ROOT, ".git")):
+            self.skipTest("not a git checkout: the tracked tree is unknown")
+        try:
+            r = subprocess.run(["git", "-C", _ROOT, "ls-files", "-z", "--",
+                                "*.py"], capture_output=True, timeout=60,
+                               stdin=subprocess.DEVNULL)
+        except (OSError, subprocess.SubprocessError):
+            self.skipTest("git is not available")
+        if r.returncode != 0:
+            self.skipTest("git ls-files failed")
+        total = 0
+        for rel in r.stdout.decode("utf-8", "replace").split("\0"):
+            if not rel or rel.startswith("tests/"):
+                continue
+            try:
+                total += self._kill_sites(self._read(rel))
+            except (OSError, SyntaxError, ValueError):
+                continue
+        # A new legitimate kill site must raise this number in review.
+        self.assertLessEqual(total, self._KILL_SITES_V3032_TOTAL)
 
     def test_the_ci_guard_keeps_the_real_reap_from_killing_anything(self):
         bc = self.bc

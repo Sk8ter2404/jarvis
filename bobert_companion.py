@@ -24644,18 +24644,29 @@ def _local_model_resident(model_tag: str) -> bool:
     return False
 
 
-def _local_generate_timeout(model_tag: str, background: bool) -> tuple:
+# The callers whose generate is his VOICE turn (a short spoken reply). Only
+# these get the warm read deadline: a long foreground generation (a skill
+# draft of 1,500 tokens, a summary he asked for) can be healthy past 20 s.
+_WARM_DEADLINE_CALLERS = frozenset({"voice_turn", "voice_followup"})
+
+
+def _local_generate_timeout(model_tag: str, background: bool,
+                            caller: str = "") -> tuple:
     """(connect, read) for one /api/chat generate (D7, 2026-12-10).
 
-    The owner's turn on a model Ollama already holds loaded gets
-    LOCAL_GENERATE_WARM_TIMEOUT_S for the read: a warm brain that has not
-    answered by then is wedged, not thinking (healthy p99 5.7 s). A cold or
-    unknown model, a background job, or the knob at 0 keep the flat
-    _LOCAL_GENERATE_TIMEOUT, so a first load is never cut. Never raises."""
+    His voice turn (caller in _WARM_DEADLINE_CALLERS) on a model Ollama
+    already holds loaded gets LOCAL_GENERATE_WARM_TIMEOUT_S for the read: a
+    warm brain that has not answered a short spoken reply by then is wedged,
+    not thinking (healthy p99 5.7 s). Any other caller, a cold or unknown
+    model, a background job, or the knob at 0 keep the flat
+    _LOCAL_GENERATE_TIMEOUT, so a first load or a long generation is never
+    cut. Never raises."""
     base = _LOCAL_GENERATE_TIMEOUT
     try:
         warm = float(globals().get("LOCAL_GENERATE_WARM_TIMEOUT_S", 0) or 0)
         if background or warm <= 0 or warm >= float(base[1]):
+            return base
+        if (caller or "").strip().lower() not in _WARM_DEADLINE_CALLERS:
             return base
         if _local_model_resident(model_tag):
             return (base[0], warm)
@@ -26290,9 +26301,11 @@ def _call_local_llm(system: str, messages: list, max_tokens: int = 500, *,
         # Did an idle re-prime warm exactly this prefix? Logs
         # "[reprime] stale" when it did not (owner turns only).
         _reprime_check_stale(payload)
-        # The owner's turn on a loaded model gets the warm read deadline (D7);
-        # cold / unknown / background keep the flat budget.
-        _gen_timeout = _local_generate_timeout(model_tag, bool(_declared[1]))
+        # His voice turn on a loaded model gets the warm read deadline (D7);
+        # other callers, cold / unknown models and background keep the flat
+        # budget.
+        _gen_timeout = _local_generate_timeout(model_tag, bool(_declared[1]),
+                                               _declared[0])
         _prof("llm_post", f"sys={len(sys_prompt)}")
         _tt("mark", "llm_post", owner_only=True)
         r = None
@@ -27337,7 +27350,10 @@ def _text_wedge_note_timeout() -> None:
 #   * a turn on a LOADED model gives up after LOCAL_GENERATE_WARM_TIMEOUT_S
 #     (_local_generate_timeout), so a wedge costs 20 s a turn, not 50;
 #   * after a timed-out turn and after a reap, a 1-token PROBE (10 s) asks
-#     whether the brain answers; a pass clears the wedge at once;
+#     whether the brain answers at once; a pass skips the shed, a fail may
+#     shed. The probe never clears the reap counter: only a real turn that
+#     answers does, so a runner that answers tiny requests while real turns
+#     hang is still reaped after 2 timeouts, exactly as before D7;
 #   * a failed probe while RAM use is at/over LOCAL_WEDGE_SHED_RAM_PCT SHEDS:
 #     background brain calls pause for 10 minutes (core.local_traffic.PAUSE),
 #     a loaded SEPARATE vision model is asked to unload once, the probe runs
@@ -27411,8 +27427,13 @@ def _count_llama_server_procs() -> int | None:
 def _wedge_probe(model_tag: str, why: str) -> bool:
     """One 1-token /api/chat on ``model_tag`` with a 10 s read limit, sent with
     the runner's own num_ctx / keep_alive (the boot warm-up's body), so it can
-    never reload the model. Logs "[wedge] probe ok|fail ms=". A pass clears
-    the text wedge counter. Never raises."""
+    never reload the model. Logs "[wedge] probe ok|fail ms=". Never raises.
+
+    A pass ends this probe step (no shed) but does NOT clear the text wedge
+    counter: only a real turn that answers does (_text_wedge_note_ok). A
+    runner can answer a 1-token request while every real turn still hangs,
+    and clearing the counter on the probe then kept the 2-timeout reap from
+    ever firing (verifier, 2026-12-10)."""
     ok = False
     t0 = time.perf_counter()
     try:
@@ -27437,9 +27458,10 @@ def _wedge_probe(model_tag: str, why: str) -> bool:
     print(f"  [wedge] probe {'ok' if ok else 'fail'} ms={ms} why={why}")
     if ok:
         st = _WEDGE_STATE.get("text")
-        if st is not None and st.get("timeouts"):
-            print("  [wedge] the brain answers again - wedge cleared")
-        _wedge_note_ok("text")
+        n = int((st or {}).get("timeouts") or 0)
+        if n:
+            print(f"  [wedge] the brain answers a probe; real turns still "
+                  f"watched ({n}/{_WEDGE_THRESHOLD} timeouts)")
     return ok
 
 

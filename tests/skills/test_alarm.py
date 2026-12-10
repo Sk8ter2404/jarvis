@@ -1319,6 +1319,52 @@ class CutOffRingTests(_AlarmCase):
         self._quiet(mod.restore_persisted_alarms)
         self.assertEqual(self._re_ring(mod, rig), ("volume", 0.35, False))
 
+    def test_a_damaged_row_never_moves_the_volume(self):
+        # A row that will never ring (a time past a year out, or negative)
+        # is not trusted for his volume either, even with a valid pair.
+        cap = self.mod.ALARM_VOLUME
+        rows = [{"id": 5, "at": time.time() + 400 * 86400.0, "label": "",
+                 "before": [0.22, True], "ring_level": cap},
+                {"id": 6, "at": -5.0, "label": "",
+                 "before": [0.22, True], "ring_level": cap}]
+        mod, rig = self._fresh_start(rows, (cap, False))
+        self.assertEqual(self._quiet(mod.restore_persisted_alarms), 0)
+        self.assertEqual(self._writes(rig), [])
+        self.assertEqual(rig.volume, (cap, False))
+
+    def test_a_cut_off_re_ring_that_waits_behind_another_keeps_his_level(self):
+        # The cut-off ring's re-ring comes due while another alarm rings: it
+        # waits and tries again, and must still carry his pre-ring level
+        # (the saved pair), in memory and in the file.
+        rows = self._rows_left_by_a_crash_mid_ring()
+        cap = self.mod.ALARM_VOLUME
+        mod, rig = self._fresh_start(rows, (cap, False))
+        mod._volume_read = lambda: None      # nothing put back at start-up
+        self.assertEqual(self._quiet(mod.restore_persisted_alarms), 1)
+        mod._volume_read = lambda: rig.volume
+        with mod._lock:
+            (aid,) = list(mod._alarms)
+            mod._alarms[aid]["timer"].cancel()
+            want = mod._alarms[aid]["saved"]
+        self.assertEqual(want, {"before": (0.22, True), "ring_level": cap})
+        busy = {"id": 99, "label": "other", "at": time.time() - 3600.0,
+                "since": time.monotonic(), "stop": threading.Event(),
+                "why": "busy", "box": {}}
+        with mod._lock:
+            mod._ringing[0] = busy
+        try:
+            self._quiet(mod._fire, aid)
+        finally:
+            with mod._lock:
+                mod._ringing[0] = None
+        with mod._lock:
+            waiting = list(mod._alarms.values())
+        self.assertEqual(len(waiting), 1)
+        self.assertEqual(waiting[0]["saved"], want)
+        (row,) = self._file()
+        self.assertEqual(row["before"], [0.22, True])
+        self.assertEqual(row["ring_level"], cap)
+
 
 if __name__ == "__main__":
     unittest.main()

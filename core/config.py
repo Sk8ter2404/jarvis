@@ -470,13 +470,15 @@ BACKGROUND_TAG_STRICT = False
 # 90 %: every turn waited the full 50 s read timeout, a reap did not cure it,
 # and he heard "my local model isn't responding" again and again. Healthy
 # turns never need that long (p99 5.7 s; 1 of 254 over 20 s).
-# LOCAL_GENERATE_WARM_TIMEOUT_S — a turn of YOURS whose model Ollama already
-#   holds loaded (/api/ps) gives up after this many seconds instead of 50. A
-#   cold or unknown model keeps the 50 s, so a first load is never cut.
-#   Background jobs keep the 50 s. 0 = off (always 50 s).
+# LOCAL_GENERATE_WARM_TIMEOUT_S — a VOICE turn of yours whose model Ollama
+#   already holds loaded (/api/ps) gives up after this many seconds instead
+#   of 50. A cold or unknown model keeps the 50 s, so a first load is never
+#   cut. Background jobs and other requests (a long draft, a summary) keep
+#   the 50 s. 0 = off (always 50 s).
 # LOCAL_WEDGE_PROBE — after a timed-out turn, and after a wedge reap, send a
-#   1-token request (10 s limit) to see whether the brain answers again; a
-#   pass clears the wedge at once instead of waiting for your next turn.
+#   1-token request (10 s limit) to see at once whether the brain answers; a
+#   pass means no shed is needed. It never cancels the wedge count: two real
+#   turns that time out still restart the brain, as before.
 #   Log: "[wedge] probe ok|fail ms=". False = off.
 # LOCAL_WEDGE_SHED_RAM_PCT — when that probe fails AND memory use is at or
 #   above this percent: background brain jobs pause for 10 minutes, a loaded
