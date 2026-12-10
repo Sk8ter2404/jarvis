@@ -24584,6 +24584,59 @@ _LOCAL_LLM_PREFERENCE = (
 # does ~49) once the boot warm-up has paid the one-time model-load cost.
 _LOCAL_GENERATE_TIMEOUT = (5, 50)
 
+
+def _local_model_resident(model_tag: str) -> bool:
+    """Is exactly ``model_tag`` loaded in Ollama right now (GET /api/ps), at
+    the context window this process sends? False when it is not, or when
+    residency cannot be read (unknown counts as cold). Never raises."""
+    want = (model_tag or "").strip()
+    if not want:
+        return False
+
+    def _norm(tag: str) -> str:
+        tag = (tag or "").strip()
+        return tag if ":" in tag else tag + ":latest"
+    try:
+        for m in _ollama_loaded_models():
+            if not isinstance(m, dict):
+                continue
+            names = {_norm(m.get("name") or ""), _norm(m.get("model") or "")}
+            if _norm(want) not in names:
+                continue
+            # A runner loaded at another window is reloaded by the next
+            # request (Ollama keys runners by options): that is a cold load.
+            ctx = m.get("context_length")
+            if isinstance(ctx, int) and not isinstance(ctx, bool) and ctx > 0:
+                try:
+                    if ctx != int(_local_num_ctx(want)):
+                        return False
+                except Exception:
+                    pass
+            return True
+    except Exception:
+        return False
+    return False
+
+
+def _local_generate_timeout(model_tag: str, background: bool) -> tuple:
+    """(connect, read) for one /api/chat generate (D7, 2026-12-10).
+
+    The owner's turn on a model Ollama already holds loaded gets
+    LOCAL_GENERATE_WARM_TIMEOUT_S for the read: a warm brain that has not
+    answered by then is wedged, not thinking (healthy p99 5.7 s). A cold or
+    unknown model, a background job, or the knob at 0 keep the flat
+    _LOCAL_GENERATE_TIMEOUT, so a first load is never cut. Never raises."""
+    base = _LOCAL_GENERATE_TIMEOUT
+    try:
+        warm = float(globals().get("LOCAL_GENERATE_WARM_TIMEOUT_S", 0) or 0)
+        if background or warm <= 0 or warm >= float(base[1]):
+            return base
+        if _local_model_resident(model_tag):
+            return (base[0], warm)
+    except Exception:
+        pass
+    return base
+
 # Bind the real requests.Timeout class at import time so the read-timeout
 # `except` in _call_local_llm stays valid even when a test (or some other
 # caller) swaps the module-level `requests` for a bare Mock — referencing
@@ -24636,6 +24689,11 @@ def _ollama_chat_bounded(model, messages, *, caller: str = "",
     key the runner."""
     import ollama
     from core.ollama_opts import chat_options as _chat_options
+    _oc_name, _oc_bg = _lt.resolve_caller(caller, background)
+    if _oc_bg and _bg_brain_paused("ollama-chat", _oc_name):
+        # Raise like a refused call: every caller's except degrades already.
+        raise RuntimeError("background brain calls are paused (brain wedge, "
+                           "memory pressure)")
     client = ollama.Client(host=LOCAL_LLM_BASE_URL, timeout=_OLLAMA_CHAT_TIMEOUT_S)
     with _lt.call_scope(caller, background) as (_cn, _cb), _lt.slot():
         resp = client.chat(
@@ -26206,6 +26264,9 @@ def _call_local_llm(system: str, messages: list, max_tokens: int = 500, *,
         # Did an idle re-prime warm exactly this prefix? Logs
         # "[reprime] stale" when it did not (owner turns only).
         _reprime_check_stale(payload)
+        # The owner's turn on a loaded model gets the warm read deadline (D7);
+        # cold / unknown / background keep the flat budget.
+        _gen_timeout = _local_generate_timeout(model_tag, bool(_declared[1]))
         _prof("llm_post", f"sys={len(sys_prompt)}")
         _tt("mark", "llm_post", owner_only=True)
         r = None
@@ -26216,7 +26277,7 @@ def _call_local_llm(system: str, messages: list, max_tokens: int = 500, *,
             with _lt.TRACKER.track():
                 r = requests.post(f"{LOCAL_LLM_BASE_URL}/api/chat",
                                   json=payload,
-                                  timeout=_LOCAL_GENERATE_TIMEOUT)
+                                  timeout=_gen_timeout)
             if _PROF_ON:
                 _prof("llm_resp", _prof_ollama(r))
             # Ollama's own counters for the served-via line and the turn's
@@ -26249,6 +26310,9 @@ def _call_local_llm(system: str, messages: list, max_tokens: int = 500, *,
             # ollama.exe. The vision path got a detector in v2.0.58; the chat
             # path (the one that answers EVERY turn) had none. 2026-07-14 audit.
             _text_wedge_note_timeout()
+            # D7 (2026-12-10): ask at once, off this thread, whether the brain
+            # answers a 1-token request, instead of waiting for the next turn.
+            _wedge_probe_async(model_tag, "timeout")
             return (None, "fail")
         except Exception as _e:
             print(f"  [local-llm] call failed: {_e}")
@@ -26265,6 +26329,8 @@ def _call_local_llm(system: str, messages: list, max_tokens: int = 500, *,
     # from another thread mid-turn is named in the log (speed plan R5c).
     _note_untagged_local_call("chat", sys._getframe(1), caller)
     _declared = _lt.resolve_caller(caller, background)
+    if _declared[1] and _bg_brain_paused("chat", _declared[0]):
+        return None
     try:
         with _lt.call_scope(*_declared) as (_cn, _cb), _lt.slot():
             text, kind = _generate(model)
@@ -26975,6 +27041,9 @@ def _call_local_vision_raw(question: str, png_images: list[bytes],
         # the trace / resize wrapper (2026-10-05): name ITS caller
         _caller_frame = _caller_frame.f_back or _caller_frame
     _note_untagged_local_call("vision", _caller_frame)
+    _vis_name, _vis_bg = _lt.resolve_caller(caller, background)
+    if _vis_bg and _bg_brain_paused("vision", _vis_name):
+        return None
     _lt.wait_for_quiet()
     # VRAM brick guard (REVIEW_FINDINGS_2 P0-2/P0-3): if the big 30B-class brain
     # is already pinned in VRAM, loading the VLM on top co-loads a 2nd model and
@@ -27206,6 +27275,9 @@ def _wedge_note_timeout(path: str) -> None:
             for other in _WEDGE_STATE.values():
                 other["timeouts"] = 0
             print(f"  [{tag}] ollama stack restarted after the wedge")
+            # D7: count leftover runners (read-only) and prove the brain
+            # answers again rather than waiting for his next turn.
+            _wedge_after_reap(path)
         except Exception as _re:
             print(f"  [{tag}] wedge reap raised {type(_re).__name__}: {_re}")
 
@@ -27227,6 +27299,236 @@ def _text_wedge_note_ok() -> None:
 
 def _text_wedge_note_timeout() -> None:
     _wedge_note_timeout("text")
+
+
+# ── brain-wedge recovery + memory-pressure shedding (D7, 2026-12-10) ────────
+# Live 2026-11-16 23:59-00:12 the local brain wedged with RAM above 90 %: four
+# turns each waited the flat 50 s read, the reap at 00:04 did not cure it, two
+# more timed out ("a reap ran recently - not thrashing"), then "BOTH local and
+# cloud unavailable": about 13 minutes of a broken assistant. Three pieces,
+# none of them a new way to kill anything (_reap_wedged_ollama stays the only
+# one):
+#   * a turn on a LOADED model gives up after LOCAL_GENERATE_WARM_TIMEOUT_S
+#     (_local_generate_timeout), so a wedge costs 20 s a turn, not 50;
+#   * after a timed-out turn and after a reap, a 1-token PROBE (10 s) asks
+#     whether the brain answers; a pass clears the wedge at once;
+#   * a failed probe while RAM use is at/over LOCAL_WEDGE_SHED_RAM_PCT SHEDS:
+#     background brain calls pause for 10 minutes (core.local_traffic.PAUSE),
+#     a loaded SEPARATE vision model is asked to unload once, the probe runs
+#     again, and one fixed line says why (at most once per 10 minutes).
+# Log lines carry numbers and caller tags only. Tag: [wedge].
+_WEDGE_PROBE_TIMEOUT_S = 10.0
+_WEDGE_SHED_PAUSE_S = 600.0
+_WEDGE_SAY_EVERY_S = 600.0
+_WEDGE_SHED_LINE = ("Sir, my local brain is short on memory, so I have paused "
+                    "some background work for ten minutes while it recovers.")
+_wedge_rec_lock = threading.Lock()
+_wedge_rec = {"probing": False, "said_at": None, "unloaded": False}
+_wedge_clock = time.monotonic          # a seam: tests drive it by hand
+
+
+def _wedge_recovery_armed() -> bool:
+    """The probe / shed / orphan count act on the SHARED Ollama server, so
+    they stay off in the staging candidate and the unit-test harness (the
+    same four-signal sentinel as _reap_wedged_ollama); tests that exercise
+    them patch this. Never raises."""
+    try:
+        return not (os.environ.get("JARVIS_STAGING", "").strip() == "1"
+                    or os.environ.get("JARVIS_TEST_MODE", "").strip() == "1"
+                    or "--staging" in sys.argv
+                    or _is_staging())
+    except Exception:
+        return False
+
+
+def _bg_brain_paused(where: str, caller_name: str) -> bool:
+    """True (and logged) when background brain calls are paused by a wedge
+    shed. Only ever asked for a BACKGROUND call. Never raises."""
+    try:
+        if not _lt.PAUSE.active():
+            return False
+        print(f"  [wedge] paused: background {where} call from "
+              f"{caller_name or 'untagged'} skipped "
+              f"({_lt.PAUSE.remaining():.0f} s left)")
+        return True
+    except Exception:
+        return False
+
+
+def _ram_percent() -> float | None:
+    """System memory in use, percent (the self-diagnostic's RAM reading,
+    psutil.virtual_memory). None when it cannot be read. Never raises."""
+    try:
+        import psutil  # type: ignore
+        return float(psutil.virtual_memory().percent)
+    except Exception:
+        return None
+
+
+def _count_llama_server_procs() -> int | None:
+    """How many llama-server.exe processes exist (READ-ONLY: nothing is
+    stopped). None when they cannot be counted. Never raises."""
+    try:
+        import psutil  # type: ignore
+        n = 0
+        for p in psutil.process_iter(["name"]):
+            try:
+                if (p.info.get("name") or "").lower() == "llama-server.exe":
+                    n += 1
+            except Exception:
+                continue
+        return n
+    except Exception:
+        return None
+
+
+def _wedge_probe(model_tag: str, why: str) -> bool:
+    """One 1-token /api/chat on ``model_tag`` with a 10 s read limit, sent with
+    the runner's own num_ctx / keep_alive (the boot warm-up's body), so it can
+    never reload the model. Logs "[wedge] probe ok|fail ms=". A pass clears
+    the text wedge counter. Never raises."""
+    ok = False
+    t0 = time.perf_counter()
+    try:
+        payload = {
+            "model": model_tag,
+            "messages": [{"role": "user", "content": "ok"}],
+            "stream": False,
+            "options": {"num_predict": 1, "num_ctx": _local_num_ctx(model_tag)},
+            "keep_alive": _local_keep_alive(),
+        }
+        with _lt.TRACKER.track():
+            r = requests.post(f"{LOCAL_LLM_BASE_URL}/api/chat", json=payload,
+                              timeout=(5, _WEDGE_PROBE_TIMEOUT_S))
+        ok = bool(getattr(r, "ok", False))
+        if ok:
+            body = r.json()
+            ok = isinstance(body, dict) and isinstance(body.get("message"), dict)
+    except Exception:
+        ok = False
+    ms = int((time.perf_counter() - t0) * 1000)
+    print(f"  [wedge] probe {'ok' if ok else 'fail'} ms={ms} why={why}")
+    if ok:
+        st = _WEDGE_STATE.get("text")
+        if st is not None and st.get("timeouts"):
+            print("  [wedge] the brain answers again - wedge cleared")
+        _wedge_note_ok("text")
+    return ok
+
+
+def _wedge_unload_vision_once() -> None:
+    """Ask Ollama to unload a loaded SEPARATE vision model (keep_alive 0),
+    once per shed episode. Never the chat model: when chat and vision share
+    one tag, unloading it would unload the brain. Never raises."""
+    try:
+        with _wedge_rec_lock:
+            if _wedge_rec["unloaded"]:
+                return
+            _wedge_rec["unloaded"] = True
+        vis = (LOCAL_VISION_MODEL or "").strip()
+        if not vis:
+            return
+        if _vision_shares_chat_model():
+            print("  [wedge] shed: vision shares the chat model - not unloading it")
+            return
+        if not _local_vision_model_already_resident():
+            print("  [wedge] shed: no separate vision model is loaded")
+            return
+        r = requests.post(f"{LOCAL_LLM_BASE_URL}/api/generate",
+                          json={"model": vis, "keep_alive": 0},
+                          timeout=(2, 10))
+        print(f"  [wedge] shed: asked Ollama to unload the vision model "
+              f"(HTTP {getattr(r, 'status_code', '?')})")
+    except Exception as e:
+        print(f"  [wedge] shed: vision unload failed ({type(e).__name__})")
+
+
+def _wedge_say_once() -> None:
+    """The one spoken line for a shed, at most once per _WEDGE_SAY_EVERY_S.
+    Never raises."""
+    try:
+        now = float(_wedge_clock())
+        with _wedge_rec_lock:
+            last = _wedge_rec["said_at"]
+            if last is not None and now - last < _WEDGE_SAY_EVERY_S:
+                return
+            _wedge_rec["said_at"] = now
+        proactive_announce(_WEDGE_SHED_LINE, source="brain-wedge")
+    except Exception as e:
+        print(f"  [wedge] could not queue the shed line ({e})")
+
+
+def _wedge_maybe_shed(model_tag: str) -> bool:
+    """A probe failed: shed load when memory is short (see the block above).
+    Returns True when the brain answered the follow-up probe. Never raises."""
+    try:
+        limit = float(globals().get("LOCAL_WEDGE_SHED_RAM_PCT", 0) or 0)
+        if limit <= 0:
+            return False
+        pct = _ram_percent()
+        if pct is None or pct < limit:
+            print(f"  [wedge] probe failed; RAM "
+                  f"{'unknown' if pct is None else f'{pct:.0f}%'} "
+                  f"(shed at {limit:.0f}%) - not shedding")
+            return False
+        started = _lt.PAUSE.pause(_WEDGE_SHED_PAUSE_S, "brain-wedge")
+        if started:
+            with _wedge_rec_lock:
+                _wedge_rec["unloaded"] = False      # a new episode
+            print(f"  [wedge] shed: RAM {pct:.0f}% - background brain calls "
+                  f"paused {_WEDGE_SHED_PAUSE_S:.0f} s")
+        _wedge_unload_vision_once()
+        _wedge_say_once()
+        return _wedge_probe(model_tag, "shed")
+    except Exception as e:
+        print(f"  [wedge] shed failed ({type(e).__name__}: {e})")
+        return False
+
+
+def _wedge_probe_and_shed(model_tag: str, why: str) -> None:
+    """Probe; on a failure, shed (which probes again). Single-flight: a
+    probe already running covers this request. Never raises."""
+    with _wedge_rec_lock:
+        if _wedge_rec["probing"]:
+            return
+        _wedge_rec["probing"] = True
+    try:
+        if not _wedge_probe(model_tag, why):
+            _wedge_maybe_shed(model_tag)
+    except Exception as e:
+        print(f"  [wedge] probe step failed ({type(e).__name__}: {e})")
+    finally:
+        with _wedge_rec_lock:
+            _wedge_rec["probing"] = False
+
+
+def _wedge_probe_async(model_tag: str, why: str) -> None:
+    """After a timed-out turn: probe (and shed) on a daemon thread, so the
+    turn's own honest failure line is not delayed. Never raises."""
+    try:
+        if not LOCAL_WEDGE_PROBE or not _wedge_recovery_armed():
+            return
+        threading.Thread(target=_wedge_probe_and_shed, args=(model_tag, why),
+                         name="wedge-probe", daemon=True).start()
+    except Exception:
+        pass
+
+
+def _wedge_after_reap(path: str) -> None:
+    """After a wedge reap + restart (runs on the reap thread): log how many
+    llama-server processes are left (a reap that leaves one orphans ~13 GB
+    of VRAM - hard-won lesson), then probe the text brain. Never raises."""
+    try:
+        if not _wedge_recovery_armed():
+            return
+        n = _count_llama_server_procs()
+        if n is not None:
+            print(f"  [wedge] after reap: {n} llama-server process(es)"
+                  + (f" - {n - 1} orphan(s)?" if n > 1 else ""))
+        if path == "text" and LOCAL_WEDGE_PROBE:
+            _wedge_probe_and_shed(_get_local_llm_model(), "reap")
+    except Exception as e:
+        print(f"  [wedge] after-reap step failed ({type(e).__name__}: {e})")
 
 
 def _cached_system_param(full_prompt: str):
@@ -52393,6 +52695,9 @@ def _local_complete(system: str, messages: list, *, max_tokens: int = 220,
     did_post = False
     try:
         if not LOCAL_LLM_FALLBACK:
+            return None
+        _lc_name, _lc_bg = _lt.resolve_caller(caller, background)
+        if _lc_bg and _bg_brain_paused("complete", _lc_name):
             return None
         if local_only and not _is_loopback_url(LOCAL_LLM_BASE_URL):
             print("  [local-complete] refused: the local LLM URL is not "

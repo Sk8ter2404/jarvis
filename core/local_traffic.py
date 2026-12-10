@@ -622,6 +622,72 @@ class BackgroundGate:
 GATE = BackgroundGate()
 
 
+class BackgroundPause:
+    """A timed pause of BACKGROUND local-model calls (D7, 2026-12-10).
+
+    When the local brain is wedged AND the PC is short on memory (live
+    2026-11-16: RAM above 90 %, 13 minutes of "my local model isn't
+    responding"), the background callers (learning batches, the session
+    checkpoint, the credits monitor, briefing summaries, proactive remarks)
+    are held off for a while so the owner's turns get the memory back. The
+    monolith's local POST sites ask ``active()`` for a background call and skip
+    it while it is True. Foreground calls are never paused. The pause ends on
+    its own; nothing has to remember to lift it. One shared helper, so a later
+    background scheduler can reuse it rather than add a second one. Stdlib,
+    thread-safe, injectable clock; never raises."""
+
+    def __init__(self, clock=None):
+        self._lock = threading.Lock()
+        self._clock = clock or time.monotonic
+        self._until = 0.0
+        self._reason = ""
+
+    def pause(self, seconds: float, reason: str = "") -> bool:
+        """Pause background calls for ``seconds`` from now (never shortening
+        a pause already running). True when this STARTED a pause (none was
+        active): the caller's cue that a new episode began."""
+        try:
+            now = float(self._clock())
+            secs = max(0.0, float(seconds))
+        except Exception:
+            return False
+        with self._lock:
+            started = now >= self._until
+            self._until = max(self._until, now + secs)
+            if started:
+                self._reason = str(reason or "")[:48]
+            return started
+
+    def active(self) -> bool:
+        try:
+            now = float(self._clock())
+        except Exception:
+            return False
+        with self._lock:
+            return now < self._until
+
+    def remaining(self) -> float:
+        try:
+            now = float(self._clock())
+        except Exception:
+            return 0.0
+        with self._lock:
+            return max(0.0, self._until - now)
+
+    def reason(self) -> str:
+        with self._lock:
+            return self._reason
+
+    def clear(self) -> None:
+        with self._lock:
+            self._until = 0.0
+            self._reason = ""
+
+
+# The process-wide background pause (see BackgroundPause).
+PAUSE = BackgroundPause()
+
+
 @contextlib.contextmanager
 def slot(gate=None):
     """Hold the background slot for the current thread's background job while
