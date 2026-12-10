@@ -54945,6 +54945,30 @@ def _run_alarm_list_shortcut(text: str) -> bool:
         empty_reply="I could not read the alarm list just now, sir.")
 
 
+def _agent_mode_shortcut(text: str) -> bool:
+    """AGENT_MODE (P3a, skills/agent_mode.py): an explicit hand-off phrase
+    starts an agent job with no brain call and speaks the short line the
+    skill returns at once (the job runs on its own thread; its result is
+    said later). False when the skill is not loaded / off or the line is no
+    hand-off phrase. Never raises."""
+    try:
+        mod = sys.modules.get("skill_agent_mode")
+        if mod is None:
+            return False
+        line = mod.voice_shortcut(text)
+        if not line:
+            return False
+        print("  [agent-mode] explicit hand-off")
+        print(f"  JARVIS: {line}")
+        _append_turn(text, line)
+        _speak(line)
+        set_state("idle")
+        return True
+    except Exception as _e:
+        print(f"  [agent-mode] shortcut failed: {type(_e).__name__}")
+        return False
+
+
 def _run_voice_shortcuts(text: str) -> bool:
     """Normal-mode voice shortcuts that bypass the LLM round-trip: replay-
     last-action, the TTS-backend toggle, conversation-mode toggle /
@@ -54974,6 +54998,10 @@ def _run_voice_shortcuts(text: str) -> bool:
     # A plain "set an alarm for <time>" / "wake me up at <time>": the alarm
     # skill itself, never the brain's reading of the time.
     if _run_alarm_set_shortcut(text):
+        return True
+    # Agent mode (P3a, AGENT_MODE, default off): an EXPLICIT hand-off phrase
+    # ("have Claude research ...") starts a background job from code.
+    if _agent_mode_shortcut(text):
         return True
     # Replay-last-action voice trigger: 'do that again' / 'replay that'
     # / 'do it again' / 'do that on monitor right' — re-fires the most

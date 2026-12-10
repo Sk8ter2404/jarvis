@@ -407,6 +407,51 @@ AGENT_DESK_ANNOUNCE = False
 AGENT_DESK_POLL_S = 60.0
 AGENT_OFFICE_URL = "http://127.0.0.1:8795"
 
+# ─── Agent mode (core/agent_mode.py + skills/agent_mode.py, P3a 2026-12-10) ─
+# "Jarvis, have Claude research ..." hands a hard job to Claude Code headless
+# on your Claude PLAN, in the background: research (web), inspect (JARVIS's
+# own read-only status tools, no web) or draft (a file in its job folder). It
+# never acts: sends / buys / deletes / desktop come back as proposals for your
+# yes. OFF by default. Before a job can run it also needs (see
+# JARVIS-Research/brain_overhaul_20261210/agent_mode_build.md):
+#   * your one-time Claude sign-in in AGENT_CLAUDE_CONFIG_DIR ("" =
+#     ~/.claude-jarvis), done by you in your own terminal;
+#   * no ANTHROPIC_API_KEY in your environment (it would bill the API);
+#   * the CLI version listed in AGENT_CLI_VERIFIED (comma list) after the P3b
+#     live checks - a CLI update pauses jobs until it is re-checked.
+# AGENT_CLAUDE_BIN — full path to claude.exe ("" = claude on PATH; never a
+#   .cmd shim). AGENT_JOBS_DIR — "" = <repo drive>\JARVIS-agent (jobs\<id>
+#   empty folders + conf\<id>). AGENT_PLAN_AUTH_SOURCES — the system/init
+#   apiKeySource values that mean "plan login" (verify in P3b).
+# Brakes: AGENT_MAX_TURNS, AGENT_MAX_BUDGET_USD (an estimate per job),
+#   AGENT_TIMEOUT_S, AGENT_MAX_CONCURRENT, AGENT_DAILY_JOBS, AGENT_DAILY_USD.
+#   data/automation_off stops new jobs.
+# AGENT_INSPECT_CALENDAR — inspect jobs may read your calendar (your yes).
+# AGENT_SPEAK_RESULTS — say results when done (held in the quiet hours);
+#   AGENT_PHONE_PING — a content-free "job N finished" phone ping.
+# AGENT_PLAIN_PHRASES — "research / look into / figure out / work on this
+#   ..." also hand off (False = only phrases naming Claude or the agent).
+# AGENT_LOG_TITLE_WORDS — words of the ask kept as the job log's title.
+AGENT_MODE = False
+AGENT_CLAUDE_BIN = ""
+AGENT_CLAUDE_CONFIG_DIR = ""
+AGENT_JOBS_DIR = ""
+AGENT_CLI_VERIFIED = ""
+AGENT_PLAN_AUTH_SOURCES = "none"
+AGENT_MODEL = "sonnet"
+AGENT_EFFORT = "medium"
+AGENT_MAX_TURNS = 25
+AGENT_MAX_BUDGET_USD = 3.0
+AGENT_TIMEOUT_S = 600.0
+AGENT_MAX_CONCURRENT = 2
+AGENT_DAILY_JOBS = 8
+AGENT_DAILY_USD = 12.0
+AGENT_INSPECT_CALENDAR = False
+AGENT_SPEAK_RESULTS = True
+AGENT_PHONE_PING = False
+AGENT_PLAIN_PHRASES = True
+AGENT_LOG_TITLE_WORDS = 6
+
 # ─── Local prompt-prefix stability (2026-09-29) ────────────────────────
 # The local model re-evaluates the WHOLE prompt (~3 s for ~12k tokens,
 # measured) whenever the system prompt changes between turns; an unchanged
