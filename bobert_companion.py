@@ -15347,6 +15347,33 @@ def _audio_flap_speak(messages, tagged: bool = True) -> bool:
     return ok
 
 
+# Row 444: what a refresh pass's switch sentence CLAIMS about where audio is,
+# keyed by the sentence and picked up by _audio_device_announce, so the
+# sentence's path (_enqueue_device_announcement) keeps its one-argument
+# contract. Bounded: only the newest few are kept.
+_audio_switch_claims: dict = {}
+_AUDIO_SWITCH_CLAIMS_MAX = 8
+
+
+def _note_audio_switch_claim(message: str, claim) -> None:
+    """Remember claim for the switch sentence message. Never raises."""
+    try:
+        _audio_switch_claims.pop(message, None)
+        _audio_switch_claims[message] = claim
+        while len(_audio_switch_claims) > _AUDIO_SWITCH_CLAIMS_MAX:
+            _audio_switch_claims.pop(next(iter(_audio_switch_claims)), None)
+    except Exception:
+        pass
+
+
+def _take_audio_switch_claim(message: str):
+    """The claim noted for message (used up), or None. Never raises."""
+    try:
+        return _audio_switch_claims.pop(message, None)
+    except Exception:
+        return None
+
+
 def _audio_device_announce(message: str, kind: str = "switch",
                            device=None) -> bool:
     """THE entry point for an audio-device sentence (see the block above).
@@ -15363,6 +15390,8 @@ def _audio_device_announce(message: str, kind: str = "switch",
         return False
     try:
         _audio_flap_sync_cfg()
+        if device is None and kind == "switch":
+            device = _take_audio_switch_claim(message)
         out = (_audio_flap.submit(message, kind, device=device)
                if device is not None else _audio_flap.submit(message, kind))
     except Exception as e:
@@ -15429,20 +15458,16 @@ def _audio_flap_flush() -> bool:
     return _audio_flap_speak(out)
 
 
-def _enqueue_device_announcement(message: str, kind: str = "switch",
-                                 device=None) -> None:
+def _enqueue_device_announcement(message: str, kind: str = "switch") -> None:
     """Audio-device change notifier -- routed through the flap governor
     (_audio_device_announce) so a bouncing device cannot talk every few
     seconds. ``kind`` "other" (e.g. the wake-word-down line) bypasses the
-    governor. ``device``: the switch claim (see _audio_device_announce).
-    Keeps the dedicated `[audio]` log tag for the console-fallback path."""
+    governor. Keeps the dedicated `[audio]` log tag for the console-fallback
+    path."""
     if kind not in _audio_flap_mod.GOVERNED_KINDS and kind != "alert":
         proactive_announce(message, source="audio")
         return
-    if device is not None:
-        _audio_device_announce(message, kind, device=device)
-    else:
-        _audio_device_announce(message, kind)
+    _audio_device_announce(message, kind)
 
 
 def _wake_word_resume_or_report(det) -> bool:
@@ -16183,8 +16208,9 @@ def _announce_device_changes(switches) -> None:
         if parts:
             # The sentence carries what it claims, so a HELD copy is
             # re-checked before it is spoken (row 444).
-            _enqueue_device_announcement(_device_change_sentence(parts),
-                                         device=tuple(claim))
+            sentence = _device_change_sentence(parts)
+            _note_audio_switch_claim(sentence, tuple(claim))
+            _enqueue_device_announcement(sentence)
     except Exception as e:
         print(f"  [audio] device-change announcement failed: {e}")
 
