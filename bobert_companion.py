@@ -27430,6 +27430,7 @@ def _wedge_probe(model_tag: str, why: str) -> bool:
         if ok:
             body = r.json()
             ok = isinstance(body, dict) and isinstance(body.get("message"), dict)
+            _lt.note_call("wedge_probe", True, "local")
     except Exception:
         ok = False
     ms = int((time.perf_counter() - t0) * 1000)
