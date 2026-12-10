@@ -8,11 +8,22 @@ on the PC by itself. He asks ("Jarvis, have Claude research ..."), JARVIS says
 a short line at once from code, a background thread runs ``claude -p`` in an
 empty job folder, and when it ends JARVIS says one to three sentences and
 keeps the full answer in the job log. Anything that would send, delete, buy,
-use the desktop or run code comes back as a PROPOSAL: read aloud, run only on
-his own yes through the existing confirm gates (core/action_risk +
-bobert_companion._pending_confirmation), and outward ones (send / spend /
-delete / desktop) never by voice at all until P4 is on - they wait for the
-dashboard's typed confirm.
+use the desktop or run code comes back as a PROPOSAL. Proposals are DEFAULT
+DENY (security review 2026-12-10): only a short list of local, reversible
+actions (VOICE_APPROVABLE, with plain short args he hears in full) can go on
+the existing spoken-yes gate (bobert_companion._pending_confirmation); every
+other proposal is HELD - read out, kept in the agent log for him to do
+himself, never runnable by voice. Name patterns (ACTION_CONFIRM_RULES) cannot
+list every action that sends, spends, browses, opens a URL, moves a file or
+writes smart-home state, so they are not the boundary here.
+
+Hand-offs and approvals come only from HIS OWN WORDS: the voice shortcut reads
+the owner's line. Starting a job and approving a proposal are not registered
+actions (the brain cannot dispatch them); their entry points re-check the
+owner utterance of the turn in progress (core/owner_turn) and build the task
+from it, never from an argument (no history, no memory, no injected text).
+Job output is spoken with questions and offers removed and is recorded in the
+conversation only as a neutral code line, never as JARVIS's question.
 
 OFF BY DEFAULT (AGENT_MODE = False). It also needs, before any job can run:
   * his own Claude sign-in in a JARVIS-only profile (AGENT_CLAUDE_CONFIG_DIR,
@@ -181,10 +192,23 @@ NEVER_EXPOSED = (
     "approve_proposal", "cancel_job", "*token*", "*password*", "*secret*",
 )
 # The confirm-rule categories a proposal may NEVER run in (refused outright),
-# and the ones that never run by voice (dashboard typed confirm only, 11.3.8).
+# and the ones named when a held proposal is read out (11.3.8).
 REFUSED_REASONS = frozenset({_risk.RUNS_CODE, _risk.STOPS_JARVIS})
 OUTWARD_REASONS = frozenset({_risk.SENDS, _risk.SPENDS, _risk.DELETES, _risk.DESKTOP})
 MAX_PROPOSALS = 3
+# DEFAULT DENY: the ONLY actions a job's proposal may put on the spoken-yes
+# gate. Local, reversible, no network, nothing outward, no smart-home write,
+# no URL, no file move, nothing that changes how JARVIS listens (PLAN 2.2 Tier
+# P, 11.3.8). Every other proposal is held for him to do himself. Widening
+# this list is a code change with a test, never a setting.
+VOICE_APPROVABLE = frozenset({"set_timer", "set_alarm", "add_reminder",
+                              "add_shopping_item", "set_volume"})
+# A voice-approvable proposal's args must be short plain words he hears IN
+# FULL in the confirm line (no URL, no brackets, no question, nothing that
+# clean_spoken would strip).
+_VOICE_ARGS_RE = re.compile(r"(?:[A-Za-z0-9][A-Za-z0-9 ,:'%-]{0,59})?")
+HELD_LINE = ("I won't run that one on a spoken yes, sir: {why}. It's in the "
+             "agent log if you want to do it yourself.")
 
 # Flags that must never appear in a job's argv.
 FORBIDDEN_ARGS = (
@@ -205,11 +229,24 @@ REQUIRED_FLAGS = (
 # Built-in tools that are always refused, on top of --restricted.
 DENIED_TOOLS = ("Bash", "PowerShell", "NotebookEdit", "KillShell", "BashOutput")
 # WebFetch never reaches this machine, the LAN or the tailnet (11.3.4).
+# Second line only: WebFetch upgrades http to https (the dashboard and the
+# bridge speak plain http on loopback), and the dashboard refuses a foreign
+# Host header on its loopback bind, so a public name that resolves to
+# 127.0.0.1 is refused there. Single-label LAN names and names that resolve to
+# a LAN address cannot be expressed as a domain rule: P3b checks them live.
 WEB_DENY_DOMAINS = (
-    "localhost", "127.0.0.1", "0.0.0.0", "[::1]", "::1", "*.localhost",
+    "localhost", "localhost.", "*.localhost", "*.localhost.",
+    # exact literals too, in case a CLI version matches without wildcards
+    "127.0.0.1", "127.1", "0.0.0.0", "0",
+    "127.*", "0.*", "0x*", "0177*", "2130706433", "[::1]", "::1", "[::]",
+    "[::ffff:*", "::ffff:*", "[fc*", "fc*:*", "[fd*", "fd*:*", "[fe8*",
+    "fe8*:*", "[fe9*", "[fea*", "[feb*",
     "10.*", "172.16.*", "172.17.*", "172.18.*", "172.19.*", "172.2*",
     "172.30.*", "172.31.*", "192.168.*", "169.254.*", "100.*", "*.ts.net",
     "*.local", "*.lan", "*.home", "*.home.arpa", "*.internal", "*.test",
+    "*.intranet", "*.corp", "*.localdomain",
+    "nip.io", "*.nip.io", "sslip.io", "*.sslip.io", "xip.io", "*.xip.io",
+    "localtest.me", "*.localtest.me", "lvh.me", "*.lvh.me",
 )
 
 # The job's environment is an ALLOW-list. Everything else is dropped.
@@ -413,19 +450,77 @@ def _posix(p: str) -> str:
     return os.path.abspath(p).replace("\\", "/")
 
 
-def deny_rules(conf_dir: str) -> list:
+def web_deny_domains() -> list:
+    """WEB_DENY_DOMAINS plus AGENT_WEB_DENY_EXTRA (his own reverse-proxy or
+    LAN names; a setting, so no private name sits in the public repo)."""
+    out = list(WEB_DENY_DOMAINS)
+    for d in _csv("AGENT_WEB_DENY_EXTRA", ""):
+        d = re.sub(r"[^A-Za-z0-9.*:\[\]-]", "", d)
+        if d and d not in out:
+            out.append(d)
+    return out
+
+
+def _drive_roots() -> list:
+    """The drive letters Windows has right now ("C:", "D:", ...), from the
+    GetLogicalDrives bit mask (no disk I/O, never waits on a network drive).
+    [] elsewhere or on any error."""
+    if os.name != "nt":
+        return []
+    try:
+        import ctypes
+        mask = int(ctypes.windll.kernel32.GetLogicalDrives())  # type: ignore[attr-defined]
+    except Exception:
+        return []
+    return [f"{chr(65 + i)}:" for i in range(26) if mask & (1 << i)]
+
+
+# Folders under his home that a job never reads, even when the job folder is
+# itself inside the home folder (then the home folder as a whole cannot be
+# denied without denying the job's own folder).
+_HOME_PRIVATE = (".claude*", ".ssh", ".aws", ".azure", ".config", ".docker",
+                 ".gnupg", ".kube", "AppData", "Documents", "Desktop",
+                 "Downloads", "OneDrive*", "Pictures", "Nextcloud*", "Dropbox*",
+                 "Google Drive*", "iCloud*")
+
+
+def deny_roots(conf_dir: str, job_folder: Optional[str] = None) -> list:
+    """The folders a job's file tools are denied (second line behind
+    --restricted, which confines them to the job folder; P3b proves both):
+    the conf folder (the MCP token), JARVIS's tree, the Claude profiles, his
+    home folder (or its private folders when the job folder is inside it)
+    and every OTHER drive. Never the job folder or a folder holding it."""
+    conf_dir = os.path.abspath(conf_dir)
+    root = os.path.dirname(os.path.dirname(conf_dir))          # <root>/conf/<id>
+    folder = os.path.abspath(job_folder) if job_folder else os.path.join(root, "jobs")
+    home = os.path.abspath(os.path.expanduser("~"))
+    cands = [os.path.dirname(conf_dir), conf_dir, REPO_DIR, profile_dir()]
+    if _inside(folder, home):
+        cands += [os.path.join(home, x) for x in _HOME_PRIVATE]
+    else:
+        cands.append(home)
+    job_drive = os.path.normcase(os.path.splitdrive(folder)[0])
+    for d in _drive_roots():
+        if os.path.normcase(d) != job_drive:
+            cands.append(d + os.sep)
+    out: list = []
+    for c in cands:
+        if not c or c in out:
+            continue
+        if _inside(folder, c.rstrip("*")) and "*" not in c:
+            continue                       # never deny the job's own folder
+        out.append(c)
+    return out
+
+
+def deny_rules(conf_dir: str, job_folder: Optional[str] = None) -> list:
     """--disallowedTools entries: the shell tools, WebFetch to local / LAN /
-    tailnet hosts, and file reads of the conf folder (the MCP token) and of
-    JARVIS's own tree. (--restricted already confines file tools to the job
-    folder; these are the second line, verified live in P3b.)"""
+    tailnet hosts, and file access to every deny_roots folder."""
     rules = list(DENIED_TOOLS)
-    rules += [f"WebFetch(domain:{d})" for d in WEB_DENY_DOMAINS]
-    roots = []
-    for root in (os.path.dirname(os.path.abspath(conf_dir)), conf_dir, REPO_DIR, profile_dir()):
-        if root and root not in roots:
-            roots.append(root)
-    for root in roots:
-        p = _posix(root).lstrip("/")
+    rules += [f"WebFetch(domain:{d})" for d in web_deny_domains()]
+    for root in deny_roots(conf_dir, job_folder):
+        star = "*" if root.endswith("*") else ""
+        p = _posix(root.rstrip("*")).rstrip("/").lstrip("/") + star
         for tool in ("Read", "Edit", "Write", "Glob", "Grep"):
             rules.append(f"{tool}(//{p}/**)")
     return rules
@@ -434,7 +529,8 @@ def deny_rules(conf_dir: str) -> list:
 def build_argv(cli: list, template: str, task: str, *, conf_dir: str,
                mcp_config: Optional[str] = None, settings_file: Optional[str] = None,
                jarvis_names=(), lim: Optional[dict] = None,
-               model: Optional[str] = None, effort: Optional[str] = None) -> list:
+               model: Optional[str] = None, effort: Optional[str] = None,
+               job_folder: Optional[str] = None) -> list:
     t = TEMPLATES[template]
     lim = lim or limits()
     builtin, allowed = template_tools(t, jarvis_names)
@@ -449,7 +545,7 @@ def build_argv(cli: list, template: str, task: str, *, conf_dir: str,
         "--permission-mode", "dontAsk", "--permission-prompts", "none",
         "--tools", ",".join(builtin),
         "--allowedTools", ",".join(allowed),
-        "--disallowedTools", ",".join(deny_rules(conf_dir)),
+        "--disallowedTools", ",".join(deny_rules(conf_dir, job_folder)),
         "--strict-mcp-config",
     ]
     if t.jarvis_tools and mcp_config:
@@ -466,10 +562,11 @@ def build_argv(cli: list, template: str, task: str, *, conf_dir: str,
     return argv
 
 
-def settings_payload(conf_dir: str) -> dict:
+def settings_payload(conf_dir: str, job_folder: Optional[str] = None) -> dict:
     """The --settings file: the same deny rules, for the CLI versions that
     read rules only from settings (11.3.5)."""
-    return {"permissions": {"deny": deny_rules(conf_dir), "defaultMode": "dontAsk"}}
+    return {"permissions": {"deny": deny_rules(conf_dir, job_folder),
+                            "defaultMode": "dontAsk"}}
 
 
 def secret_env_name(name: str) -> bool:
@@ -542,12 +639,33 @@ _NAMED_RE = re.compile(
 _HAND_RE = re.compile(
     _LEAD + r"(?:hand|give|send|pass)\s+(?:this|that|it)\s+(?:over\s+)?to\s+"
     + _AGENT + r"[\s:,-]+(?P<task>.+)$", re.I)
+# The plain forms (off unless AGENT_PLAIN_PHRASES) must be ADDRESSED: his name
+# leads the line ("Jarvis, research ..."). A TV, video or room line in the
+# follow-up window ("research shows ...", "look into my eyes") never names
+# him, and ambient speech must never reach a cloud job (PLAN 2.2, 11.6.2).
 _PLAIN_RE = re.compile(
-    _LEAD + r"(?P<verb>research|look into|figure out|work on this|work on that)"
+    r"^(?:(?:hey|ok|okay|so|um|uh)[,]?\s+)*jarvis[,!.:]?\s+"
+    r"(?:(?:please|can you|could you|would you|i want you to|i'd like you to)\s+)?"
+    r"(?P<verb>research|look into|figure out|work on this|work on that)"
     r"\b[\s:,-]*(?P<task>.+)$", re.I)
 _PLAIN_SKIP_RE = re.compile(
-    r"^(?:the|my|your)\s+(?:camera|kinect|screen|monitor|mirror|eyes)\b|^(?:it|that|this)\s*$",
+    r"^(?:the|my|your|his|her|their|our)\s+(?:camera|kinect|screen|monitor|mirror|eyes?|"
+    r"heart|soul|face|light)\b|^(?:it|that|this)\s*$"
+    # declarative / narrative uses of the verb ("research shows ...")
+    r"|^(?:shows?|showed|suggests?|suggested|says?|said|finds?|found|indicates?|"
+    r"proves?|proved|confirms?|tells?|has|have|had|is|was|were|are|will|would|can|"
+    r"could|might|may|must|should|does|did)\b"
+    # "work on this together / with me / later"
+    r"|^(?:together|with|later|tomorrow|tonight|now|soon|again)\b",
     re.I)
+# "approve proposal 2", "approve proposal two of job 3" (code route + the
+# action's own check: an approval is his own words, never the brain's).
+_APPROVE_RE = re.compile(
+    r"^(?:(?:hey|ok|okay|so|um|uh)[,]?\s+)*(?:jarvis[,!.:]?\s+)?(?:please\s+)?"
+    r"(?:approve|okay|ok|accept|run)\s+(?:the\s+)?(?:agent(?:'s)?\s+)?proposal"
+    r"(?P<rest>(?:\s+(?:number\s+)?(?:\d+|one|two|three|first|second|third))?"
+    r"(?:\s+(?:of|from|for)?\s*job\s+(?:number\s+)?(?:\d+|one|two|three|four|five|six|"
+    r"seven|eight|nine|ten))?)\s*[.!]?\s*(?:please|sir)?[.!]?$", re.I)
 _VERB_TEMPLATE = {
     "research": "research", "look into": "research", "figure out": "research",
     "find out": "research", "work on": "research", "work on this": "research",
@@ -561,17 +679,19 @@ MIN_TASK_WORDS = 3
 def explicit_request(text) -> Optional[tuple]:
     """(template, task) when ``text`` is an EXPLICIT hand-off phrase, else
     None. Named forms ("have Claude research ...", "hand this to the agent:
-    ...") always count; the plain plan phrases ("research ...", "look into
-    ...", "figure out ...", "work on this: ...") count unless
-    AGENT_PLAIN_PHRASES is off, and never for a camera / screen look. A task
-    needs at least three words. Never raises."""
+    ...") always count; the plain plan phrases ("Jarvis, research ...",
+    "Jarvis, look into ...", "Jarvis, figure out ...", "Jarvis, work on this:
+    ...") count only with AGENT_PLAIN_PHRASES on (default off) AND his name
+    leading the line, and never for a camera / screen look or a declarative
+    line ("research shows ..."). A task needs at least three words. Never
+    raises."""
     try:
         s = " ".join(str(text or "").split()).strip()
         if not s:
             return None
         m = _NAMED_RE.match(s) or _HAND_RE.match(s)
         plain = False
-        if not m and bool(_cfg("AGENT_PLAIN_PHRASES", True)):
+        if not m and bool(_cfg("AGENT_PLAIN_PHRASES", False)):
             m = _PLAIN_RE.match(s)
             plain = bool(m)
         if not m:
@@ -586,6 +706,18 @@ def explicit_request(text) -> Optional[tuple]:
         if verb and not verb.startswith("work on"):
             task = f"{verb} {task}"
         return template, task
+    except Exception:
+        return None
+
+
+def approve_request(text) -> Optional[str]:
+    """The "proposal N [job M]" part of an approval in HIS words ("approve
+    proposal two", "Jarvis, approve proposal 1 of job 3"), "" for a bare
+    "approve proposal", or None when ``text`` is no approval. Never raises."""
+    try:
+        s = " ".join(str(text or "").split()).strip()
+        m = _APPROVE_RE.match(s) if s else None
+        return None if m is None else " ".join((m.group("rest") or "").split())
     except Exception:
         return None
 
@@ -629,12 +761,24 @@ _MARK_RE = re.compile(r"[*_#`>|~^\\]+")
 _ACTION_WORD_RE = re.compile(r"\bACTION\s*:", re.I)
 _SENT_RE = re.compile(r"(?<=[.!?])\s+")
 SPOKEN_MAX_CHARS = 420
+# A sentence of job output that asks him something or offers to act. Spoken
+# job text must never read as JARVIS's own question or offer: his "yes" would
+# then go to the brain with web-written text as the thing he agreed to (the
+# drainer records a queued line with "?" as JARVIS's question).
+_OFFER_RE = re.compile(
+    r"^(?:sir[,]?\s+)?(?:(?:shall|should|may|can|could|would|will)\s+(?:i|we)\b|"
+    r"(?:do|would|will)\s+you\s+(?:want|like|wish)\b|(?:want|need)\s+me\s+to\b|"
+    r"let\s+me\s+know\b|if\s+you\s+(?:want|like|wish|say)\b|"
+    r"(?:just\s+)?(?:say|reply|answer|tell\s+me)\b|i\s+can\s+.*\bif\s+you\b|"
+    r"(?:go\s+ahead|confirm|approve)\b)", re.I)
 
 
 def clean_spoken(text, max_sentences: int = 3) -> str:
     """Speakable text from job output: no URLs, markup, brackets, [ACTION]
-    tokens, emoji or credential shapes; at most three sentences. The result is
-    only ever spoken (never parsed for actions). Never raises."""
+    tokens, emoji or credential shapes; no question and no offer (a sentence
+    that asks or offers is dropped, a stray "?" becomes "."); at most three
+    sentences. The result is only ever spoken (never parsed for actions, never
+    recorded as JARVIS's question). Never raises."""
     try:
         s = str(text or "")
         s = _URL_RE.sub("", s)
@@ -651,7 +795,8 @@ def clean_spoken(text, max_sentences: int = 3) -> str:
         except Exception:
             pass
         parts = [p.strip() for p in _SENT_RE.split(s) if p.strip()]
-        out = " ".join(parts[:max(1, int(max_sentences))])
+        parts = [p for p in parts if not p.endswith("?") and not _OFFER_RE.match(p)]
+        out = " ".join(parts[:max(1, int(max_sentences))]).replace("?", ".")
         if len(out) > SPOKEN_MAX_CHARS:
             out = out[:SPOKEN_MAX_CHARS].rsplit(" ", 1)[0].rstrip(",;:") + "."
         return out
@@ -661,9 +806,13 @@ def clean_spoken(text, max_sentences: int = 3) -> str:
 
 def vet_proposals(raw, *, from_web: bool, registry_names=None) -> list:
     """The job's proposals as JARVIS will hold them: at most MAX_PROPOSALS,
-    each {name, args, why, status, reason, outward, from_web}. A proposal never
-    runs here. status "refused" = never runnable (code, restart, never-exposed,
-    unknown name); "pending" = may be offered to him. Never raises."""
+    each {name, args, why, status, reason, outward, voice_ok, hold, from_web}.
+    A proposal never runs here. status "refused" = never runnable (code,
+    restart, never-exposed, unknown name); "pending" = read out to him.
+    DEFAULT DENY: ``voice_ok`` (may go on the spoken-yes gate) only for a
+    VOICE_APPROVABLE name with short plain args; every other pending proposal
+    is ``outward`` (held: never runnable by voice) with ``hold`` saying why.
+    Never raises."""
     out: list = []
     seen = set()
     try:
@@ -690,8 +839,19 @@ def vet_proposals(raw, *, from_web: bool, registry_names=None) -> list:
                 status, reason = "refused", "not something an agent job may ask for"
             elif registry_names is not None and name not in registry_names:
                 status, reason = "refused", "no such JARVIS action"
+            voice_ok = (status == "pending" and name in VOICE_APPROVABLE and not reasons
+                        and bool(_VOICE_ARGS_RE.fullmatch(args)))
+            hold = ""
+            if status == "pending" and not voice_ok:
+                if reasons & OUTWARD_REASONS:
+                    hold = "it sends, spends, deletes or uses the desktop"
+                elif name in VOICE_APPROVABLE:
+                    hold = "its details aren't plain enough to read out in full"
+                else:
+                    hold = "it isn't one of the few local actions a job may ask me to run"
             out.append({"name": name, "args": args, "why": why, "status": status,
-                        "reason": reason, "outward": bool(reasons & OUTWARD_REASONS),
+                        "reason": reason, "outward": status == "pending" and not voice_ok,
+                        "voice_ok": voice_ok, "hold": hold,
                         "from_web": bool(from_web)})
     except Exception:
         pass
@@ -712,18 +872,31 @@ class StreamState:
     result: Optional[dict] = None
     malformed: int = 0
     events: int = 0
+    init_seen: bool = False
+    model_events: int = 0        # assistant / user / partial-message events
+
+
+# Events that mean a model turn has started. None may come before the
+# system/init event the billing guard reads.
+_MODEL_EVENTS = frozenset({"assistant", "user", "stream_event"})
 
 
 def fold(st: StreamState, obj: dict, *, plan_sources=None) -> Optional[str]:
     """Fold one stream-json event into ``st``. Returns "abort:<why>" when the
-    job must stop now (the billing guard), else None. Never raises."""
+    job must stop now (the billing guard: an init that is not the plan login,
+    or a model event before any init at all), else None. Never raises."""
     try:
         st.events += 1
         typ = obj.get("type")
         if typ == "_raw":
             st.malformed += 1
             return None
+        if typ in _MODEL_EVENTS:
+            st.model_events += 1
+            if not st.init_seen:
+                return "abort:no_init"
         if typ == "system" and obj.get("subtype") == "init":
+            st.init_seen = True
             st.init = {k: obj.get(k) for k in ("model", "tools", "mcp_servers",
                                                  "permissionMode", "apiKeySource",
                                                  "claude_code_version", "cwd")}
@@ -776,6 +949,7 @@ class Outcome:
     turns: int = 0
     denials: int = 0
     resets_at: Optional[float] = None
+    cost_assumed: bool = False     # no result event: cost_usd is the per-job brake
 
 
 def _hhmm(epoch: Optional[float]) -> str:
@@ -783,9 +957,24 @@ def _hhmm(epoch: Optional[float]) -> str:
 
 
 def classify(st: StreamState, run, *, num: int, registry_names=None,
-             from_web: bool = False, timeout_s: float = 600.0) -> Outcome:
+             from_web: bool = False, timeout_s: float = 600.0,
+             budget_usd: Optional[float] = None) -> Outcome:
     """The job's outcome from its stream and its process result (A2 runner
-    contract). Pure. ``run`` is a core.agent_runner.RunResult."""
+    contract). Pure. ``run`` is a core.agent_runner.RunResult. A job that
+    reached a model turn but has no result event (timeout, cancel, abort,
+    crash) is charged ``budget_usd`` - the per-job brake, its worst case - so
+    the daily dollar cap never under-counts a runaway job."""
+    out = _classify(st, run, num=num, registry_names=registry_names,
+                    from_web=from_web, timeout_s=timeout_s)
+    if (not isinstance(st.result, dict) and st.model_events > 0
+            and budget_usd is not None and float(budget_usd) > out.cost_usd):
+        out.cost_usd = float(budget_usd)
+        out.cost_assumed = True
+    return out
+
+
+def _classify(st: StreamState, run, *, num: int, registry_names=None,
+              from_web: bool = False, timeout_s: float = 600.0) -> Outcome:
     res = st.result if isinstance(st.result, dict) else None
     cost = turns = denials = 0
     if res:
@@ -808,6 +997,9 @@ def classify(st: StreamState, run, *, num: int, registry_names=None,
         return Outcome("billing_guard", "I stopped that job before it started, sir: "
                        "Claude wasn't using your plan sign-in, so it could have "
                        "billed an API key.", **base)
+    if str(getattr(run, "aborted", "")).startswith("abort:no_init"):
+        return Outcome("billing_guard", f"I stopped {job}, sir: Claude didn't say which "
+                       "sign-in it was using, so it could have billed an API key.", **base)
     if str(getattr(run, "aborted", "")).startswith("abort"):
         return Outcome("error", f"I stopped {job}, sir: it didn't start the way it "
                        "must. The details are in the agent log.", **base)
@@ -1020,6 +1212,7 @@ class Job:
             "started": self.started, "ended": self.ended, "steps": self.step,
             "outcome": o.kind if o else "", "spoken": o.spoken if o else "",
             "turns": o.turns if o else 0, "cost_usd_est": o.cost_usd if o else 0.0,
+            "cost_assumed": o.cost_assumed if o else False,
             "denials": o.denials if o else 0, "needs_owner": o.needs_owner if o else False,
             "tools_used": list(getattr(self, "_tools_used", []) or []),
             "proposals": self.proposals, "folder": self.folder,
@@ -1270,11 +1463,11 @@ class JobManager:
                 mcp_path = os.path.join(conf_dir, "mcp.json")
                 _write_json(mcp_path, mcp_config(url, token, job.id, jarvis_names))
             settings_path = os.path.join(conf_dir, "settings.json")
-            _write_json(settings_path, settings_payload(conf_dir))
+            _write_json(settings_path, settings_payload(conf_dir, folder))
             bad = template_violations(t, jarvis_names)
             argv = build_argv(self.cli(), job.template, job.task, conf_dir=conf_dir,
                               mcp_config=mcp_path, settings_file=settings_path,
-                              jarvis_names=jarvis_names)
+                              jarvis_names=jarvis_names, job_folder=folder)
             bad += argv_violations(argv) + env_violations(env)
             if bad:
                 self._log_line("job refused by its own invariant check: " + "; ".join(bad))
@@ -1317,7 +1510,8 @@ class JobManager:
             job._tools_used = list(st.tools_used)  # type: ignore[attr-defined]
             out = classify(st, run, num=job.num,
                            registry_names=set(reg) if reg is not None else None,
-                           from_web=t.web, timeout_s=lim["timeout_s"])
+                           from_web=t.web, timeout_s=lim["timeout_s"],
+                           budget_usd=lim["max_budget_usd"])
             job.outcome = out
             with self._lock:
                 merged = list(job.proposals)
@@ -1392,7 +1586,9 @@ class JobManager:
             self._log_line(f"job {job.num} record not written ({type(e).__name__})")
         self._hud_line(f"Agent job {job.num}: {o.kind}")
         self._log_line(f"job {job.num} ({job.template}) ended: {o.kind}, "
-                       f"{o.turns} turns, ~${o.cost_usd:.2f}, {o.denials} denials")
+                       f"{o.turns} turns, ~${o.cost_usd:.2f}"
+                       f"{' (assumed: no result)' if o.cost_assumed else ''}, "
+                       f"{o.denials} denials")
         if self._announce and o.kind != "cancelled":
             try:
                 self._announce(line, f"agent_job:{job.id}")
@@ -1478,14 +1674,18 @@ class JobManager:
         for i, p in enumerate(pend, 1):
             what = p["name"].replace("_", " ")
             web = " (from web content)" if p["from_web"] else ""
-            bits.append(f"{i}: {what}{web}")
-        return (f"Job {job.num} proposes " + "; ".join(bits)
-                + ". Say 'approve proposal' and its number to hear it in full.")
+            held = "" if p.get("voice_ok") else ", yours to do yourself"
+            bits.append(f"{i}: {what}{web}{held}")
+        tail = (" Say 'approve proposal' and its number to hear it in full."
+                if any(p.get("voice_ok") for p in pend)
+                else " The details are in the agent log.")
+        return f"Job {job.num} proposes " + "; ".join(bits) + "." + tail
 
     def approve(self, arg: str, queue_confirm: Optional[Callable[[str, str], None]]) -> str:
-        """Queue ONE pending proposal on the existing spoken-yes gate. Outward
-        proposals never run by voice: they wait for the dashboard's typed
-        confirm (11.3.8). Nothing runs here."""
+        """Queue ONE voice-approvable proposal (VOICE_APPROVABLE, plain args)
+        on the existing spoken-yes gate, reading its args IN FULL. Every other
+        proposal is held: never runnable by voice (default deny, 11.3.8); he
+        does it himself from the agent log. Nothing runs here."""
         s = _digits(str(arg or "").lower())
         jm = re.search(r"\bjob\s*(?:number\s*)?(\d+)", s)
         rest = (s[:jm.start()] + " " + s[jm.end():]) if jm else s
@@ -1499,17 +1699,43 @@ class JobManager:
             return f"Job {job.num} has no such proposal, sir."
         p = pend[idx]
         what = p["name"].replace("_", " ")
-        if p["outward"]:
-            return (f"Proposal {idx + 1}, {what}, sends, spends, deletes or uses the desktop, "
-                    "sir, so it waits for a typed confirm on the dashboard. The full "
-                    "details are in the agent log.")
+        args = str(p.get("args") or "")
+        # Re-checked here, not only at vetting: nothing but a short-list name
+        # with plain args he hears in full ever reaches the yes gate.
+        if (not p.get("voice_ok") or p["name"] not in VOICE_APPROVABLE
+                or _risk.confirm_reasons(p["name"]) or not _VOICE_ARGS_RE.fullmatch(args)):
+            why = p.get("hold") or "it isn't one of the few local actions a job may ask me to run"
+            return f"Proposal {idx + 1}, {what}. " + HELD_LINE.format(why=why)
         if queue_confirm is None:
             return "I can't ask for your yes right now, sir."
-        queue_confirm(p["name"], p["args"])
+        queue_confirm(p["name"], args)
         p["status"] = "offered"
-        args = clean_spoken(p["args"], max_sentences=1)[:120]
-        return (f"Proposal {idx + 1}: {what}" + (f" with {args}" if args else "")
+        web = ", from web content," if p.get("from_web") else ""
+        return (f"Proposal {idx + 1}{web}: {what}" + (f" with {args}" if args else "")
                 + ". Say yes to run it, sir.")
+
+    def stop_all(self) -> int:
+        """JARVIS is exiting: stop every running job's OWN process tree (its
+        recorded PID, forced; never a process by name) so no job outlives
+        JARVIS unwatched. Returns the number of jobs stopped. Never raises."""
+        n = 0
+        try:
+            with self._lock:
+                running = list(self._running())
+            kill = self._kill_tree
+            if kill is None:
+                from core.agent_runner import default_kill_tree as kill
+            for j in running:
+                j.cancel.set()
+                if j.pid:
+                    try:
+                        kill(int(j.pid), True)
+                        n += 1
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        return n
 
     # ── privacy ──
     def forget_since(self, cutoff: Optional[float]) -> int:

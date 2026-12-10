@@ -2,21 +2,32 @@
 2026-12-10). The policy, the runner and the safety model live in
 core/agent_mode.py; this skill is the voice side.
 
-  * agent_task <template> | <task>  start a job (research / inspect / draft).
-    Says a short line AT ONCE from code; the job runs on its own thread and
-    its 1-3 sentence result is said later (proactive_announce, held in the
-    quiet hours), the full answer kept in data/agent_jobs/.
+Code route only (voice_shortcut, from HIS OWN WORDS; not registered actions,
+so the brain cannot dispatch them - security review 2026-12-10):
+  * a hand-off ("have Claude research ...") starts a job (research / inspect /
+    draft). A short line is said AT ONCE from code; the job runs on its own
+    thread and its 1-3 sentence result is said later (proactive_announce,
+    held in the quiet hours), the full answer kept in data/agent_jobs/.
+  * "approve proposal <n> [of job <m>]" puts ONE voice-approvable proposal (a
+    short list of local, reversible actions with plain args, read out in
+    full) on the existing spoken-yes gate (bobert_companion.
+    _pending_confirmation). Every other proposal is held for him to do
+    himself (default deny).
+act_agent_task / act_approve_proposal re-check the owner utterance of the
+turn in progress (core/owner_turn) and take the task from it, never from an
+argument (no history, no memory facts, no injected web text).
+
+Registered actions (reads and cancel only; the brain is taught these):
   * job_status    what the agent is working on.
   * job_result    say a finished job's result again ("what did you find").
   * cancel_job    stop a running job (only its own process tree).
   * job_proposals read the actions a job proposed.
-  * approve_proposal <n> [job <m>]  put ONE proposal on the existing spoken-yes
-    gate (bobert_companion._pending_confirmation). Sends, spends, deletes and
-    desktop actions never run by voice: dashboard typed confirm only.
 
-All six are SPEAK_VERBATIM: their lines are finished sentences, spoken word
+All four are SPEAK_VERBATIM: their lines are finished sentences, spoken word
 for word, and never handed to the follow-up brain round, whose reply would be
-parsed for actions (NET-2). Job output is DATA: it is only ever spoken.
+parsed for actions (NET-2). Job output is DATA: it is only ever spoken, with
+questions and offers removed, and recorded in the conversation only as a
+neutral code line (never as JARVIS's own question).
 
 Off unless AGENT_MODE is on (read once, at import): then nothing is added to
 the prompt or the speak sets and no action is registered. Voice phrases are
@@ -25,6 +36,7 @@ is the owner's call (PLAN.md 7.3).
 """
 from __future__ import annotations
 
+import atexit
 import importlib
 import os
 import sys
@@ -35,32 +47,42 @@ from core import agent_mode as _am
 skill_utils = globals().get("skill_utils", {})
 
 # A plain literal at module level (tests read it with ast), cleared when off.
+# Only the READ / cancel actions are taught: a hand-off and an approval are
+# his own words, routed by code, never something the brain decides to emit.
 PROMPT_EXAMPLES = (
-    "AGENT MODE (skills/agent_mode.py - hands a hard job to Claude in the\n"
-    "background; it researches, inspects or drafts and PROPOSES actions, it\n"
-    "never acts):\n"
-    "  agent_task <template> | <task> - template research (web), inspect (my\n"
-    "               own status reads, no web) or draft (writes a file). Only\n"
-    "               when he names Claude or the agent, or says research /\n"
-    "               look into / figure out / work on this.\n"
-    "  job_status / job_result / cancel_job / job_proposals /\n"
-    "  approve_proposal <number>\n"
-    "  'have Claude research quiet filament dryers' -> [ACTION: agent_task, research | quiet filament dryers]\n"
-    "  'ask the agent to check whether the backup ran' -> [ACTION: agent_task, inspect | check whether the backup ran]\n"
+    "AGENT MODE (skills/agent_mode.py - my Claude agent researches, inspects\n"
+    "or drafts in the background and PROPOSES actions, it never acts. He\n"
+    "starts a job and approves a proposal in his own words; I never do):\n"
+    "  job_status / job_result / cancel_job / job_proposals\n"
     "  'what is the agent working on' -> [ACTION: job_status]\n"
     "  'what did the agent find' -> [ACTION: job_result]\n"
     "  'cancel the agent job' -> [ACTION: cancel_job]\n"
     "  'read the agent proposals' -> [ACTION: job_proposals]\n"
-    "  'approve proposal one' -> [ACTION: approve_proposal, 1]\n"
 )
-SPEAK_VERBATIM_ACTIONS = ("agent_task", "job_status", "job_result", "cancel_job",
-                          "job_proposals", "approve_proposal")
+SPEAK_VERBATIM_ACTIONS = ("job_status", "job_result", "cancel_job", "job_proposals")
 if not _am.enabled():
     SPEAK_VERBATIM_ACTIONS = ()
     PROMPT_EXAMPLES = ""
 
 _registry: list = [None]
 _configured = [False]
+_atexit_done = [False]
+
+# What the conversation records when a job's result is spoken (instead of the
+# job's own words): a statement from code, no question, no offer.
+HISTORY_LINE = "I read out my Claude agent's job report; it was the job's report, not a question."
+REFUSE_HAND_OFF = ("I hand a job to Claude only when you ask in so many words, sir: "
+                   "say 'have Claude research' and the task.")
+REFUSE_APPROVE = "Say 'approve proposal' and its number, sir, and I'll read it out."
+
+
+def _owner_text() -> str:
+    """The owner's own words for the turn in progress ("" outside a turn)."""
+    try:
+        from core.owner_turn import current_owner_utterance
+        return current_owner_utterance()
+    except Exception:
+        return ""
 
 
 def _bc():
@@ -86,7 +108,12 @@ def _announce(line: str, key: str) -> None:
     try:
         fn = getattr(_bc(), "proactive_announce", None)
         if callable(fn):
-            fn(line, source="agent_job", dedupe_key=key)
+            # offer=False and a neutral history_text: the drainer records a
+            # queued line with "?" (or an offer) as JARVIS's own question, and
+            # his "yes" would then reach the brain agreeing to web-written
+            # text. The job's words are spoken, never recorded as ours.
+            fn(line, source="agent_job", dedupe_key=key, offer=False,
+               history_text=HISTORY_LINE)
             return
     except Exception:
         pass
@@ -135,8 +162,15 @@ def _mgr() -> _am.JobManager:
 
 # ── actions (each returns one finished sentence, spoken verbatim) ──────────
 def act_agent_task(arg: str = "") -> str:
-    template, task = _am.parse_task_arg(arg)
-    _ok, line, _jid = _mgr().start(template, task)
+    """Only when HIS line for the turn in progress is an explicit hand-off.
+    The template and the task come from his words (explicit_request), never
+    from ``arg``: the brain may have added history or memory facts, or been
+    steered by injected text in a follow-up round."""
+    hit = _am.explicit_request(_owner_text())
+    if not hit:
+        print("  [agent-mode] agent_task refused: not his explicit hand-off")
+        return REFUSE_HAND_OFF
+    _ok, line, _jid = _mgr().start(*hit)
     return line
 
 
@@ -156,19 +190,31 @@ def act_job_proposals(arg: str = "") -> str:
     return _mgr().proposals_line(arg)
 
 
+def _queue(name: str, args: str) -> None:
+    _bc()._queue_pending_confirmation(name, args)
+
+
 def act_approve_proposal(arg: str = "") -> str:
-    def _queue(name: str, args: str) -> None:
-        _bc()._queue_pending_confirmation(name, args)
-    return _mgr().approve(arg, _queue)
+    """Only when HIS line for the turn in progress is an approval; which
+    proposal comes from his words, never from ``arg``."""
+    which = _am.approve_request(_owner_text())
+    if which is None:
+        print("  [agent-mode] approve_proposal refused: not his own approval")
+        return REFUSE_APPROVE
+    return _mgr().approve(which, _queue)
 
 
 def voice_shortcut(text: str):
-    """The code route for an EXPLICIT hand-off phrase (no brain call): the
-    line to say now, or None when this is not one. Only while AGENT_MODE is
-    on. Never blocks: start() runs nothing slow on this thread."""
+    """The code route for an EXPLICIT hand-off phrase or an approval (no
+    brain call): the line to say now, or None when this is neither. Only
+    while AGENT_MODE is on. Never blocks: start() runs nothing slow on this
+    thread."""
     try:
         if not _am.enabled():
             return None
+        which = _am.approve_request(text)
+        if which is not None:
+            return _mgr().approve(which, _queue)
         hit = _am.explicit_request(text)
         if not hit:
             return None
@@ -200,12 +246,20 @@ def register(actions):
     if not _am.enabled():
         return
     configure(actions)
-    actions["agent_task"] = act_agent_task
+    # Starting a job and approving a proposal are NOT registered actions: the
+    # brain cannot dispatch them at all (security review 2026-12-10, major
+    # 2). They are reached only through voice_shortcut, from his own words;
+    # act_agent_task / act_approve_proposal stay as owner-text-gated entry
+    # points for that route and for a future, reviewed registration.
     actions["job_status"] = act_job_status
     actions["job_result"] = act_job_result
     actions["cancel_job"] = act_cancel_job
     actions["job_proposals"] = act_job_proposals
-    actions["approve_proposal"] = act_approve_proposal
     if os.environ.get("JARVIS_TEST_MODE") != "1":
         threading.Thread(target=_boot_probe, name="agent-mode-probe", daemon=True).start()
+        if not _atexit_done[0]:
+            # No job outlives JARVIS unwatched: on exit, stop each running
+            # job's own recorded process tree (never a process by name).
+            atexit.register(lambda: _am.manager().stop_all())
+            _atexit_done[0] = True
     print("  [agent-mode] on (explicit phrases only)")

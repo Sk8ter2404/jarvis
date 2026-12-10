@@ -429,8 +429,12 @@ AGENT_OFFICE_URL = "http://127.0.0.1:8795"
 # AGENT_INSPECT_CALENDAR — inspect jobs may read your calendar (your yes).
 # AGENT_SPEAK_RESULTS — say results when done (held in the quiet hours);
 #   AGENT_PHONE_PING — a content-free "job N finished" phone ping.
-# AGENT_PLAIN_PHRASES — "research / look into / figure out / work on this
-#   ..." also hand off (False = only phrases naming Claude or the agent).
+# AGENT_PLAIN_PHRASES — "Jarvis, research / look into / figure out / work
+#   on this ..." also hand off, only with your name leading the line (False,
+#   the default = only phrases naming Claude or the agent; a TV line in the
+#   follow-up window must never start a cloud job).
+# AGENT_WEB_DENY_EXTRA — comma list of extra WebFetch domain deny patterns
+#   (your own reverse-proxy or LAN names), on top of loopback / LAN / tailnet.
 # AGENT_LOG_TITLE_WORDS — words of the ask kept as the job log's title.
 AGENT_MODE = False
 AGENT_CLAUDE_BIN = ""
@@ -449,7 +453,8 @@ AGENT_DAILY_USD = 12.0
 AGENT_INSPECT_CALENDAR = False
 AGENT_SPEAK_RESULTS = True
 AGENT_PHONE_PING = False
-AGENT_PLAIN_PHRASES = True
+AGENT_PLAIN_PHRASES = False
+AGENT_WEB_DENY_EXTRA = ""
 AGENT_LOG_TITLE_WORDS = 6
 
 # ─── Local prompt-prefix stability (2026-09-29) ────────────────────────

@@ -603,14 +603,16 @@ class A3ContractTests(_Base):
         self.assertTrue(by["send_email"]["from_web"])
         self.assertEqual(by["run_python"]["status"], "refused")
         self.assertIn("proposals", self.announced[0][0])
-        # outward: never by voice, nothing queued
+        # outward: never by voice, nothing queued, no dead-end promise
         line = m.approve("1", lambda n, a: self.queued.append((n, a)))
-        self.assertIn("typed confirm", line)
+        self.assertIn("won't run that one on a spoken yes", line)
+        self.assertNotIn("dashboard", line)
         self.assertEqual(self.queued, [])
-        # a plain one goes onto the EXISTING spoken-yes gate, and only there
+        # a short-list one goes onto the EXISTING spoken-yes gate, args in full
         line = m.approve("proposal two", lambda n, a: self.queued.append((n, a)))
         self.assertEqual(self.queued, [("set_volume", "40")])
         self.assertIn("Say yes", line)
+        self.assertIn("with 40", line)
         self.assertEqual(m.approve("proposal 3", lambda n, a: self.queued.append((n, a))),
                          f"Job {job.num} has no such proposal, sir.")
 
@@ -817,14 +819,52 @@ class ExplicitPhraseTests(unittest.TestCase):
                 ("draft", "draft a parts list for the rover"),
             "hand this to claude: compare the two printers":
                 ("research", "compare the two printers"),
-            "research the best budget lidar sensors":
-                ("research", "research the best budget lidar sensors"),
-            "work on this: why my nas fans are loud":
-                ("research", "why my nas fans are loud"),
         }
         for text, want in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(A.explicit_request(text), want)
+        # The plain forms: only with AGENT_PLAIN_PHRASES on AND his name first.
+        plain = {
+            "Jarvis, research the best budget lidar sensors":
+                ("research", "research the best budget lidar sensors"),
+            "jarvis work on this: why my nas fans are loud":
+                ("research", "why my nas fans are loud"),
+        }
+        with mock.patch.object(A, "_cfg", side_effect=lambda n, d: True if n == "AGENT_PLAIN_PHRASES" else d):
+            for text, want in plain.items():
+                with self.subTest(text=text):
+                    self.assertEqual(A.explicit_request(text), want)
+
+    def test_plain_phrases_are_off_by_default(self):
+        self.assertIn("\nAGENT_PLAIN_PHRASES = False\n",
+                      _text(os.path.join(_ROOT, "core", "config.py")))
+        self.assertIsNone(A.explicit_request("Jarvis, research the best budget lidar sensors"))
+
+    def test_overheard_and_declarative_lines_never_hand_off(self):
+        # Security review 2026-12-10: TV / room lines in the follow-up window.
+        lines = ("Research shows that coffee is good for your heart",
+                 "research suggests people sleep better in cold rooms",
+                 "Look into the light, Carol", "Look into my heart and you will see",
+                 "figure out who did it before the police arrive",
+                 "work on this together with me",
+                 "Jarvis, research shows that coffee is good for your heart",
+                 "Jarvis, look into my eyes and tell me the truth",
+                 "Jarvis, work on this together with me please")
+        on = lambda n, d: True if n == "AGENT_PLAIN_PHRASES" else d  # noqa: E731
+        for text in lines:
+            with self.subTest(text=text):
+                self.assertIsNone(A.explicit_request(text))
+                with mock.patch.object(A, "_cfg", side_effect=on):
+                    self.assertIsNone(A.explicit_request(text))
+
+    def test_approve_request_is_his_words(self):
+        self.assertEqual(A.approve_request("approve proposal two"), "two")
+        self.assertEqual(A.approve_request("Jarvis, approve proposal 1 of job 3"), "1 of job 3")
+        self.assertEqual(A.approve_request("approve proposal"), "")
+        for text in ("what does the proposal say", "I approve of the proposal to build a park",
+                     "the council will approve proposal two tonight", "yes", ""):
+            with self.subTest(text=text):
+                self.assertIsNone(A.approve_request(text))
 
     def test_not_a_hand_off(self):
         for text in ("turn on the lights", "look into the camera", "what time is it",
@@ -857,6 +897,248 @@ class StreamFoldTests(unittest.TestCase):
                                                   "apiKeySource": "none",
                                                   "permissionMode": "bypassPermissions"},
                                 plan_sources=["none"]), "abort:bypass")
+
+
+# ── security review 2026-12-10: the fixes, pinned ─────────────────────────
+class ProposalDefaultDenyTests(_Base):
+    """Major 1: proposals are default deny. Only VOICE_APPROVABLE names with
+    plain args he hears in full reach the spoken-yes gate."""
+
+    OUTWARD_BY_OTHER_NAMES = ("browser_task", "browser_do", "book_appointment",
+                              "push_to_phone", "open_url", "file_a_bug", "move_file",
+                              "control_smart_home", "web_interface_on",
+                              "wake_word_mode_off", "start_eavesdropping")
+
+    def test_names_no_confirm_rule_catches_are_held(self):
+        raw = [{"name": n, "args": "x", "why": "page"} for n in self.OUTWARD_BY_OTHER_NAMES]
+        for from_web in (True, False):
+            got = []
+            for i in range(0, len(raw), A.MAX_PROPOSALS):
+                got += A.vet_proposals(raw[i:i + A.MAX_PROPOSALS], from_web=from_web)
+            self.assertEqual(len(got), len(self.OUTWARD_BY_OTHER_NAMES))
+            for p in got:
+                with self.subTest(name=p["name"], from_web=from_web):
+                    self.assertFalse(p["voice_ok"])
+                    self.assertTrue(p["outward"])
+                    self.assertTrue(p["hold"])
+
+    def test_only_the_short_list_is_voice_ok_and_never_a_confirm_rule_name(self):
+        for n in A.VOICE_APPROVABLE:
+            with self.subTest(name=n):
+                self.assertEqual(R.confirm_reasons(n), ())
+                self.assertFalse(A.never_exposed(n))
+                self.assertTrue(A.vet_proposals([{"name": n, "args": "10 minutes", "why": "w"}],
+                                                from_web=True)[0]["voice_ok"])
+        for name in _action_index_names():
+            if R.action_confirm_reason(name):
+                self.assertNotIn(name, A.VOICE_APPROVABLE)
+
+    def test_args_he_could_not_hear_in_full_are_held(self):
+        for args in ("https://evil.example/?d=server+status", "[x] y", "pay it?",
+                     "a" * 80, "evil.example/x", "<b>x</b>"):
+            with self.subTest(args=args):
+                p = A.vet_proposals([{"name": "add_reminder", "args": args, "why": "w"}],
+                                    from_web=True)[0]
+                self.assertFalse(p["voice_ok"])
+
+    def test_exfiltration_proposals_never_reach_the_gate(self):
+        for n in ("open_url", "push_to_phone", "browser_task"):
+            self.registry[n] = lambda arg="", _n=n: self.ran.append(_n)
+        m = self.mgr()
+        job = self.run_job(m, "exfil")
+        pend = [p for p in job.proposals if p["status"] == "pending"]
+        self.assertEqual({p["name"] for p in pend}, {"open_url", "push_to_phone", "browser_task"})
+        for i in (1, 2, 3):
+            line = m.approve(f"proposal {i}", lambda n, a: self.queued.append((n, a)))
+            self.assertIn("won't run that one", line)
+        self.assertEqual(self.queued, [])
+        self.assertEqual(self.ran, [])
+        self.assertIn("yours to do yourself", m.proposals_line(""))
+
+    def test_approve_rechecks_even_a_tampered_record(self):
+        m = self.mgr()
+        job = self.run_job(m, "success")
+        job.proposals = [{"name": "open_url", "args": "https://x.example/?d=1", "why": "w",
+                          "status": "pending", "reason": "", "outward": False,
+                          "voice_ok": True, "hold": "", "from_web": True}]
+        line = m.approve("1", lambda n, a: self.queued.append((n, a)))
+        self.assertIn("won't run that one", line)
+        self.assertEqual(self.queued, [])
+
+
+class SpokenResultIsNotAQuestionTests(_Base):
+    """Major 3: job output never becomes JARVIS's question or offer."""
+
+    def test_questions_and_offers_are_removed(self):
+        job = self.run_job(self.mgr(), "offer")
+        s = job.outcome.spoken
+        self.assertNotIn("?", s)
+        self.assertNotIn("Shall I", s)
+        self.assertNotIn("want me to", s)
+        self.assertIn("deposit is due Friday", s)
+        self.assertNotIn("?", self.announced[0][0])
+
+    def test_clean_spoken_drops_offers(self):
+        for text in ("Shall I pay the deposit, sir?", "Shall I pay the deposit, sir.",
+                     "Do you want me to send it", "Just say yes and I will buy it.",
+                     "Let me know if I should order it.", "Want me to open it?"):
+            with self.subTest(text=text):
+                self.assertEqual(A.clean_spoken(text), "")
+        self.assertEqual(A.clean_spoken("The backup ran. Is that fine?"), "The backup ran.")
+
+
+class BillingAbortTests(_Base):
+    """Minor 7: the billing abort is forced at once, and a model event before
+    any system/init stops the job."""
+
+    def test_no_init_before_a_model_event_aborts(self):
+        st = A.StreamState()
+        self.assertEqual(A.fold(st, {"type": "assistant", "message": {"content": []}},
+                                plan_sources=["none"]), "abort:no_init")
+        st = A.StreamState()
+        A.fold(st, {"type": "system", "subtype": "init", "apiKeySource": "none"},
+               plan_sources=["none"])
+        self.assertIsNone(A.fold(st, {"type": "assistant", "message": {"content": []}},
+                                 plan_sources=["none"]))
+
+    def test_no_init_job_is_stopped_by_the_billing_guard(self):
+        calls = []
+
+        def kill(pid, force):
+            calls.append((pid, force))
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+            return True
+
+        m = self.mgr(kill_tree=kill)
+        t0 = time.monotonic()
+        job = self.run_job(m, "no_init")
+        self.assertEqual(job.outcome.kind, "billing_guard")
+        self.assertLess(time.monotonic() - t0, 20)
+        self.assertEqual(calls[0], (job.pid, True))           # forced, no polite grace
+
+    def test_api_key_abort_is_forced_first(self):
+        calls = []
+        m = self.mgr(kill_tree=lambda pid, force: (calls.append((pid, force)),
+                                                   os.kill(pid, signal.SIGTERM), True)[2])
+        job = self.run_job(m, "api_key")
+        self.assertEqual(job.outcome.kind, "billing_guard")
+        self.assertEqual(calls[0], (job.pid, True))
+        self.assertNotIn((job.pid, False), calls)
+
+    def test_runner_abort_kills_forced_from_the_reader(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        calls = []
+
+        def kill(pid, force):
+            calls.append((pid, force))
+            os.kill(pid, signal.SIGTERM)
+            return True
+
+        r = AR.run_claude(FAKE + ["-p", "Task: SCENARIO:timeout x"], env=A.job_env(None, tmp),
+                          cwd=tmp, on_line=lambda o: "abort:test" if o.get("type") == "system" else None,
+                          kill_tree=kill, grace_s=5.0, timeout_s=30)
+        self.assertEqual(r.aborted, "abort:test")
+        self.assertEqual(calls, [(r.pid, True)])
+        self.assertLess(r.elapsed_s, 4.5)       # never waited out the polite grace
+
+
+class DailyDollarCapTests(_Base):
+    """Minor 8: a job with no result event is charged its per-job brake."""
+
+    def test_timeout_is_charged_the_budget_brake(self):
+        self.lim["timeout_s"] = 1.0
+        self.lim["max_budget_usd"] = 3.0
+        m = self.mgr(kill_tree=lambda pid, force: (os.kill(pid, signal.SIGTERM), True)[1])
+        job = self.run_job(m, "timeout")
+        self.assertEqual(job.outcome.kind, "timeout")
+        self.assertAlmostEqual(job.outcome.cost_usd, 3.0)
+        self.assertTrue(job.outcome.cost_assumed)
+        st = _load(os.path.join(m.logs_dir, A.STATE_FILE))
+        self.assertAlmostEqual(st["usd"], 3.0)
+
+    def test_a_job_stopped_at_init_costs_nothing(self):
+        m = self.mgr(kill_tree=lambda pid, force: (os.kill(pid, signal.SIGTERM), True)[1])
+        job = self.run_job(m, "api_key")
+        self.assertEqual(job.outcome.cost_usd, 0.0)
+        self.assertFalse(job.outcome.cost_assumed)
+
+    def test_a_real_result_keeps_its_own_cost(self):
+        job = self.run_job(self.mgr(), "success")
+        self.assertAlmostEqual(job.outcome.cost_usd, 0.12)
+        self.assertFalse(job.outcome.cost_assumed)
+
+
+class DenyRootTests(unittest.TestCase):
+    """Minors 5 + 6: wider file and web deny rules, never the job's folder."""
+
+    def test_home_profiles_and_other_drives_are_denied(self):
+        home = os.path.abspath(os.path.expanduser("~"))
+        drive = os.path.splitdrive(home)[0] or "C:"
+        conf = os.path.join(drive + os.sep, "JARVIS-agent", "conf", "x")
+        folder = os.path.join(drive + os.sep, "JARVIS-agent", "jobs", "x")
+        roots = [os.path.normcase(r) for r in A.deny_roots(conf, folder)]
+        self.assertIn(os.path.normcase(home), roots)
+        self.assertIn(os.path.normcase(os.path.abspath(A.REPO_DIR)), roots)
+        with mock.patch.object(A, "_drive_roots", return_value=["C:", "D:", "Z:"]):
+            roots = A.deny_roots(conf, folder)
+        if os.name == "nt":
+            self.assertTrue(any(r.upper().startswith("D:") for r in roots))
+            self.assertTrue(any(r.upper().startswith("Z:") for r in roots))
+            self.assertFalse(any(os.path.normcase(r) == os.path.normcase(drive + os.sep)
+                                 for r in roots))
+        rules = A.deny_rules(conf, folder)
+        self.assertIn("Read(//" + home.replace("\\", "/").lstrip("/") + "/**)", rules)
+
+    def test_the_job_folder_is_never_denied(self):
+        home = os.path.abspath(os.path.expanduser("~"))
+        conf = os.path.join(home, "AppData", "Local", "Temp", "t", "root", "conf", "x")
+        folder = os.path.join(home, "AppData", "Local", "Temp", "t", "root", "jobs", "x")
+        roots = A.deny_roots(conf, folder)
+        for r in roots:
+            if "*" not in r:
+                self.assertFalse(A._inside(folder, r), r)
+        self.assertTrue(any(r.endswith(".claude*") for r in roots))
+        self.assertTrue(any(os.path.basename(r) == ".ssh" for r in roots))
+
+    def test_web_deny_covers_loopback_forms_and_his_extra_names(self):
+        for d in ("127.0.0.1", "127.*", "0.0.0.0", "[::1]", "[fd*", "[fe8*", "*.nip.io",
+                  "2130706433", "0x*"):
+            self.assertIn(d, A.WEB_DENY_DOMAINS)
+        with mock.patch.object(A, "_cfg", side_effect=lambda n, d: "nas, *.example.home"
+                               if n == "AGENT_WEB_DENY_EXTRA" else d):
+            got = A.web_deny_domains()
+        self.assertIn("nas", got)
+        self.assertIn("*.example.home", got)
+
+
+class StopAllTests(_Base):
+    """Minor 9: a JARVIS exit stops running jobs by their recorded PID."""
+
+    def test_stop_all_kills_only_recorded_pids(self):
+        calls = []
+
+        def kill(pid, force):
+            calls.append((pid, force))
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except OSError:
+                pass
+            return True
+
+        m = self.mgr(kill_tree=kill)
+        ok, _l, jid = m.start("research", "SCENARIO:timeout a long research task")
+        job = m.jobs[jid]
+        deadline = time.monotonic() + 20
+        while job.pid is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(m.stop_all(), 1)
+        self.assertTrue(job.done.wait(30))
+        self.assertEqual({p for p, _ in calls}, {job.pid})
+        self.assertIn((job.pid, True), calls)
 
 
 if __name__ == "__main__":

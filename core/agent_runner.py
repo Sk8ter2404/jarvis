@@ -24,9 +24,13 @@ share the CALLER's console; a group id it cannot match can land on every
 process of JARVIS's own console instead. The tree stop by recorded PID is the
 safe equivalent.
 
-``on_line`` may return the string "abort" to stop the job at once (the
-billing guard in core/agent_mode uses it when the first ``system/init`` event
-shows an API key instead of the plan login).
+``on_line`` may return a string starting with "abort" to stop the job at once
+(the billing guard in core/agent_mode uses it when the ``system/init`` event
+shows an API key instead of the plan login, or a model event comes before any
+init). An abort is FORCED at once, from the reader thread, with no polite
+grace period: a polite taskkill is usually ignored by a windowless console
+process, and every second counts before the CLI's first model request.
+Timeout and cancel stay polite first, then forced after ``grace_s``.
 
 Stdlib only; every collaborator (popen, kill_tree, clock) is injectable so
 the contract is unit-tested against a fake CLI with no real Claude.
@@ -142,6 +146,13 @@ def run_claude(argv: list, *, env: dict, cwd: str,
     abort_box: list = []
     err_chunks: list = []
 
+    def _kill(pid: int, force: bool) -> None:
+        res.kill_calls.append((pid, force))
+        try:
+            kill_tree(pid, force)
+        except Exception:
+            pass
+
     def _read_out():
         try:
             for raw in proc.stdout:
@@ -158,6 +169,13 @@ def run_claude(argv: list, *, env: dict, cwd: str,
                         verdict = None
                     if isinstance(verdict, str) and verdict.startswith("abort") and not abort_box:
                         abort_box.append(verdict)
+                        # An abort is the billing guard: stop the tree NOW and
+                        # FORCED, from this reader thread, before the CLI can
+                        # send a model request (a polite taskkill is usually
+                        # ignored by a windowless console process).
+                        if res.pid:
+                            res.killed = True
+                            _kill(int(res.pid), True)
         except Exception:
             pass
 
@@ -175,16 +193,22 @@ def run_claude(argv: list, *, env: dict, cwd: str,
     t_out.start()
     t_err.start()
 
-    def _kill(pid: int, force: bool) -> None:
-        res.kill_calls.append((pid, force))
-        try:
-            kill_tree(pid, force)
-        except Exception:
-            pass
-
     def _stop(reason: str) -> None:
         pid = res.pid
         if not pid:
+            return
+        if reason == "abort":
+            # Already force-stopped by the reader; make sure, then wait.
+            if (pid, True) not in res.kill_calls:
+                res.killed = True
+                _kill(pid, True)
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                try:
+                    proc.kill()           # the Popen handle: this PID only
+                except Exception:
+                    pass
             return
         _kill(pid, False)
         deadline = clock() + max(0.0, grace_s)

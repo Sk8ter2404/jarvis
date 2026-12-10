@@ -27,16 +27,16 @@
 
 | metric | count |
 |---|---|
-| Total registered actions (incl. aliases) | 774 |
+| Total registered actions (incl. aliases) | 772 |
 | — monolith `ACTIONS` dict | 158 |
-| — skill / core registered | 616 |
-| tested | 738 |
+| — skill / core registered | 614 |
+| tested | 736 |
 | **untested** (no test names it) | 36 |
-| spoken note: VERBATIM | 422 |
+| spoken note: VERBATIM | 420 |
 | spoken note: INFORMATIVE | 83 |
 | spoken note: SELF-VOICED | 0 |
 | **no spoken note** (neither) | 269 |
-| no `prompts.py` example | 542 |
+| no `prompts.py` example | 540 |
 
 A result with no spoken note is correct for side-effect actions but is the recurring
 "logged but never voiced" bug for read-outs — see the audit that seeded the 2026-07
@@ -52,7 +52,6 @@ One row per action, sorted by name; aliases share their handler's location.
 | `add_notification_rule` | `skills/notification_triage.py:1572` | **VERBATIM** | — | yes |
 | `add_reminder` | `skills/shopping_list.py:104` | **VERBATIM** | yes | yes |
 | `add_shopping_item` | `skills/shopping_list.py:46` | **VERBATIM** | yes | yes |
-| `agent_task` | `skills/agent_mode.py:137` | **VERBATIM** | — | yes |
 | `agents_status` | `skills/agent_desk.py:454` | **VERBATIM** | — | yes |
 | `air_control_off` | `skills/air_control.py:405` | **VERBATIM** | yes | yes |
 | `air_control_on` | `skills/air_control.py:385` | **VERBATIM** | yes | yes |
@@ -89,7 +88,6 @@ One row per action, sorted by name; aliases share their handler's location.
 | `anticipation_briefing_status` | `skills/anticipation_briefing.py:540` | **VERBATIM** | yes | yes |
 | `anticipation_status` | `skills/anticipation_engine.py:750` | **VERBATIM** | yes | yes |
 | `apple_music` | `core/actions.py:1492` | neither | yes | yes |
-| `approve_proposal` | `skills/agent_mode.py:159` | **VERBATIM** | — | yes |
 | `arc_reactor` | `skills/holographic_overlay/__init__.py:473` | neither | — | yes |
 | `arc_reactor_hud` | `skills/holographic_overlay/__init__.py:1533` | neither | — | yes |
 | `arc_reactor_off` | `skills/holographic_overlay/__init__.py:498` | neither | — | yes |
@@ -154,7 +152,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `camera_status` | `skills/camera_system.py:444` | **VERBATIM** | — | yes |
 | `camera_unquarantine` | `skills/camera_system.py:602` | **VERBATIM** | yes | yes |
 | `cancel_alarm` | `skills/alarm.py:1267` | **VERBATIM** | yes | yes |
-| `cancel_job` | `skills/agent_mode.py:151` | **VERBATIM** | — | yes |
+| `cancel_job` | `skills/agent_mode.py:185` | **VERBATIM** | — | yes |
 | `cancel_promise` | `core/memory.py:632` | **VERBATIM** | yes | yes |
 | `cancel_schedule` | `skills/schedule_manager.py:527` | **VERBATIM** | — | yes |
 | `cancel_timer` | `skills/timer.py:763` | **VERBATIM** | yes | yes |
@@ -366,9 +364,9 @@ One row per action, sorted by name; aliases share their handler's location.
 | `is_my_headset_on` | `skills/headset_status.py:347` | **VERBATIM** | — | yes |
 | `is_printer_online` | `skills/network_deco.py:699` | **VERBATIM** | yes | yes |
 | `is_there_an_update` | `core/actions.py:5040` | **VERBATIM** | — | yes |
-| `job_proposals` | `skills/agent_mode.py:155` | **VERBATIM** | — | yes |
-| `job_result` | `skills/agent_mode.py:147` | **VERBATIM** | — | yes |
-| `job_status` | `skills/agent_mode.py:143` | **VERBATIM** | — | yes |
+| `job_proposals` | `skills/agent_mode.py:189` | **VERBATIM** | — | yes |
+| `job_result` | `skills/agent_mode.py:181` | **VERBATIM** | — | yes |
+| `job_status` | `skills/agent_mode.py:177` | **VERBATIM** | — | yes |
 | `kasa_control` | `core/smart_home_router.py:1132` | neither | — | yes |
 | `kasa_list` | `skills/sh_kasa.py:503` | *INFORMATIVE* | — | yes |
 | `kasa_list_devices` | `skills/sh_kasa.py:503` | *INFORMATIVE* | — | yes |
