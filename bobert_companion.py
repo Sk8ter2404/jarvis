@@ -15347,19 +15347,24 @@ def _audio_flap_speak(messages, tagged: bool = True) -> bool:
     return ok
 
 
-def _audio_device_announce(message: str, kind: str = "switch") -> bool:
+def _audio_device_announce(message: str, kind: str = "switch",
+                           device=None) -> bool:
     """THE entry point for an audio-device sentence (see the block above).
 
     ``kind``: "switch" / "deaf" / "deaf-clear" are fully governed; "alert"
     (a safety alert with its own throttle, e.g. the silent-mic warning) is
     only kept quiet inside a flap storm; anything else passes straight
-    through. Fails OPEN: a governor error speaks the sentence unfiltered
-    rather than losing a safety announcement. Never raises."""
+    through. ``device``: the claim a switch sentence makes (a tuple of
+    (direction, endpoint id or None, device name)); if the sentence is held,
+    the drain re-checks it before speaking (_audio_claim_still_current).
+    Fails OPEN: a governor error speaks the sentence unfiltered rather than
+    losing a safety announcement. Never raises."""
     if not message:
         return False
     try:
         _audio_flap_sync_cfg()
-        out = _audio_flap.submit(message, kind)
+        out = (_audio_flap.submit(message, kind, device=device)
+               if device is not None else _audio_flap.submit(message, kind))
     except Exception as e:
         print(f"  [audio-flap] governor error ({type(e).__name__}: {e}) - "
               f"announcing unfiltered")
@@ -15381,29 +15386,63 @@ def _audio_flap_note(key: str, label: str, verb: str | None = None) -> None:
     _audio_flap_speak(out)
 
 
+def _audio_claim_still_current(claim) -> bool:
+    """Is every device a held switch sentence names STILL the default for its
+    direction? ``claim``: ((direction "in"/"out", endpoint id or None, name),
+    ...), as _announce_device_changes builds it.
+
+    Row 444 (live 11-12): "audio moved to the headset" was held by the
+    one-per-gap rule and spoken two minutes after Windows had moved audio
+    back. The live Windows default endpoint is the truth; when that cannot be
+    read (or the claim has no endpoint id) the device JARVIS tracks now
+    (_device_cache) is asked instead. Nothing readable at all RAISES, and the
+    governor then drops the line: silence beats a false claim. Read-only."""
+    eps = _win_default_endpoints()
+    live = {"out": eps[0], "in": eps[1]}
+    for direction, ep, name in claim:
+        live_ep = live.get(direction)
+        if ep and live_ep:
+            if live_ep != ep:
+                return False
+            continue
+        cur = _device_cache.get(f"last_{direction}_name")
+        if not cur or not name:
+            raise LookupError(f"no current {direction} device to compare")
+        if not (cur == name or _pa_name_matches_endpoint(cur, name)
+                or _pa_name_matches_endpoint(name, cur)):
+            return False
+    return True
+
+
 def _audio_flap_flush() -> bool:
     """Release a held audio sentence whose gap has opened, and announce a
     flap storm's end. Called at the top of _speak_pending -- the only place a
-    queued sentence can be spoken anyway. Never raises."""
+    queued sentence can be spoken anyway. A held switch sentence is first
+    re-checked against where audio is NOW (_audio_claim_still_current) and
+    dropped when that moved on. Never raises."""
     try:
         _audio_flap_sync_cfg()
-        out = _audio_flap.flush()
+        out = _audio_flap.flush(device_check=_audio_claim_still_current)
     except Exception as e:
         print(f"  [audio-flap] flush failed: {e}")
         return False
     return _audio_flap_speak(out)
 
 
-def _enqueue_device_announcement(message: str, kind: str = "switch") -> None:
+def _enqueue_device_announcement(message: str, kind: str = "switch",
+                                 device=None) -> None:
     """Audio-device change notifier -- routed through the flap governor
     (_audio_device_announce) so a bouncing device cannot talk every few
     seconds. ``kind`` "other" (e.g. the wake-word-down line) bypasses the
-    governor. Keeps the dedicated `[audio]` log tag for the console-fallback
-    path."""
+    governor. ``device``: the switch claim (see _audio_device_announce).
+    Keeps the dedicated `[audio]` log tag for the console-fallback path."""
     if kind not in _audio_flap_mod.GOVERNED_KINDS and kind != "alert":
         proactive_announce(message, source="audio")
         return
-    _audio_device_announce(message, kind)
+    if device is not None:
+        _audio_device_announce(message, kind, device=device)
+    else:
+        _audio_device_announce(message, kind)
 
 
 def _wake_word_resume_or_report(det) -> bool:
@@ -16129,6 +16168,7 @@ def _announce_device_changes(switches) -> None:
     about is logged and left out (_owner_switch_confirmed). Never raises."""
     try:
         parts = []
+        claim = []
         for kind, prev_name, new_name, new_ep in switches:
             want_input = kind == "in"
             if _owner_switch_confirmed(kind, new_name, new_ep):
@@ -16139,8 +16179,12 @@ def _announce_device_changes(switches) -> None:
             parts.append((want_input,
                           *_device_change_parts(prev_name, new_name,
                                                 want_input)))
+            claim.append((kind, new_ep or None, new_name or ""))
         if parts:
-            _enqueue_device_announcement(_device_change_sentence(parts))
+            # The sentence carries what it claims, so a HELD copy is
+            # re-checked before it is spoken (row 444).
+            _enqueue_device_announcement(_device_change_sentence(parts),
+                                         device=tuple(claim))
     except Exception as e:
         print(f"  [audio] device-change announcement failed: {e}")
 

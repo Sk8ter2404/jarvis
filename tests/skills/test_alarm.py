@@ -1168,6 +1168,22 @@ class RestoreTests(_AlarmCase):
         self.assertEqual(self.mod._snapshot(), [])
         self.assertTrue(any("never rang" in s for s in self.rig.said))
 
+    def test_an_old_format_row_loads_and_touches_no_volume(self):
+        # Rows written before row 451 have no "before" / "ring_level".
+        at = time.time() - 60
+        self._save([{"id": 4, "at": at, "label": "work"},
+                    {"id": 5, "at": at + 7200, "label": "",
+                     "before": "damaged", "ring_level": 0.5}])
+        self.assertEqual(self._quiet(self.mod.restore_persisted_alarms), 2)
+        self.assertEqual([e for e in self.rig.events if e[0] == "volume"], [])
+        with self.mod._lock:
+            self.assertEqual([a["saved"] for a in self.mod._alarms.values()],
+                             [None, None])
+        with open(os.path.join(_DATA_TMPDIR, "alarms.json"), encoding="utf-8") as f:
+            rows = json.load(f)
+        self.assertEqual(len(rows), 2)
+        self.assertFalse(any("before" in r for r in rows), rows)
+
     def test_the_tone_file_is_a_loopable_wav(self):
         import wave
         path = self.mod._tone_path()
@@ -1175,6 +1191,133 @@ class RestoreTests(_AlarmCase):
             secs = w.getnframes() / w.getframerate()
             self.assertEqual((w.getnchannels(), w.getsampwidth()), (1, 2))
         self.assertTrue(1.5 < secs < 3.5, secs)
+
+
+class CutOffRingTests(_AlarmCase):
+    """Row 451: an alarm killed mid-ring (a crash, a restart) left the PC at
+    the ring's level, and the re-ring then read that level as his, so it
+    "gave back" the loud level when it ended."""
+
+    BEFORE = (0.22, True)          # his level at night: low and muted
+
+    def _ramp_fast(self):
+        for name, value in (("ALARM_RAMP_S", 0.6), ("ALARM_RAMP_STEP_S", 0.05)):
+            p = mock.patch.object(self.mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _file(self):
+        try:
+            with open(os.path.join(_DATA_TMPDIR, "alarms.json"), encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return None
+
+    def _rows_left_by_a_crash_mid_ring(self):
+        """Ring for real (faked machine) from his 0.22 muted up to the cap,
+        and take the file as it stands mid-ring: what a crash leaves."""
+        self.rig.volume = self.BEFORE
+        self._ramp_fast()
+        at = time.time()
+        t = threading.Thread(
+            target=lambda: self._quiet(self.mod.ring, 7, "work", at=at),
+            daemon=True)
+        self.addCleanup(t.join, 5.0)
+        t.start()
+        cap = self.mod.ALARM_VOLUME
+        deadline = time.monotonic() + 5.0
+        rows = None
+        while time.monotonic() < deadline:
+            rows = self._file()
+            if rows and rows[-1].get("ring_level") == cap:
+                break
+            time.sleep(0.02)
+        self.assertEqual(self.rig.volume, (cap, False))
+        self.assertEqual(rows[-1]["before"], [0.22, True], rows)
+        self.assertEqual(rows[-1]["ring_level"], cap, rows)
+        self.mod._stop_ringing("test over")
+        t.join(5.0)
+        return rows
+
+    def _fresh_start(self, rows, volume):
+        """A new process: a fresh copy of the module, the machine as the
+        crash left it, the file as the crash left it."""
+        with open(os.path.join(_DATA_TMPDIR, "alarms.json"), "w", encoding="utf-8") as f:
+            json.dump(rows, f)
+        with contextlib.redirect_stdout(io.StringIO()):
+            mod, _ = load_skill_isolated("alarm", register=False)
+        rig = _Rig()
+        rig.volume = volume
+        rig.install(mod, self)
+
+        def cancel():
+            mod._stop_ringing("test over")
+            with mod._lock:
+                rows_ = list(mod._alarms.values())
+                mod._alarms.clear()
+            for a in rows_:
+                a["timer"].cancel()
+        self.addCleanup(cancel)
+        return mod, rig
+
+    @staticmethod
+    def _writes(rig):
+        return [e[1:] for e in rig.events if e[0] == "volume"]
+
+    def test_his_level_comes_back_at_the_next_start(self):
+        rows = self._rows_left_by_a_crash_mid_ring()
+        mod, rig = self._fresh_start(rows, (self.mod.ALARM_VOLUME, False))
+        self.assertEqual(self._quiet(mod.restore_persisted_alarms), 1)
+        self.assertEqual(self._writes(rig), [(0.22, True)])
+        self.assertEqual(rig.volume, (0.22, True))
+
+    def test_a_level_he_changed_since_wins(self):
+        rows = self._rows_left_by_a_crash_mid_ring()
+        for volume in ((0.35, False),                     # he turned it down
+                       (self.mod.ALARM_VOLUME, True)):    # he muted it
+            with self.subTest(volume=volume):
+                mod, rig = self._fresh_start(rows, volume)
+                self.assertEqual(self._quiet(mod.restore_persisted_alarms), 1)
+                self.assertEqual(self._writes(rig), [])
+                self.assertEqual(rig.volume, volume)
+
+    def _re_ring(self, mod, rig):
+        with mod._lock:
+            (aid,) = list(mod._alarms)
+            mod._alarms[aid]["timer"].cancel()
+        for name, value in (("ALARM_RAMP_S", 0.6), ("ALARM_RAMP_STEP_S", 0.05)):
+            p = mock.patch.object(mod, name, value)
+            p.start()
+            self.addCleanup(p.stop)
+        t = threading.Thread(target=lambda: self._quiet(mod._fire, aid),
+                             daemon=True)
+        self.addCleanup(t.join, 5.0)
+        t.start()
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline and rig.volume != (mod.ALARM_VOLUME, False):
+            time.sleep(0.02)
+        mod._stop_ringing("voice")
+        t.join(5.0)
+        self.assertFalse(t.is_alive())
+        return rig.events[-1]
+
+    def test_the_re_ring_closes_back_to_his_level_not_the_cap(self):
+        # The volume could not be read at start-up, so nothing was put back
+        # then; the re-ring finds the cut-off ring's level and must not call
+        # it his.
+        rows = self._rows_left_by_a_crash_mid_ring()
+        mod, rig = self._fresh_start(rows, (self.mod.ALARM_VOLUME, False))
+        mod._volume_read = lambda: None
+        self.assertEqual(self._quiet(mod.restore_persisted_alarms), 1)
+        self.assertEqual(self._writes(rig), [])
+        mod._volume_read = lambda: rig.volume
+        self.assertEqual(self._re_ring(mod, rig), ("volume", 0.22, True))
+
+    def test_the_re_ring_gives_back_a_level_he_chose_after_the_crash(self):
+        rows = self._rows_left_by_a_crash_mid_ring()
+        mod, rig = self._fresh_start(rows, (0.35, False))
+        self._quiet(mod.restore_persisted_alarms)
+        self.assertEqual(self._re_ring(mod, rig), ("volume", 0.35, False))
 
 
 if __name__ == "__main__":

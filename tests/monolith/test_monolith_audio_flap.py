@@ -696,6 +696,60 @@ class GovernorWiringTests(_Base):
         self.assertEqual(self.spoken, [DEAF])
 
 
+class HeldSwitchRecheckTests(_Base):
+    """Row 444 (live 11-12): "audio moved to the headset" was held by the
+    one-per-gap rule and said two minutes after Windows moved audio back. The
+    drain now re-checks a held switch claim against the live default."""
+
+    def _hold_headset_switch(self):
+        bc = self.bc
+        self.assertTrue(bc._audio_device_announce("Switched to A, sir."))
+        self.clock.t += 20
+        self.world.default_out = HS_OUT
+        bc._device_cache["last_out_name"] = NAMES[HS_OUT]
+        with mock.patch("builtins.print"):
+            bc._announce_device_changes(
+                [("out", NAMES[SPK], NAMES[HS_OUT], HS_OUT)])
+        self.assertEqual(self.spoken, ["Switched to A, sir."])
+        self.assertIn("Wireless Headset", bc._audio_flap.held_message() or "")
+
+    def _flush(self):
+        self.clock.t += 120
+        with mock.patch("builtins.print",
+                        side_effect=lambda *a, **k: self.printed.append(
+                            " ".join(str(x) for x in a))):
+            self.bc._audio_flap_flush()
+
+    def test_audio_moved_back_the_held_line_is_dropped(self):
+        self._hold_headset_switch()
+        self.world.default_out = SPK          # Windows moved audio back
+        self._flush()
+        self.assertEqual(self.spoken, ["Switched to A, sir."])
+        self.assertTrue(any("[audio-flap] dropped stale" in ln
+                            for ln in self.printed), self.printed)
+
+    def test_still_on_the_headset_the_held_line_is_spoken(self):
+        self._hold_headset_switch()
+        self._flush()
+        self.assertEqual(self.spoken[-1], "Switched to Wireless Headset, sir.")
+
+    def test_unreadable_default_falls_back_to_the_tracked_device(self):
+        self._hold_headset_switch()
+        self._p(self.bc, "_win_default_endpoints", return_value=(None, None))
+        self.bc._device_cache["last_out_name"] = NAMES[SPK]
+        self._flush()
+        self.assertEqual(self.spoken, ["Switched to A, sir."])
+
+    def test_nothing_readable_drops_the_line(self):
+        self._hold_headset_switch()
+        self._p(self.bc, "_win_default_endpoints", return_value=(None, None))
+        self.bc._device_cache["last_out_name"] = None
+        self._flush()
+        self.assertEqual(self.spoken, ["Switched to A, sir."])
+        self.assertTrue(any("dropped stale" in ln and "LookupError" in ln
+                            for ln in self.printed), self.printed)
+
+
 class KnobConsumerTests(_Base):
     def test_threshold(self):
         self._p(self.bc, "AUDIO_FLAP_THRESHOLD", 5)
