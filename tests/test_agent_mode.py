@@ -1085,7 +1085,11 @@ class DenyRootTests(unittest.TestCase):
 
     def test_home_profiles_and_other_drives_are_denied(self):
         home = os.path.abspath(os.path.expanduser("~"))
-        drive = os.path.splitdrive(home)[0] or "C:"
+        # Off Windows there is no drive: "C:" + "/" would be a RELATIVE path
+        # under the checkout, so the job folder would sit inside REPO_DIR and
+        # REPO_DIR (rightly) would not be denied. The filesystem root keeps
+        # the folder outside both the repo and the home folder everywhere.
+        drive = os.path.splitdrive(home)[0]
         conf = os.path.join(drive + os.sep, "JARVIS-agent", "conf", "x")
         folder = os.path.join(drive + os.sep, "JARVIS-agent", "jobs", "x")
         roots = [os.path.normcase(r) for r in A.deny_roots(conf, folder)]
@@ -1552,6 +1556,9 @@ class FileDenyPathFormTests(unittest.TestCase):
     """R3-14: every drive-letter deny root is also written in the CLI's own
     "//c/..." form (it never matched "//C:/...")."""
 
+    # Drive letters only exist on Windows (the only place a job runs): off
+    # Windows os.path.abspath("C:/...") is a relative path under the checkout.
+    @unittest.skipUnless(os.name == "nt", "drive-letter paths are Windows-only")
     def test_both_spellings(self):
         rules = A.deny_rules("C:/JARVIS-agent/conf/x")
         self.assertIn("Read(//c/JARVIS-agent/conf/**)", rules)
@@ -1561,6 +1568,15 @@ class FileDenyPathFormTests(unittest.TestCase):
             m = re.match(r"^Read\(//([A-Za-z]):", r)
             if m:
                 self.assertIn(f"Read(//{m.group(1).lower()}/", "\n".join(rules))
+
+    @unittest.skipIf(os.name == "nt", "the POSIX counterpart of test_both_spellings")
+    def test_posix_roots_have_one_spelling(self):
+        # No drive letter, so no second "//c/..." spelling: one rule per tool.
+        self.assertEqual(A._rule_paths("/srv/JARVIS-agent/conf"), ["srv/JARVIS-agent/conf"])
+        rules = A.deny_rules("/srv/JARVIS-agent/conf/x")
+        self.assertIn("Read(//srv/JARVIS-agent/conf/**)", rules)
+        self.assertIn("Read(//srv/JARVIS-agent/conf/x/**)", rules)
+        self.assertFalse(any(re.match(r"^Read\(//[A-Za-z]:", r) for r in rules))
 
 
 class StableProposalNumberTests(_Base):
