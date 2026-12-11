@@ -4844,6 +4844,14 @@ def _forget_screen_and_voice(span: dict, since) -> "tuple[list, list]":
                 bits.append(f"{n} cached voice line(s)")
     except Exception as e:
         failures.append(f"the cloned voice's cache was NOT cleared ({e})")
+    # Agent mode's job logs and job folders (P3a, PLAN 11.6.2): the same span.
+    try:
+        from core import agent_mode as _agm
+        n = int(_agm.forget_since(since))
+        if n:
+            bits.append(f"{n} agent job(s)")
+    except Exception as e:
+        failures.append(f"the agent job logs were NOT forgotten ({e})")
     return bits, failures
 
 

@@ -15042,6 +15042,12 @@ def _build_focus_recap(*, clear: bool, prefix: str = "While you were focused, si
     NAMED = 3
     fragments = []
     for msg, _src, _ts in items[:NAMED]:
+        if str(_src or "").split(":", 1)[0] == "agent_job":
+            # Agent mode (round 3): a job's report is web-written; the recap
+            # (SPEAK_VERBATIM, recorded as said) names it, never quotes it.
+            # "What did the agent find" reads the report itself.
+            fragments.append("a report from my Claude agent")
+            continue
         frag = (msg or "").strip().rstrip(".")
         if len(frag) > 80:
             frag = frag[:77].rstrip() + "…"
@@ -50547,6 +50553,12 @@ _CONTENT_RESULT_ACTIONS = frozenset({
 # that successful summary was re-summarised as a failure (H1, 2026-10-28).
 _CONTENT_RESULT_FAIL_PREFIXES = ("could not summarise the changelog:",
                                  "could not read the changelog:")
+# Agent mode's read actions (skills/agent_mode.py, security review round 3):
+# their results are never failures (_action_result_failed), so a job's report
+# is always spoken word for word and never reaches the follow-up brain round.
+_AGENT_READ_RESULT_ACTIONS = frozenset({
+    "job_status", "job_result", "cancel_job", "job_proposals",
+})
 
 
 def _is_content_result_action(name) -> bool:
@@ -50570,6 +50582,19 @@ def _action_result_failed(result, name=None) -> bool:
         if not isinstance(result, str):
             return False
         low = result.lower()
+        _agent_name = str(name).strip().lower() if name is not None else ""
+        if (_agent_name in _AGENT_READ_RESULT_ACTIONS
+                and _agent_name in (globals().get("ACTIONS") or {})):
+            # Agent mode: the result is a job's web-written report (or a code
+            # line about jobs). A report saying "didn't" / "failed" /
+            # "unknown" is not a failed action, and a "failure" would hand
+            # the job's words to the follow-up brain round, whose reply is
+            # parsed for actions. Only a crash of the action itself counts.
+            # Only for a REGISTERED action (round 4): with AGENT_MODE off
+            # these names are not in ACTIONS, so an invented 'cancel_job'
+            # is an "unknown action:" and keeps the 7e446cd7 failure rule
+            # (the follow-up correction round runs).
+            return _ACTION_CRASH_MARK in result
         if name is not None and _is_content_result_action(name):
             head = low.lstrip()
             return (head.startswith(_CONTENT_RESULT_FAIL_PREFIXES)
@@ -54281,11 +54306,27 @@ _pending_drain_spoken: list = [None]
 _last_away_recap: list = [None]
 
 
-def _note_pending_spoken(item, msg) -> None:
-    """Called by _speak_pending for each line it spoke. Never raises."""
+def _note_pending_spoken(item, msg) -> bool:
+    """Called by _speak_pending for each line it spoke. Never raises.
+
+    The away recap records what it collects here as JARVIS's turn, so an
+    agent job's report (source "agent_job", queued with a neutral
+    ``history_text``) is collected as that text, never as the spoken words
+    (security review round 2, 2026-12-10: a drained agent-job report was
+    recorded word for word, web-written text in JARVIS's mouth). True then:
+    the away recap records it, so the drainer must not record it a second
+    time (round 4). Every other line is collected as spoken, exactly as at
+    v3.0.32 (agent mode off changes nothing here)."""
+    collected_hist = False
     try:
         if _pending_drain_spoken[0] is not None:
-            _pending_drain_spoken[0].append(str(msg))
+            _hist = (item or {}).get("history_text") if isinstance(item, dict) else None
+            if (_owner_presence_mod.source_root(item) == "agent_job"
+                    and isinstance(_hist, str) and _hist.strip()):
+                _pending_drain_spoken[0].append(_hist.strip())
+                collected_hist = True
+            else:
+                _pending_drain_spoken[0].append(str(msg))
         src = str((item or {}).get("source") or "")
         if src == _owner_presence_mod._RECAP_SOURCE:
             _last_away_recap[0] = (time.time(), str(msg))
@@ -54294,6 +54335,7 @@ def _note_pending_spoken(item, msg) -> None:
     # 2026-11-17: the skill that queued it hears it was SPOKEN (the arrival
     # briefing counts the morning as heard only now; core/queue_receipts).
     _queue_receipts_mod.note_spoken(item)
+    return collected_hist
 
 
 def _pending_queue_nonempty() -> bool:
@@ -54692,13 +54734,17 @@ def _speak_pending(only_sources=None, *, asked: bool = False):
             spoke_any = True
             # 2026-11-17 (_away_recap_shortcut): what the drain said, for the
             # turn's history, and the last away recap, to say it again.
-            _note_pending_spoken(item, msg)
+            _recap_has_it = _note_pending_spoken(item, msg)
             # A queued line that asks something (a pattern offer, the recap's
             # closing question) goes into the conversation so the owner's
             # answer has its question (_note_spoken_question) — and so does
             # an offer phrased as a statement (proactive_announce offer=True).
             _hist = item.get("history_text")
-            if isinstance(_hist, str) and _hist.strip():
+            if _recap_has_it:
+                # Round 4: an agent job's history_text collected by the away
+                # recap, which records it in its own turn - not twice.
+                pass
+            elif isinstance(_hist, str) and _hist.strip():
                 # v3.0.8 F3: a queued statement that must be remembered (a
                 # background browser result) is recorded as its skill gave it.
                 _note_spoken_question(_hist)
@@ -55121,7 +55167,9 @@ def _repeat_last_line_shortcut(text: str) -> bool:
         print(f"  JARVIS: {line}")
         _last_user_text[0] = text
         _last_turn_ctx_at[0] = time.monotonic()   # TTS_TURN_CONTEXT_TTL_S
-        _append_turn(text, line)
+        # An agent job's report said again is recorded as the skill's neutral
+        # line, never as JARVIS's own words (security review round 2).
+        _append_turn(text, _agent_job_history_text(line) or line)
         _speak(line)
         set_state("idle")
         return True
@@ -55343,6 +55391,47 @@ def _run_alarm_list_shortcut(text: str) -> bool:
         empty_reply="I could not read the alarm list just now, sir.")
 
 
+def _agent_job_history_text(line) -> "str | None":
+    """The neutral line to record in conversation_history instead of
+    ``line`` when ``line`` is (or holds) an agent job's spoken report
+    (skills/agent_mode.history_text_for), else None. Job text is web-written
+    and must never become JARVIS's own words in the history. None when the
+    skill is not loaded. Never raises."""
+    try:
+        mod = sys.modules.get("skill_agent_mode")
+        fn = getattr(mod, "history_text_for", None) if mod is not None else None
+        out = fn(line) if callable(fn) else None
+        return out if isinstance(out, str) and out.strip() else None
+    except Exception:
+        return None
+
+
+def _agent_mode_shortcut(text: str) -> bool:
+    """AGENT_MODE (P3a, skills/agent_mode.py): an explicit hand-off phrase
+    starts an agent job with no brain call and speaks the short line the
+    skill returns at once (the job runs on its own thread; its result is
+    said later). False when the skill is not loaded / off or the line is no
+    hand-off phrase. Never raises."""
+    try:
+        mod = sys.modules.get("skill_agent_mode")
+        if mod is None:
+            return False
+        line = mod.voice_shortcut(text)
+        if not line:
+            return False
+        print("  [agent-mode] explicit hand-off")
+        print(f"  JARVIS: {line}")
+        # Round 3: an approval read-back holds the job's own proposal args
+        # (web-written): the history gets the skill's neutral line instead.
+        _append_turn(text, _agent_job_history_text(line) or line)
+        _speak(line)
+        set_state("idle")
+        return True
+    except Exception as _e:
+        print(f"  [agent-mode] shortcut failed: {type(_e).__name__}")
+        return False
+
+
 def _run_voice_shortcuts(text: str) -> bool:
     """Normal-mode voice shortcuts that bypass the LLM round-trip: replay-
     last-action, the TTS-backend toggle, conversation-mode toggle /
@@ -55372,6 +55461,10 @@ def _run_voice_shortcuts(text: str) -> bool:
     # A plain "set an alarm for <time>" / "wake me up at <time>": the alarm
     # skill itself, never the brain's reading of the time.
     if _run_alarm_set_shortcut(text):
+        return True
+    # Agent mode (P3a, AGENT_MODE, default off): an EXPLICIT hand-off phrase
+    # ("have Claude research ...") starts a background job from code.
+    if _agent_mode_shortcut(text):
         return True
     # Replay-last-action voice trigger: 'do that again' / 'replay that'
     # / 'do it again' / 'do that on monitor right' — re-fires the most
@@ -60009,7 +60102,27 @@ def _hard_exit(code: int = 0, *, clean: bool = False) -> None:
         _llm_usage.flush()
     except Exception:
         pass
+    _stop_agent_jobs_now()
     _terminate_process_now(code)
+
+
+def _stop_agent_jobs_now() -> None:
+    """Agent mode (round 3): atexit never runs past _hard_exit, so the skill's
+    atexit stop_all never fired and a running Claude job outlived JARVIS,
+    unmetered and uncancellable. Stop every running job's OWN tree (its Job
+    Object and recorded PID, never a process by name) here. Only when the
+    agent manager was ever built. Round 4: stop_all_now - no lock and no
+    taskkill.exe start, so this exit still cannot wait on a job thread.
+    Never raises."""
+    try:
+        _am_mod = sys.modules.get("core.agent_mode")
+        mgr = getattr(_am_mod, "_MANAGER", [None])[0] if _am_mod is not None else None
+        if mgr is not None:
+            n = mgr.stop_all_now()
+            if n:
+                print(f"  [agent-mode] stopped {n} running job(s) on exit")
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":  # pragma: no cover - boot entrypoint; only runs when executed as a script, never under the import-based test harness

@@ -27,16 +27,16 @@
 
 | metric | count |
 |---|---|
-| Total registered actions (incl. aliases) | 768 |
+| Total registered actions (incl. aliases) | 772 |
 | — monolith `ACTIONS` dict | 158 |
-| — skill / core registered | 610 |
-| tested | 732 |
+| — skill / core registered | 614 |
+| tested | 736 |
 | **untested** (no test names it) | 36 |
-| spoken note: VERBATIM | 416 |
+| spoken note: VERBATIM | 420 |
 | spoken note: INFORMATIVE | 83 |
 | spoken note: SELF-VOICED | 0 |
 | **no spoken note** (neither) | 269 |
-| no `prompts.py` example | 536 |
+| no `prompts.py` example | 540 |
 
 A result with no spoken note is correct for side-effect actions but is the recurring
 "logged but never voiced" bug for read-outs — see the audit that seeded the 2026-07
@@ -77,9 +77,9 @@ One row per action, sorted by name; aliases share their handler's location.
 | `ambient_listen_start` | `skills/ambient_listen.py:2168` | neither | — | yes |
 | `ambient_listen_status` | `skills/ambient_listen.py:2378` | **VERBATIM** | yes | yes |
 | `ambient_listen_stop` | `skills/ambient_listen.py:2197` | neither | — | yes |
-| `ambient_listening` | `core/actions.py:8439` | neither | — | yes |
+| `ambient_listening` | `core/actions.py:8447` | neither | — | yes |
 | `ambient_mic_only` | `skills/ambient_listen.py:2366` | neither | — | yes |
-| `ambient_mode` | `core/actions.py:8439` | neither | — | yes |
+| `ambient_mode` | `core/actions.py:8447` | neither | — | yes |
 | `ambient_mode_off` | `core/actions.py:3948` | neither | — | yes |
 | `ambient_mode_on` | `core/actions.py:3948` | neither | — | yes |
 | `ambient_screen_start` | `skills/ambient_listen.py:2265` | neither | — | yes |
@@ -152,12 +152,13 @@ One row per action, sorted by name; aliases share their handler's location.
 | `camera_status` | `skills/camera_system.py:444` | **VERBATIM** | — | yes |
 | `camera_unquarantine` | `skills/camera_system.py:602` | **VERBATIM** | yes | yes |
 | `cancel_alarm` | `skills/alarm.py:1267` | **VERBATIM** | yes | yes |
+| `cancel_job` | `skills/agent_mode.py:185` | **VERBATIM** | — | yes |
 | `cancel_promise` | `core/memory.py:632` | **VERBATIM** | yes | yes |
 | `cancel_schedule` | `skills/schedule_manager.py:527` | **VERBATIM** | — | yes |
 | `cancel_timer` | `skills/timer.py:763` | **VERBATIM** | yes | yes |
 | `categorise_inbox` | `skills/email_triage.py:1240` | **VERBATIM** | — | yes |
 | `categorize_inbox` | `skills/email_triage.py:1240` | **VERBATIM** | — | yes |
-| `chappie_mode` | `core/actions.py:8439` | neither | — | yes |
+| `chappie_mode` | `core/actions.py:8447` | neither | — | yes |
 | `chappie_recall_entity` | `skills/chappie_consciousness.py:570` | **VERBATIM** | — | yes |
 | `chappie_recall_today` | `skills/chappie_consciousness.py:599` | **VERBATIM** | — | yes |
 | `chappie_status` | `skills/chappie_consciousness.py:641` | **VERBATIM** | — | yes |
@@ -166,16 +167,16 @@ One row per action, sorted by name; aliases share their handler's location.
 | `check_amazon_orders` | `skills/amazon_order_tracker.py:1036` | *INFORMATIVE* | — | yes |
 | `check_budget` | `skills/disk_budget_watchdog.py:271` | **VERBATIM** | yes | yes |
 | `check_credits` | `skills/credits_monitor.py:407` | *INFORMATIVE* | yes | yes |
-| `check_for_updates` | `core/actions.py:5032` | **VERBATIM** | yes | yes |
+| `check_for_updates` | `core/actions.py:5040` | **VERBATIM** | yes | yes |
 | `check_orders` | `skills/amazon_order_tracker.py:1036` | *INFORMATIVE* | yes | yes |
 | `check_print` | `skills/bambu_monitor.py:1670` | *INFORMATIVE* | yes | yes |
 | `check_system` | `skills/system_monitor.py:810` | **VERBATIM** | yes | yes |
-| `check_updates` | `core/actions.py:5032` | **VERBATIM** | — | yes |
+| `check_updates` | `core/actions.py:5040` | **VERBATIM** | — | yes |
 | `clap_trigger_off` | `skills/clap_trigger.py:849` | **VERBATIM** | yes | yes |
 | `clap_trigger_on` | `skills/clap_trigger.py:829` | **VERBATIM** | yes | yes |
 | `clap_trigger_routine` | `skills/clap_trigger.py:903` | **VERBATIM** | yes | yes |
 | `clap_trigger_status` | `skills/clap_trigger.py:861` | **VERBATIM** | yes | yes |
-| `clear_llm_cache` | `core/actions.py:8432` | neither | — | yes |
+| `clear_llm_cache` | `core/actions.py:8440` | neither | — | yes |
 | `clear_reminders_list` | `skills/shopping_list.py:154` | **VERBATIM** | — | yes |
 | `clear_shopping_list` | `skills/shopping_list.py:94` | **VERBATIM** | — | yes |
 | `clear_tasks` | `core/actions.py:1212` | neither | yes | yes |
@@ -193,7 +194,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `control_light` | `core/smart_home_router.py:1132` | neither | — | yes |
 | `control_plug` | `core/smart_home_router.py:1132` | neither | — | yes |
 | `control_smart_home` | `core/smart_home_router.py:1132` | **VERBATIM** | — | yes |
-| `create_skill` | `core/actions.py:7643` | neither | yes | yes |
+| `create_skill` | `core/actions.py:7651` | neither | yes | yes |
 | `current_mic` | `skills/audio_devices.py:303` | **VERBATIM** | yes | yes |
 | `current_model` | `skills/model_picker.py:481` | **VERBATIM** | yes | yes |
 | `current_speaker` | `skills/audio_devices.py:307` | **VERBATIM** | — | yes |
@@ -205,7 +206,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `device_online` | `skills/network_deco.py:719` | **VERBATIM** | — | yes |
 | `diagnostic_daemon_status` | `core/diagnostic_daemons.py:1630` | **VERBATIM** | — | yes |
 | `diagnostic_history` | `skills/self_diagnostic.py:4925` | **VERBATIM** | — | yes |
-| `diagnostic_status` | `bobert_companion.py:55306` | **VERBATIM** | yes | yes |
+| `diagnostic_status` | `bobert_companion.py:55334` | **VERBATIM** | yes | yes |
 | `disable_guest_network` | `skills/network_deco.py:809` | neither | — | yes |
 | `disable_night_owl` | `skills/night_owl_mode.py:502` | neither | — | yes |
 | `disable_voice_clone` | `skills/voice_clone.py:244` | **VERBATIM** | yes | yes |
@@ -238,15 +239,15 @@ One row per action, sorted by name; aliases share their handler's location.
 | `eval_python` | `skills/code_executor.py:395` | *INFORMATIVE* | — | yes |
 | `evening_briefing` | `skills/daily_briefing/evening.py:943` | neither | yes | yes |
 | `exit_ambient_learning` | `bobert_companion.py:44043` | neither | — | yes |
-| `exit_jarvis` | `core/actions.py:8143` | neither | — | yes |
+| `exit_jarvis` | `core/actions.py:8151` | neither | — | yes |
 | `export_memory` | `core/actions.py:4147` | neither | yes | yes |
 | `face_id_status` | `skills/face_id.py:407` | **VERBATIM** | — | yes |
 | `face_track_status` | `skills/face_tracker.py:1474` | **VERBATIM** | — | yes |
-| `file_a_bug` | `core/actions.py:5042` | **VERBATIM** | — | yes |
+| `file_a_bug` | `core/actions.py:5050` | **VERBATIM** | — | yes |
 | `file_on` | `skills/dossier.py:666` | neither | — | yes |
 | `fill_form` | `skills/browser_agent.py:1112` | *INFORMATIVE* | yes | yes |
 | `find_cheapest` | `skills/browser_agent.py:1148` | *INFORMATIVE* | yes | yes |
-| `find_on_screen` | `core/actions.py:8413` | *INFORMATIVE* | yes | yes |
+| `find_on_screen` | `core/actions.py:8421` | *INFORMATIVE* | yes | yes |
 | `fire_schedule` | `skills/schedule_manager.py:542` | **VERBATIM** | — | yes |
 | `first_time_printer_setup` | `skills/bambu_setup.py:538` | neither | — | yes |
 | `focus_mode` | `skills/focus_mode.py:298` | **VERBATIM** | yes | yes |
@@ -258,7 +259,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `forget_alexa_login` | `skills/smart_home_discover.py:2479` | neither | — | yes |
 | `forget_face` | `skills/face_id.py:445` | **VERBATIM** | — | yes |
 | `forget_gaze_calibration` | `skills/face_tracker.py:1626` | **VERBATIM** | — | yes |
-| `forget_last_hour` | `core/actions.py:5166` | neither | yes | yes |
+| `forget_last_hour` | `core/actions.py:5174` | neither | yes | yes |
 | `forget_point_target` | `skills/kinect_pointing.py:434` | **VERBATIM** | — | yes |
 | `forget_remote_code` | `skills/sh_broadlink.py:326` | **VERBATIM** | — | yes |
 | `forget_screen` | `core/actions.py:4621` | **VERBATIM** | yes | yes |
@@ -362,7 +363,10 @@ One row per action, sorted by name; aliases share their handler's location.
 | `is_headset_on` | `skills/headset_status.py:347` | **VERBATIM** | — | yes |
 | `is_my_headset_on` | `skills/headset_status.py:347` | **VERBATIM** | — | yes |
 | `is_printer_online` | `skills/network_deco.py:699` | **VERBATIM** | yes | yes |
-| `is_there_an_update` | `core/actions.py:5032` | **VERBATIM** | — | yes |
+| `is_there_an_update` | `core/actions.py:5040` | **VERBATIM** | — | yes |
+| `job_proposals` | `skills/agent_mode.py:189` | **VERBATIM** | — | yes |
+| `job_result` | `skills/agent_mode.py:181` | **VERBATIM** | — | yes |
+| `job_status` | `skills/agent_mode.py:177` | **VERBATIM** | — | yes |
 | `kasa_control` | `core/smart_home_router.py:1132` | neither | — | yes |
 | `kasa_list` | `skills/sh_kasa.py:503` | *INFORMATIVE* | — | yes |
 | `kasa_list_devices` | `skills/sh_kasa.py:503` | *INFORMATIVE* | — | yes |
@@ -373,10 +377,10 @@ One row per action, sorted by name; aliases share their handler's location.
 | `kinect_status` | `skills/kinect_vision.py:107` | **VERBATIM** | — | yes |
 | `last_diagnostic_run` | `skills/self_diagnostic.py:4957` | **VERBATIM** | — | yes |
 | `last_gate_result` | `skills/stability_gate_status.py:56` | **VERBATIM** | — | yes |
-| `last_screen` | `core/actions.py:6693` | *INFORMATIVE* | — | yes |
+| `last_screen` | `core/actions.py:6701` | *INFORMATIVE* | — | yes |
 | `last_stability_gate` | `skills/stability_gate_status.py:56` | **VERBATIM** | — | yes |
 | `last_stability_gate_result` | `skills/stability_gate_status.py:56` | **VERBATIM** | — | yes |
-| `latency_benchmark` | `core/actions.py:5346` | neither | yes | yes |
+| `latency_benchmark` | `core/actions.py:5354` | neither | yes | yes |
 | `launch_app` | `core/actions.py:1700` | neither | yes | yes |
 | `learn_guest` | `skills/face_id.py:280` | **VERBATIM** | — | yes |
 | `learn_my_face` | `skills/face_id.py:220` | **VERBATIM** | — | yes |
@@ -411,7 +415,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `llm_costs` | `core/actions.py:1373` | **VERBATIM** | — | yes |
 | `local_click_target_by_description` | `skills/local_vision.py:324` | **VERBATIM** | — | yes |
 | `local_describe_screen` | `skills/local_vision.py:123` | *INFORMATIVE* | yes | yes |
-| `log_a_bug` | `core/actions.py:5042` | **VERBATIM** | — | yes |
+| `log_a_bug` | `core/actions.py:5050` | **VERBATIM** | — | yes |
 | `look_around` | `skills/camera_system.py:856` | **VERBATIM** | — | yes |
 | `low_power_mode` | `skills/game_mode.py:2206` | **VERBATIM** | — | yes |
 | `magichome_list_devices` | `skills/sh_magichome.py:235` | neither | — | yes |
@@ -437,7 +441,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `mouse_control_off` | `skills/kinect_air_mouse.py:4059` | **VERBATIM** | — | yes |
 | `mouse_control_on` | `skills/kinect_air_mouse.py:4030` | **VERBATIM** | — | yes |
 | `move_file` | `skills/file_move.py:1015` | **VERBATIM** | — | yes |
-| `move_window_to_monitor` | `core/actions.py:7576` | neither | yes | yes |
+| `move_window_to_monitor` | `core/actions.py:7584` | neither | yes | yes |
 | `ms_graph_calendar` | `skills/ms_graph.py:798` | **VERBATIM** | — | yes |
 | `music_aggregate` | `skills/apple_music_intel.py:932` | **VERBATIM** | — | yes |
 | `music_history` | `skills/apple_music_intel.py:887` | **VERBATIM** | yes | yes |
@@ -463,7 +467,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `notify_phone` | `skills/phone_bridge.py:1073` | **VERBATIM** | yes | yes |
 | `now_playing` | `core/actions.py:1940` | *INFORMATIVE* | — | yes |
 | `open_apple_music` | `core/actions.py:2002` | neither | yes | yes |
-| `open_on_monitor` | `core/actions.py:7355` | neither | yes | yes |
+| `open_on_monitor` | `core/actions.py:7363` | neither | yes | yes |
 | `open_url` | `core/actions.py:524` | *INFORMATIVE* | — | yes |
 | `outbound_gate_status` | `skills/draft_preview_gate.py:227` | **VERBATIM** | yes | yes |
 | `pattern_aggregate` | `skills/pattern_learning.py:1097` | **VERBATIM** | — | yes |
@@ -483,7 +487,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `phone_pings_on` | `skills/phone_bridge.py:1348` | **VERBATIM** | — | yes |
 | `phone_setup_help` | `skills/phone_bridge.py:1273` | **VERBATIM** | yes | yes |
 | `phone_status` | `skills/phone_bridge.py:1107` | **VERBATIM** | — | yes |
-| `play_music` | `core/actions.py:5490` | *INFORMATIVE* | yes | yes |
+| `play_music` | `core/actions.py:5498` | *INFORMATIVE* | yes | yes |
 | `play_playlist` | `skills/itunes_library.py:172` | **VERBATIM** | yes | yes |
 | `play_streaming` | `core/actions.py:4199` | neither | yes | yes |
 | `play_unheard` | `skills/apple_music_intel.py:663` | **VERBATIM** | yes | yes |
@@ -496,11 +500,11 @@ One row per action, sorted by name; aliases share their handler's location.
 | `point_status` | `skills/kinect_pointing.py:502` | **VERBATIM** | — | yes |
 | `point_targets` | `skills/kinect_pointing.py:411` | **VERBATIM** | — | no |
 | `power_mode` | `skills/battery.py:1996` | **VERBATIM** | yes | yes |
-| `power_off_jarvis` | `core/actions.py:8143` | neither | — | yes |
+| `power_off_jarvis` | `core/actions.py:8151` | neither | — | yes |
 | `pre_draft_reply` | `skills/email_triage.py:1120` | *INFORMATIVE* | — | yes |
 | `predictive_morning_setup` | `skills/daily_briefing/handoff.py:754` | **VERBATIM** | yes | yes |
 | `press` | `core/actions.py:1445` | neither | — | yes |
-| `previous_screen` | `core/actions.py:6693` | *INFORMATIVE* | — | yes |
+| `previous_screen` | `core/actions.py:6701` | *INFORMATIVE* | — | yes |
 | `previous_song` | `core/actions.py:3892` | *INFORMATIVE* | yes | yes |
 | `prime_video` | `core/actions.py:881` | neither | — | yes |
 | `print_camera` | `skills/holographic_overlay/__init__.py:1019` | neither | — | no |
@@ -525,21 +529,21 @@ One row per action, sorted by name; aliases share their handler's location.
 | `python` | `skills/code_executor.py:395` | *INFORMATIVE* | — | yes |
 | `queue_task` | `core/actions.py:2119` | *INFORMATIVE* | yes | yes |
 | `quiet_mode` | `skills/focus_mode.py:298` | **VERBATIM** | — | yes |
-| `quit_jarvis` | `core/actions.py:8143` | neither | — | yes |
+| `quit_jarvis` | `core/actions.py:8151` | neither | — | yes |
 | `rag_configure` | `skills/personal_rag.py:240` | **VERBATIM** | — | yes |
 | `rag_open_top` | `skills/personal_rag.py:277` | **VERBATIM** | yes | yes |
 | `rag_reindex` | `skills/personal_rag.py:180` | **VERBATIM** | — | yes |
 | `rag_search` | `skills/personal_rag.py:123` | **VERBATIM** | yes | yes |
 | `rag_search_quiet` | `skills/personal_rag.py:140` | neither | — | yes |
 | `rag_status` | `skills/personal_rag.py:211` | **VERBATIM** | — | yes |
-| `read_changelog` | `core/actions.py:6817` | **VERBATIM** | yes | yes |
+| `read_changelog` | `core/actions.py:6825` | **VERBATIM** | yes | yes |
 | `read_email` | `skills/email_triage.py:1099` | *INFORMATIVE* | — | yes |
 | `read_link` | `skills/link_reader.py:953` | **VERBATIM** | — | yes |
 | `read_message` | `skills/email_triage.py:1099` | *INFORMATIVE* | — | no |
 | `read_search_results` | `core/actions.py:629` | **VERBATIM** | — | yes |
 | `read_thread` | `skills/email_triage.py:1099` | *INFORMATIVE* | — | yes |
-| `recall_screen` | `core/actions.py:6693` | *INFORMATIVE* | yes | yes |
-| `recent_changes` | `core/actions.py:6817` | **VERBATIM** | — | yes |
+| `recall_screen` | `core/actions.py:6701` | *INFORMATIVE* | yes | yes |
+| `recent_changes` | `core/actions.py:6825` | **VERBATIM** | — | yes |
 | `recent_deliveries` | `skills/amazon_order_tracker.py:1073` | *INFORMATIVE* | — | yes |
 | `recent_delivery` | `skills/amazon_order_tracker.py:1073` | *INFORMATIVE* | — | yes |
 | `recent_notifications_summary` | `skills/notification_triage.py:1608` | *INFORMATIVE* | yes | yes |
@@ -556,12 +560,12 @@ One row per action, sorted by name; aliases share their handler's location.
 | `remove_reminder_item` | `skills/shopping_list.py:135` | **VERBATIM** | yes | yes |
 | `remove_schedule` | `skills/schedule_manager.py:527` | **VERBATIM** | — | yes |
 | `remove_shopping_item` | `skills/shopping_list.py:76` | **VERBATIM** | yes | yes |
-| `replay_last_action` | `core/actions.py:6034` | neither | — | yes |
-| `report_a_bug` | `core/actions.py:5042` | **VERBATIM** | — | yes |
-| `report_bug` | `core/actions.py:5042` | **VERBATIM** | yes | yes |
+| `replay_last_action` | `core/actions.py:6042` | neither | — | yes |
+| `report_a_bug` | `core/actions.py:5050` | **VERBATIM** | — | yes |
+| `report_bug` | `core/actions.py:5050` | **VERBATIM** | yes | yes |
 | `reset_kernel` | `skills/code_executor.py:408` | neither | — | yes |
-| `reset_llm_cache` | `core/actions.py:8432` | neither | — | yes |
-| `reset_memory` | `core/actions.py:4850` | neither | yes | yes |
+| `reset_llm_cache` | `core/actions.py:8440` | neither | — | yes |
+| `reset_memory` | `core/actions.py:4858` | neither | yes | yes |
 | `restart` | `core/actions.py:1276` | neither | — | yes |
 | `resume` | `core/mic_bus.py:494` | **VERBATIM** | — | yes |
 | `resume_diagnostics` | `core/diagnostic_daemons.py:1626` | neither | — | yes |
@@ -577,8 +581,8 @@ One row per action, sorted by name; aliases share their handler's location.
 | `run_diagnostic` | `core/actions.py:4168` | **VERBATIM** | — | yes |
 | `run_python` | `skills/code_executor.py:395` | *INFORMATIVE* | yes | yes |
 | `run_schedule` | `skills/schedule_manager.py:542` | **VERBATIM** | — | yes |
-| `run_shell` | `core/actions.py:6122` | neither | — | yes |
-| `run_smoke_test` | `core/actions.py:5075` | neither | — | yes |
+| `run_shell` | `core/actions.py:6130` | neither | — | yes |
+| `run_smoke_test` | `core/actions.py:5083` | neither | — | yes |
 | `running_costs` | `core/actions.py:1381` | **VERBATIM** | yes | yes |
 | `say_aloud` | `skills/schedule_manager.py:482` | neither | — | yes |
 | `scan_room` | `skills/kinect_vision.py:177` | **VERBATIM** | — | yes |
@@ -588,20 +592,20 @@ One row per action, sorted by name; aliases share their handler's location.
 | `schedule_status` | `skills/schedule_manager.py:554` | **VERBATIM** | — | yes |
 | `schedule_when` | `skills/schedule_manager.py:405` | **VERBATIM** | yes | yes |
 | `scrap_pending_draft` | `skills/email_triage.py:1188` | **VERBATIM** | — | yes |
-| `screen_history` | `core/actions.py:6693` | *INFORMATIVE* | — | yes |
+| `screen_history` | `core/actions.py:6701` | *INFORMATIVE* | — | yes |
 | `screen_memory` | `core/actions.py:4579` | **VERBATIM** | yes | yes |
 | `screen_watch_status` | `skills/screen_watch.py:362` | **VERBATIM** | yes | yes |
 | `screenshot` | `core/actions.py:676` | *INFORMATIVE* | — | yes |
 | `scroll` | `core/actions.py:1464` | neither | — | yes |
 | `search` | `core/actions.py:540` | neither | — | yes |
 | `search_my_files` | `skills/personal_rag.py:123` | **VERBATIM** | — | yes |
-| `see_screen` | `core/actions.py:5885` | *INFORMATIVE* | yes | yes |
-| `see_user` | `core/actions.py:6215` | *INFORMATIVE* | yes | yes |
+| `see_screen` | `core/actions.py:5893` | *INFORMATIVE* | yes | yes |
+| `see_user` | `core/actions.py:6223` | *INFORMATIVE* | yes | yes |
 | `self_diagnostic` | `skills/self_diagnostic.py:4688` | **VERBATIM** | — | yes |
 | `send_draft` | `skills/email_triage.py:1169` | **VERBATIM** | — | yes |
 | `send_pending_draft` | `skills/email_triage.py:1169` | **VERBATIM** | — | yes |
 | `server_status` | `skills/server_watch.py:627` | **VERBATIM** | yes | yes |
-| `session_memory_recall` | `core/actions.py:6527` | **VERBATIM** | yes | yes |
+| `session_memory_recall` | `core/actions.py:6535` | **VERBATIM** | yes | yes |
 | `session_resume` | `core/actions.py:1241` | neither | — | yes |
 | `set_active_speaker` | `skills/enroll_voice.py:385` | **VERBATIM** | — | yes |
 | `set_alarm` | `skills/alarm.py:1192` | **VERBATIM** | yes | yes |
@@ -616,7 +620,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `setup_workspace` | `skills/daily_briefing/handoff.py:754` | **VERBATIM** | — | yes |
 | `show_bambu_camera` | `skills/holographic_overlay/__init__.py:1005` | neither | — | no |
 | `show_bambu_overlay` | `skills/holographic_overlay/__init__.py:765` | neither | — | yes |
-| `show_changelog` | `core/actions.py:6817` | **VERBATIM** | — | yes |
+| `show_changelog` | `core/actions.py:6825` | **VERBATIM** | — | yes |
 | `show_globe` | `skills/globe.py:298` | neither | yes | yes |
 | `show_holo` | `skills/holographic_overlay/__init__.py:334` | neither | — | yes |
 | `show_holo_hud_v2` | `skills/holographic_overlay/__init__.py:1533` | neither | — | yes |
@@ -639,9 +643,9 @@ One row per action, sorted by name; aliases share their handler's location.
 | `show_workshop_hud` | `skills/holographic_overlay/__init__.py:1156` | neither | — | yes |
 | `show_workshop_print_monitor` | `skills/holographic_overlay/__init__.py:1409` | neither | — | yes |
 | `shuffle_library` | `skills/itunes_library.py:252` | **VERBATIM** | yes | yes |
-| `shut_down` | `core/actions.py:8143` | neither | — | yes |
-| `shutdown_jarvis` | `core/actions.py:8143` | neither | — | yes |
-| `silent_learning` | `core/actions.py:8439` | neither | — | yes |
+| `shut_down` | `core/actions.py:8151` | neither | — | yes |
+| `shutdown_jarvis` | `core/actions.py:8151` | neither | — | yes |
+| `silent_learning` | `core/actions.py:8447` | neither | — | yes |
 | `silent_learning_off` | `core/actions.py:3948` | neither | — | yes |
 | `silent_learning_on` | `core/actions.py:3948` | neither | — | yes |
 | `situational_awareness` | `skills/camera_system.py:651` | **VERBATIM** | — | yes |
@@ -665,7 +669,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `stark_status_ring_status` | `skills/holographic_overlay/__init__.py:1826` | **VERBATIM** | yes | yes |
 | `stark_status_ring_toggle` | `skills/holographic_overlay/__init__.py:1820` | neither | — | yes |
 | `start_eavesdropping` | `core/actions.py:3948` | neither | — | yes |
-| `start_overnight_upgrade` | `core/actions.py:6931` | neither | — | yes |
+| `start_overnight_upgrade` | `core/actions.py:6939` | neither | — | yes |
 | `status_hud` | `skills/holographic_overlay/__init__.py:1674` | neither | — | yes |
 | `status_hud_off` | `skills/holographic_overlay/__init__.py:1669` | neither | — | yes |
 | `status_hud_on` | `skills/holographic_overlay/__init__.py:1664` | neither | — | yes |
@@ -688,7 +692,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `suit_diagnostics` | `skills/status_panel.py:526` | **VERBATIM** | — | yes |
 | `suit_up` | `skills/suit_up.py:361` | neither | yes | yes |
 | `suit_up_sequence` | `skills/suit_up.py:361` | neither | — | yes |
-| `switch_llm` | `core/actions.py:8274` | neither | — | yes |
+| `switch_llm` | `core/actions.py:8282` | neither | — | yes |
 | `switch_llm_picker` | `core/actions.py:1363` | neither | — | yes |
 | `switch_to_desk_mic` | `skills/audio_autoswitch.py:330` | **VERBATIM** | — | yes |
 | `switch_to_headset` | `skills/audio_autoswitch.py:250` | **VERBATIM** | — | no |
@@ -701,7 +705,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `system_status` | `skills/status_panel.py:526` | **VERBATIM** | — | yes |
 | `take_the_cursor` | `skills/kinect_air_mouse.py:4030` | **VERBATIM** | — | yes |
 | `teams_unread` | `skills/ms_graph.py:870` | **VERBATIM** | yes | yes |
-| `test_each_skill` | `core/actions.py:5118` | neither | yes | yes |
+| `test_each_skill` | `core/actions.py:5126` | neither | yes | yes |
 | `test_mic` | `core/actions.py:1198` | neither | yes | yes |
 | `test_tts` | `core/actions.py:1202` | neither | yes | yes |
 | `test_vision` | `core/actions.py:1206` | neither | yes | yes |
@@ -712,7 +716,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `tplink_list` | `skills/sh_kasa.py:503` | *INFORMATIVE* | — | no |
 | `triage_inbox` | `skills/email_triage.py:1240` | **VERBATIM** | — | yes |
 | `triage_status` | `skills/notification_triage.py:1537` | **VERBATIM** | — | yes |
-| `turn_off_jarvis` | `core/actions.py:8143` | neither | — | yes |
+| `turn_off_jarvis` | `core/actions.py:8151` | neither | — | yes |
 | `tuya_list` | `skills/sh_tuya.py:224` | *INFORMATIVE* | — | yes |
 | `tuya_list_devices` | `skills/sh_tuya.py:224` | *INFORMATIVE* | — | no |
 | `tv_calibrate` | `skills/tv_detect.py:446` | **VERBATIM** | — | no |
@@ -725,14 +729,14 @@ One row per action, sorted by name; aliases share their handler's location.
 | `undo_last_move` | `skills/file_move.py:1029` | **VERBATIM** | — | yes |
 | `unread_email` | `skills/email_triage.py:1076` | *INFORMATIVE* | — | yes |
 | `unread_emails` | `skills/email_triage.py:1076` | *INFORMATIVE* | — | no |
-| `upgrade` | `core/actions.py:7756` | neither | — | yes |
+| `upgrade` | `core/actions.py:7764` | neither | — | yes |
 | `use_desk_mic` | `skills/audio_autoswitch.py:330` | **VERBATIM** | — | yes |
 | `use_headset` | `skills/audio_autoswitch.py:250` | **VERBATIM** | yes | yes |
 | `use_headset_mic` | `skills/audio_autoswitch.py:293` | **VERBATIM** | — | yes |
 | `use_new_mic` | `skills/audio_autoswitch.py:345` | **VERBATIM** | — | yes |
 | `use_speakers` | `skills/audio_autoswitch.py:272` | **VERBATIM** | yes | yes |
 | `use_voice_profile` | `skills/voice_clone.py:182` | **VERBATIM** | — | yes |
-| `version_info` | `core/actions.py:4947` | **VERBATIM** | — | yes |
+| `version_info` | `core/actions.py:4955` | **VERBATIM** | — | yes |
 | `voice_clone_off` | `skills/voice_clone.py:244` | **VERBATIM** | — | yes |
 | `voice_clone_status` | `skills/voice_clone.py:219` | **VERBATIM** | yes | yes |
 | `voice_gating_off` | `skills/wake_listener.py:671` | neither | — | yes |
@@ -765,28 +769,28 @@ One row per action, sorted by name; aliases share their handler's location.
 | `weekly_score` | `skills/weekly_score.py:20` | **VERBATIM** | — | yes |
 | `wellness_status` | `skills/wellness.py:433` | **VERBATIM** | yes | yes |
 | `what_audio_devices` | `skills/audio_devices.py:314` | **VERBATIM** | — | yes |
-| `what_changed` | `core/actions.py:6817` | **VERBATIM** | — | yes |
+| `what_changed` | `core/actions.py:6825` | **VERBATIM** | — | yes |
 | `what_do_you_have_on` | `skills/dossier.py:666` | neither | — | yes |
 | `what_do_you_see_kinect` | `skills/kinect_vision.py:223` | *INFORMATIVE* | — | yes |
 | `what_is_broken` | `skills/self_diagnostic.py:4890` | **VERBATIM** | — | yes |
 | `what_mic` | `skills/audio_devices.py:303` | **VERBATIM** | — | yes |
 | `what_microphone` | `skills/audio_devices.py:303` | **VERBATIM** | yes | yes |
 | `what_speakers` | `skills/audio_devices.py:307` | **VERBATIM** | yes | yes |
-| `what_version` | `core/actions.py:4947` | **VERBATIM** | — | yes |
+| `what_version` | `core/actions.py:4955` | **VERBATIM** | — | yes |
 | `whats_broken` | `skills/self_diagnostic.py:4890` | **VERBATIM** | — | yes |
 | `whats_loaded` | `skills/gpu_usage.py:218` | **VERBATIM** | — | yes |
 | `whats_missed` | `skills/focus_mode.py:379` | **VERBATIM** | yes | yes |
-| `whats_new` | `core/actions.py:6817` | **VERBATIM** | — | yes |
+| `whats_new` | `core/actions.py:6825` | **VERBATIM** | — | yes |
 | `whats_on_file` | `skills/dossier.py:666` | neither | — | yes |
 | `whats_using_bandwidth` | `skills/network_deco.py:741` | **VERBATIM** | — | yes |
 | `when_condition` | `skills/schedule_manager.py:405` | **VERBATIM** | — | yes |
-| `when_updated` | `core/actions.py:4947` | **VERBATIM** | — | yes |
+| `when_updated` | `core/actions.py:4955` | **VERBATIM** | — | yes |
 | `where_am_i` | `skills/camera_system.py:651` | **VERBATIM** | — | yes |
-| `where_is_user` | `core/actions.py:5550` | *INFORMATIVE* | — | no |
+| `where_is_user` | `core/actions.py:5558` | *INFORMATIVE* | — | no |
 | `where_learned` | `bobert_companion.py:39085` | **VERBATIM** | yes | yes |
 | `which_mic_is_active` | `skills/audio_autoswitch.py:359` | **VERBATIM** | — | yes |
 | `which_microphone` | `skills/audio_devices.py:303` | **VERBATIM** | — | yes |
-| `which_monitor` | `core/actions.py:6322` | *INFORMATIVE* | — | yes |
+| `which_monitor` | `core/actions.py:6330` | *INFORMATIVE* | — | yes |
 | `which_speakers` | `skills/audio_devices.py:307` | **VERBATIM** | — | yes |
 | `who_am_i` | `skills/face_id.py:338` | **VERBATIM** | — | yes |
 | `who_is_here` | `skills/kinect_vision.py:146` | **VERBATIM** | — | yes |
