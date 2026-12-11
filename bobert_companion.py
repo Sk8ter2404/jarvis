@@ -31430,6 +31430,190 @@ def _clone_timeout_s() -> float:
         return 2.5
 
 
+# ── Hold the first words at boot for the clone voice (2026-12-11) ──────────
+# The clone voice server loads in ~30 s on its own daemon (_clone_server_kick)
+# while the greeting is due ~15 s into boot, so every boot opened in Kokoro:
+# the greeting, the camera line, the suit-up cinematic and the resume line.
+# The owner: "make sure his voice server starts before he starts talking".
+#
+#   * _boot_speech_gate_arm(): main(), right after the kick. When the clone
+#     is selected, may start and is starting, it fixes ONE deadline (now +
+#     BOOT_WAIT_FOR_CLONE_S); in every other case (off, 0, not selected,
+#     already ready / down, test harness, staging) it opens the gate at once.
+#   * _boot_hold_speech_for_clone(): main(), right before the greeting. Waits
+#     (_boot_clone_wait) until the clone is ready, has failed / cooled down,
+#     or the deadline passes, keeping the watchdog's heartbeat fresh. No
+#     wait while TTS is muted (nothing would be spoken).
+#   * _boot_speech_gate_open(): main(), in a finally right AFTER the greeting
+#     block (it can never stay shut), so held background lines cannot land
+#     on the boot sting or ahead of the greeting.
+#   * _boot_speech_gate_wait(): the top of _speak, before any lock, so a
+#     line from a BACKGROUND thread in that window waits for the gate
+#     (bounded by the deadline) instead of speaking in Kokoro. Never
+#     waits on the main thread (main() is the one holding), in the test
+#     harness or staging, while muted, or once the gate is open.
+_boot_speech_gate = threading.Event()
+_boot_speech_gate_until = [None]   # time.monotonic() deadline, once armed
+
+
+def _boot_clone_wait_cap() -> float:
+    """BOOT_WAIT_FOR_CLONE_S, bounded 0-120 s (60 on a non-number). Never
+    raises."""
+    try:
+        v = float(globals().get("BOOT_WAIT_FOR_CLONE_S", 60.0))
+        if v != v:   # NaN
+            return 60.0
+        return min(max(v, 0.0), 120.0)
+    except Exception:
+        return 60.0
+
+
+def _boot_clone_wait_beat() -> None:
+    """Keep the main-loop watchdog quiet while main() holds for the clone
+    (its stall limit is 60 s, the hold can be as long). The same plain
+    stamp boot already uses before the main loop starts."""
+    _main_loop_heartbeat[0] = time.time()
+
+
+def _boot_clone_starting(status_fn=None) -> bool:
+    """The clone voice server is selected, may start here and is starting
+    right now. Never raises."""
+    try:
+        if not _clone_server_selected() or not _clone_server_may_start():
+            return False
+        return (status_fn or _cvc.CLIENT.status)()[0] == "starting"
+    except Exception:
+        return False
+
+
+def _boot_speech_gate_arm(*, clock=time.monotonic, status_fn=None) -> bool:
+    """main(), right after _clone_server_kick(): fix the boot hold's deadline
+    when there is a clone start to wait for, else open the speech gate now.
+    True when armed. Never raises (an error opens the gate)."""
+    try:
+        cap = _boot_clone_wait_cap()
+        if cap <= 0.0 or not _boot_clone_starting(status_fn):
+            _boot_speech_gate.set()
+            return False
+        _boot_speech_gate_until[0] = clock() + cap
+        return True
+    except Exception:
+        _boot_speech_gate.set()
+        return False
+
+
+def _boot_clone_wait(cap_s=None, *, status_fn=None, clock=time.monotonic,
+                     sleep=time.sleep, beat=None, log=print,
+                     poll_s: float = 0.25) -> str:
+    """Wait (at most ``cap_s``, default BOOT_WAIT_FOR_CLONE_S) while the
+    clone voice server is starting. Returns 'ready', 'gave up: <reason>'
+    (it went down, cooled down, or the cap passed), or 'off' / 'skipped'
+    when there was nothing to wait for (cap 0; clone not selected, already
+    ready or failed; test harness; staging) -- those return at once and log
+    nothing. A wait logs ONE "[boot] held speech" line. ``beat`` runs on
+    every poll (default: the main-loop heartbeat). May raise from an
+    injected callable; main() calls it through _boot_hold_speech_for_clone."""
+    cap = _boot_clone_wait_cap() if cap_s is None else max(0.0, float(cap_s))
+    if cap <= 0.0:
+        return "off"
+    status_fn = status_fn or _cvc.CLIENT.status
+    if not _boot_clone_starting(status_fn):
+        return "skipped"
+    beat = beat or _boot_clone_wait_beat
+    t0 = clock()
+    deadline = t0 + cap
+    while True:
+        beat()
+        st, reason = status_fn()
+        if st == "ready":
+            outcome = "ready"
+            break
+        if st != "starting":
+            outcome = f"gave up: {reason or 'the voice server is ' + str(st)}"
+            break
+        now = clock()
+        if now >= deadline:
+            outcome = "gave up: still starting at the BOOT_WAIT_FOR_CLONE_S cap"
+            break
+        sleep(max(0.0, min(poll_s, deadline - now)))
+    log(f"  [boot] held speech {clock() - t0:.1f} s for the clone voice "
+        f"({outcome})")
+    return outcome
+
+
+# Background lines stay held this long past the end of the hold so the
+# greeting (iron_man_boot: ~1.5 s sting, then the line) is spoken first;
+# main() opens the gate in a finally right after the greeting block, so in
+# practice this is only the bound if that block hangs.
+_BOOT_GREETING_GRACE_S = 20.0
+
+
+def _boot_hold_speech_for_clone(wait_fn=None, *, clock=time.monotonic) -> str:
+    """main(), right before the boot greeting: wait for the clone (the time
+    left until the armed deadline; none when not armed or while TTS is
+    muted -- nothing would be spoken). Does NOT open the gate: background
+    lines stay held through the greeting so they cannot land on the boot
+    sting; main() opens it (_boot_speech_gate_open) in a finally after the
+    greeting block. In a finally here the background deadline moves to
+    now + _BOOT_GREETING_GRACE_S, so it stays bounded either way."""
+    armed = False
+    try:
+        until = _boot_speech_gate_until[0]
+        if until is None or _boot_speech_gate.is_set():
+            return "skipped"
+        armed = True
+        if _tts_muted[0]:
+            return "muted"
+        return (wait_fn or _boot_clone_wait)(cap_s=max(0.0, until - clock()))
+    except Exception as e:
+        print(f"  [boot] the clone voice wait failed ({type(e).__name__}: "
+              f"{e}); speaking now")
+        return "error"
+    finally:
+        if armed:
+            try:
+                _boot_speech_gate_until[0] = clock() + _BOOT_GREETING_GRACE_S
+            except Exception:
+                _boot_speech_gate.set()
+
+
+def _boot_speech_gate_open() -> None:
+    """main(), in a finally right after the boot greeting block: release the
+    background lines held at the top of _speak. Never raises."""
+    _boot_speech_gate.set()
+
+
+def _boot_speech_gate_wait(*, clock=time.monotonic) -> float:
+    """The top of _speak, BEFORE any lock: a line from a background thread
+    while main() holds for the clone (and then speaks the greeting) waits
+    for the gate to open, at most until the deadline (re-read once more if
+    main() moved it at the end of the hold). Returns the seconds waited
+    (0.0 at once when the gate is open or never armed, on the main thread,
+    in the test harness or staging, or while muted). Never raises."""
+    try:
+        if _boot_speech_gate.is_set():
+            return 0.0
+        if threading.current_thread() is threading.main_thread():
+            return 0.0
+        if not _clone_server_may_start() or _tts_muted[0]:
+            return 0.0
+        t0 = clock()
+        for _ in range(4):   # the deadline moves at most once; bounded
+            until = _boot_speech_gate_until[0]
+            if until is None:
+                break
+            left = until - clock()
+            if left <= 0.0:
+                break
+            if _boot_speech_gate.wait(left):
+                break
+            if _boot_speech_gate_until[0] == until:
+                break        # timed out on an unchanged deadline
+        return max(0.0, clock() - t0)
+    except Exception:
+        return 0.0
+
+
 def _clone_line_tag(out) -> str:
     """'first line, deadline 2.5 s' / 'look-ahead, deadline 5.9 s' for the
     per-line log, plus ', 0.8 s late' for a look-ahead line that came back
@@ -51405,6 +51589,13 @@ def _speak(text: str, volume_scale: float = 1.0, mood: str | None = None):
     markers) is stripped via _strip_markdown_for_speech AFTER tag parsing
     so the LLM's tags survive and the spoken text doesn't read raw punctuation."""
     global last_speech_time
+    # Boot hold for the clone voice (2026-12-11): a line from a background
+    # thread while main() waits for the clone voice server waits too (bounded)
+    # so it is not voiced in Kokoro. HERE, first: every spoken line passes
+    # through _speak (the filler plays pre-rendered clips and only during a
+    # turn), and this is before _SPEAK_LOCK, the playback keeper and the HUD
+    # writes, so a held line holds nothing. Never waits on the main thread.
+    _boot_speech_gate_wait()
     # Boot-window speech throttle. The post-upgrade announcement, changelog
     # announcement, and greeting all fire in quick succession during the first
     # few seconds, raising the chance of a sounddevice race when synthesis
@@ -58890,6 +59081,10 @@ def main():  # pragma: no cover - boot entrypoint + infinite main event loop (si
     # of boot. Kokoro speaks until it is ready; if it never comes up, one
     # "[clone-voice]" line says why. A no-op when the clone is not selected.
     _clone_server_kick()
+    # Boot hold (BOOT_WAIT_FOR_CLONE_S): fix the deadline the first words
+    # wait for, counted from this start; opens the speech gate at once when
+    # there is no clone start to wait for.
+    _boot_speech_gate_arm()
     # Its render cache on disk and the keeper daemon (purge on a withdrawn
     # consent, the fast-decode check, quiet-time seeding): one log line.
     _clone_cache_setup()
@@ -59220,87 +59415,102 @@ def main():  # pragma: no cover - boot entrypoint + infinite main event loop (si
     # every change. Ids already re-armed from the handoff are skipped.
     _restore_persisted_timers_at_boot()
 
-    # Vocal startup — JARVIS "coming online" moment from the films.
-    # iron_man_boot.py plays a ~1.5s suit power-on sting, drives a 4.5s
-    # arc-reactor power-up animation on the HUD that scrolls INITIALISING →
-    # DIAGNOSTICS → ONLINE, then speaks a single line:
-    #   "JARVIS online. All systems nominal. Good <time-of-day>, sir."
-    # See jarvis_todo.md 2026-05-27 10:04, iron_man_boot.
-    #
-    # Falls back to the older boot_sequence.py (inventory greeting) if
-    # iron_man_boot fails to import or run, and finally to a plain greeting.
-    _boot_used_sequence = False
-    # Staging skips the cinematic boot — _speak is already routed to
-    # replies.jsonl, but the sound-sting in iron_man_boot still opens
-    # the audio device and would collide with prod's playback.
-    if _is_staging():
-        _boot_used_sequence = True
-        print("  [staging] skipping iron_man_boot (audio device owned by prod)")
+    # Hold the first words for the clone voice (BOOT_WAIT_FOR_CLONE_S,
+    # 2026-12-11): while the clone voice server is still loading, wait for it
+    # (bounded, heartbeat kept fresh) so the greeting, the camera line, the
+    # suit-up cinematic and the resume line come in the clone voice. The gate
+    # background speakers wait on opens only after the greeting block (the
+    # finally below). One "[boot] held speech" line when it waited; no wait
+    # at all when there is nothing to wait for or TTS is muted.
     try:
+        _boot_hold_speech_for_clone()
+
+        # Vocal startup — JARVIS "coming online" moment from the films.
+        # iron_man_boot.py plays a ~1.5s suit power-on sting, drives a 4.5s
+        # arc-reactor power-up animation on the HUD that scrolls INITIALISING →
+        # DIAGNOSTICS → ONLINE, then speaks a single line:
+        #   "JARVIS online. All systems nominal. Good <time-of-day>, sir."
+        # See jarvis_todo.md 2026-05-27 10:04, iron_man_boot.
+        #
+        # Falls back to the older boot_sequence.py (inventory greeting) if
+        # iron_man_boot fails to import or run, and finally to a plain greeting.
+        _boot_used_sequence = False
+        # Staging skips the cinematic boot — _speak is already routed to
+        # replies.jsonl, but the sound-sting in iron_man_boot still opens
+        # the audio device and would collide with prod's playback.
+        if _is_staging():
+            _boot_used_sequence = True
+            print("  [staging] skipping iron_man_boot (audio device owned by prod)")
+        try:
+            if not _boot_used_sequence:
+                import iron_man_boot as _iron_boot
+                _boot_line = _iron_boot.play_iron_man_boot(
+                    speak_fn=_speak,
+                    write_hud_state=_write_hud_state,
+                    output_device=get_output_device(),
+                    tts_muted=bool(_tts_muted[0]),
+                )
+                conversation_history.append({"role": "assistant", "content": _boot_line})
+                _boot_used_sequence = True
+        except Exception as _ibe:
+            print(f"  [iron_man_boot] failed, falling back to boot_sequence: {_ibe}")
+
         if not _boot_used_sequence:
-            import iron_man_boot as _iron_boot
-            _boot_line = _iron_boot.play_iron_man_boot(
-                speak_fn=_speak,
-                write_hud_state=_write_hud_state,
-                output_device=get_output_device(),
-                tts_muted=bool(_tts_muted[0]),
-            )
-            conversation_history.append({"role": "assistant", "content": _boot_line})
-            _boot_used_sequence = True
-    except Exception as _ibe:
-        print(f"  [iron_man_boot] failed, falling back to boot_sequence: {_ibe}")
-
-    if not _boot_used_sequence:
-        try:
-            import boot_sequence as _boot_seq
-
-            def _friendly_dev(raw: str) -> str:
-                if not raw:
-                    return ""
-                # get_current_*_name() returns "[N] Microphone (Name), API"
-                if raw.startswith("[") and "] " in raw:
-                    raw = raw.split("] ", 1)[1]
-                return _friendly_device_name(raw)
-
-            _last_session_ts = 0.0
             try:
-                _recent = pattern_memory.get_session_summaries("", limit=1)
-                if _recent:
-                    _last_session_ts = float(_recent[0].get("ts") or 0)
-            except Exception as _e:
-                print(f"  [boot_sequence] session lookup failed: {_e}")
+                import boot_sequence as _boot_seq
 
-            _n_skills = sum(1 for m in sys.modules if m.startswith("skill_"))
+                def _friendly_dev(raw: str) -> str:
+                    if not raw:
+                        return ""
+                    # get_current_*_name() returns "[N] Microphone (Name), API"
+                    if raw.startswith("[") and "] " in raw:
+                        raw = raw.split("] ", 1)[1]
+                    return _friendly_device_name(raw)
 
-            _boot_line, _inv_line = _boot_seq.play_boot_sequence(
-                speak_fn=_speak,
-                write_hud_state=_write_hud_state,
-                n_actions=len(ACTIONS),
-                n_skills=_n_skills,
-                mic_name=_friendly_dev(get_current_mic_name()),
-                speaker_name=_friendly_dev(get_current_speaker_name()),
-                last_session_ts=_last_session_ts,
-            )
-            conversation_history.append({"role": "assistant", "content": _boot_line})
-            if _inv_line:
-                conversation_history.append({"role": "assistant", "content": _inv_line})
-            _boot_used_sequence = True
-        except Exception as _be:
-            print(f"  [boot_sequence] failed, using plain greeting: {_be}")
+                _last_session_ts = 0.0
+                try:
+                    _recent = pattern_memory.get_session_summaries("", limit=1)
+                    if _recent:
+                        _last_session_ts = float(_recent[0].get("ts") or 0)
+                except Exception as _e:
+                    print(f"  [boot_sequence] session lookup failed: {_e}")
 
-    if not _boot_used_sequence:
-        # Fallback to the historical greeting if boot_sequence couldn't run
-        if memory["conversation_count"] <= 1:
-            greeting = "J.A.R.V.I.S. online and ready."
-        elif memory["facts"]:
-            greeting = "All systems online. Standing by, sir."
-        else:
-            greeting = "Online and ready."
-        try:
-            _speak(greeting)
-            conversation_history.append({"role": "assistant", "content": greeting})
-        except Exception as e:
-            print(f"  [startup] greeting failed: {e}")
+                _n_skills = sum(1 for m in sys.modules if m.startswith("skill_"))
+
+                _boot_line, _inv_line = _boot_seq.play_boot_sequence(
+                    speak_fn=_speak,
+                    write_hud_state=_write_hud_state,
+                    n_actions=len(ACTIONS),
+                    n_skills=_n_skills,
+                    mic_name=_friendly_dev(get_current_mic_name()),
+                    speaker_name=_friendly_dev(get_current_speaker_name()),
+                    last_session_ts=_last_session_ts,
+                )
+                conversation_history.append({"role": "assistant", "content": _boot_line})
+                if _inv_line:
+                    conversation_history.append({"role": "assistant", "content": _inv_line})
+                _boot_used_sequence = True
+            except Exception as _be:
+                print(f"  [boot_sequence] failed, using plain greeting: {_be}")
+
+        if not _boot_used_sequence:
+            # Fallback to the historical greeting if boot_sequence couldn't run
+            if memory["conversation_count"] <= 1:
+                greeting = "J.A.R.V.I.S. online and ready."
+            elif memory["facts"]:
+                greeting = "All systems online. Standing by, sir."
+            else:
+                greeting = "Online and ready."
+            try:
+                _speak(greeting)
+                conversation_history.append({"role": "assistant", "content": greeting})
+            except Exception as e:
+                print(f"  [startup] greeting failed: {e}")
+    finally:
+        # Release background lines held at the top of _speak only now,
+        # after the greeting: never onto the boot sting, never ahead of
+        # the greeting, and never left shut.
+        _boot_speech_gate_open()
 
     # Camera probe result — spoken AFTER the greeting so the user hears the
     # cheerful 'online' message first, then the diagnostic.

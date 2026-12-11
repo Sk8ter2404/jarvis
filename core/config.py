@@ -1022,6 +1022,17 @@ VOICE_CLONE_DEVICE  = ""
 VOICE_CLONE_SERVER_URL = "http://127.0.0.1:8767"
 VOICE_CLONE_SERVER_CMD = ""
 VOICE_CLONE_TIMEOUT_S  = 2.5
+# Hold JARVIS's first words at boot for the clone voice (2026-12-11). The
+# server takes ~30 s to load while the greeting is due after ~15 s, so the
+# greeting, the camera line, the suit-up cinematic and the resume line all
+# came in Kokoro. With the clone voice server selected and still starting,
+# main() waits (up to this many seconds, counted from the moment boot starts
+# the server) for it to be ready, to fail, or to cool down, then speaks; a
+# line from a background thread in that window waits for the same moment.
+# One "[boot] held speech" line says how long and why it stopped. Never in
+# the test harness or a staging instance. 0 = speak at once (Kokoro until
+# the clone is ready, as before). Bounded 0-120 s. Applies on the next start.
+BOOT_WAIT_FOR_CLONE_S  = 60.0
 # The clone voice's render cache (core/clone_render_cache.py, 2026-10-05):
 # finished takes keyed by the server's voice hash, model, T3 precision,
 # sample rate and the exact text, kept in memory (16 MB) and -- with 'shadow'

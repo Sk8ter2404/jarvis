@@ -826,6 +826,16 @@ SCHEMA: dict[str, dict] = {
                 "also has until then. Shorter means fewer pauses but more "
                 "Kokoro sentences. Applies on the next start.",
     },
+    "BOOT_WAIT_FOR_CLONE_S": {
+        "tab": "voice", "label": "Wait for the clone voice at boot (s)",
+        "type": "float", "default": 60.0, "min": 0, "max": 120,
+        "help": "At boot, while the clone voice server is still loading, "
+                "JARVIS holds his greeting and his other first lines for "
+                "up to this long (counted from when boot starts the server) "
+                "so they come in the clone voice, not Kokoro. He speaks as "
+                "soon as the server is ready or has failed. 0 = speak at "
+                "once. Applies on the next start.",
+    },
     "VOICE_CLONE_CACHE": {
         "tab": "voice", "label": "Clone voice line cache", "type": "enum",
         "choices": ["off", "shadow", "on"], "default": "on",
@@ -2459,6 +2469,7 @@ TAB_SECTIONS: dict[str, list[tuple[str, list[str]]]] = {
         ("Voice clone", ["VOICE_CLONE_ENABLED", "VOICE_CLONE_PROFILE",
                          "VOICE_CLONE_MODEL", "VOICE_CLONE_SERVER_URL",
                          "VOICE_CLONE_SERVER_CMD", "VOICE_CLONE_TIMEOUT_S",
+                         "BOOT_WAIT_FOR_CLONE_S",
                          "VOICE_CLONE_CACHE", "VOICE_CLONE_CACHE_MB",
                          "VOICE_CLONE_SEED_GPU_S"]),
         ("Wake word & conversation", [
