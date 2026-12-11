@@ -809,10 +809,21 @@ SCHEMA: dict[str, dict] = {
         "default": "",
         "help": "The command JARVIS runs at boot to start the clone voice "
                 "server when none is running (hidden window; it keeps "
-                "running after JARVIS exits). {ref} becomes the active "
+                "running across a restart and stops when JARVIS is shut "
+                "down). {ref} becomes the active "
                 "profile's reference.wav and {port} the address's port. "
                 "Empty = only use a server that is already running. Applies "
                 "on the next start.",
+    },
+    "VOICE_SERVER_FIRST_WAIT_S": {
+        "tab": "voice", "label": "Wait for the clone voice server (s)",
+        "type": "float", "default": 90.0, "min": 0, "max": 600,
+        "help": "At launch and on a restart, the clone voice server is "
+                "started first and JARVIS waits up to this long for it, so "
+                "his first words are in the clone voice. He starts anyway "
+                "when it runs out. 0 = no wait (he starts the server "
+                "himself and speaks Kokoro until it is ready). Applies on "
+                "the next start.",
     },
     "VOICE_CLONE_TIMEOUT_S": {
         "tab": "voice", "label": "Clone voice line timeout (s)",
@@ -2458,8 +2469,8 @@ TAB_SECTIONS: dict[str, list[tuple[str, list[str]]]] = {
                       "PLAYBACK_KEEPER", "PLAYBACK_PRIMED_STREAM"]),
         ("Voice clone", ["VOICE_CLONE_ENABLED", "VOICE_CLONE_PROFILE",
                          "VOICE_CLONE_MODEL", "VOICE_CLONE_SERVER_URL",
-                         "VOICE_CLONE_SERVER_CMD", "VOICE_CLONE_TIMEOUT_S",
-                         "VOICE_CLONE_CACHE", "VOICE_CLONE_CACHE_MB",
+                         "VOICE_CLONE_SERVER_CMD", "VOICE_SERVER_FIRST_WAIT_S",
+                         "VOICE_CLONE_TIMEOUT_S", "VOICE_CLONE_CACHE", "VOICE_CLONE_CACHE_MB",
                          "VOICE_CLONE_SEED_GPU_S"]),
         ("Wake word & conversation", [
             "VOICE_MODE", "WAKE_WORD_AUTOSTART", "START_IN_STANDBY",

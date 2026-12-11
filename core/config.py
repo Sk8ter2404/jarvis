@@ -1016,12 +1016,22 @@ VOICE_CLONE_DEVICE  = ""
 # active profile's reference.wav and {port} the URL's port, e.g.
 #   <venv>\Scripts\python.exe -u <dir>\clone_tts_server.py --ref {ref} --port {port}
 # Empty = JARVIS never starts a server, but uses one that is already running.
-# The server keeps running when JARVIS exits or restarts (the next boot reuses
-# it) and holds ~2.5 GB of VRAM on the 3090 until it is stopped (POST
-# /shutdown). Changes apply on the next start.
+# The server keeps running across a restart, a crash or a blue-green handoff
+# (the next boot reuses it); an INTENTIONAL stop (voice / tray shut down, the
+# peer stand-down, Ctrl-C) asks it to stop (POST /shutdown), since it holds
+# ~3 GB of RAM and VRAM on the 3090 (2026-12-11). Changes apply on the next
+# start.
 VOICE_CLONE_SERVER_URL = "http://127.0.0.1:8767"
 VOICE_CLONE_SERVER_CMD = ""
 VOICE_CLONE_TIMEOUT_S  = 2.5
+# Voice server first (2026-12-11, the owner: "make the voice server start
+# first, then start him"): the launcher runs tools/voice_server_first.py
+# BEFORE it spawns JARVIS, and a self-restart whose server is not up does the
+# same, so his first words are in the clone voice. This is the longest that
+# tool waits for the server to be ready (seconds); JARVIS starts anyway when
+# it runs out, and a server still loading is left to finish. 0 = no wait:
+# JARVIS starts the server itself, as before. Applies on the next start.
+VOICE_SERVER_FIRST_WAIT_S = 90.0
 # The clone voice's render cache (core/clone_render_cache.py, 2026-10-05):
 # finished takes keyed by the server's voice hash, model, T3 precision,
 # sample rate and the exact text, kept in memory (16 MB) and -- with 'shadow'

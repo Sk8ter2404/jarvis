@@ -139,7 +139,10 @@ def boot(timeout: float = 45.0) -> bool:
     try:
         subprocess.run(
             ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", BOOT],
-            cwd=PROJ, env=env, capture_output=True, text=True, timeout=60,
+            # 240: the launcher may wait up to ~180 s for the clone voice
+            # server first (tools/boot_snippet_voice_first.ps1); a shorter
+            # timeout would kill it before it spawns JARVIS. 2026-12-11.
+            cwd=PROJ, env=env, capture_output=True, text=True, timeout=240,
         )
     except Exception as e:
         print(f"[driver] boot launch failed: {e}", file=sys.stderr)

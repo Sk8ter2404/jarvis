@@ -1273,6 +1273,35 @@ def _successor_env(bc):
         return None
 
 
+def _successor_argv(bc, script: str) -> list:
+    """The self-restart's successor command: ``[python, script]``, or the
+    monolith's voice-server-first chain when the clone voice server is not
+    up (bobert_companion._clone_server_successor_argv). Anything but a list
+    of strings from the monolith (a test double, an older monolith) means
+    the direct launch. Never raises."""
+    direct = [sys.executable, script]
+    try:
+        fn = getattr(bc, "_clone_server_successor_argv", None)
+        argv = fn(sys.executable, script) if callable(fn) else None
+        if (isinstance(argv, list) and argv
+                and all(isinstance(a, str) for a in argv)):
+            return argv
+    except Exception:
+        pass
+    return direct
+
+
+def _clone_server_stop_via_bc(bc, why: str) -> None:
+    """An intentional stop: bc._clone_server_stop_on_exit (stop the clone
+    voice server JARVIS uses). Tolerates a host without it. Never raises."""
+    try:
+        fn = getattr(bc, "_clone_server_stop_on_exit", None)
+        if callable(fn):
+            fn(why)
+    except Exception:
+        pass
+
+
 def _act_restart(_: str = "") -> str:
     """Relaunch bobert_companion.py in a fresh process and exit this one."""
     import threading
@@ -1329,8 +1358,14 @@ def _act_restart(_: str = "") -> str:
             if sys.platform == "win32":
                 _flags = (subprocess.DETACHED_PROCESS
                           | subprocess.CREATE_NEW_PROCESS_GROUP)
+            # Voice server first (2026-12-11): a restart never stops the
+            # clone voice server. One that is up is reused by the successor
+            # at once; one that is not is started (or waited for) FIRST by
+            # tools/voice_server_first.py --then, which then spawns the
+            # successor. A state read only - nothing here blocks.
+            _argv = _successor_argv(bc, script)
             subprocess.Popen(
-                [sys.executable, script],
+                _argv,
                 creationflags=_flags,
                 close_fds=True,
                 env=_successor_env(bc),
@@ -8180,6 +8215,11 @@ def _act_shutdown_jarvis(_: str = "") -> str:
             time.sleep(2.0)
             print("  [shutdown_jarvis] beginning graceful teardown")
             _stop_web_interface_quietly()
+            # The clone voice server goes too: an intentional stop must not
+            # leave ~3 GB of RAM and the 3090's VRAM behind (the launcher
+            # starts it first, so it is not JARVIS's child). Early: a quick
+            # bounded request, before anything that can wedge. 2026-12-11.
+            _clone_server_stop_via_bc(bc, "shutdown")
             # CUDA/Kinect first — a thread parked in a driver at terminate
             # time corpse-pins the VRAM until reboot (2026-07-13).
             _release_native_resources(bc)

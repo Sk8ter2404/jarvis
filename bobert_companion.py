@@ -31379,6 +31379,78 @@ def _clone_server_kick() -> bool:
         return False
 
 
+# ── Voice server first: the server's lifecycle around JARVIS (2026-12-11) ──
+# The owner: "make the voice server start first, then start him." The
+# launcher runs tools/voice_server_first.py and waits for the server BEFORE
+# it spawns JARVIS (tools/boot_snippet_voice_first.ps1), so the boot kick
+# above finds it "already running" and his first words are in the clone
+# voice. Nothing here holds speech. Who does what:
+#   * boot via the launcher      -> started first, reused here
+#   * boot with nothing first    -> _clone_server_kick starts it (fallback)
+#   * self-restart               -> kept; a server that is not up is
+#                                   pre-started by the successor's launch
+#                                   (_clone_server_successor_argv)
+#   * crash / blue-green handoff -> kept for the next JARVIS to reuse
+#   * intentional stop (voice / tray shut down, peer stand-down, Ctrl-C)
+#                                -> stopped (_clone_server_stop_on_exit):
+#                                   it holds ~3 GB of RAM and the 3090's VRAM
+#   * killed from outside        -> a stop script must run
+#                                   tools/voice_server_first.py --stop
+_VOICE_FIRST_TOOL = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 "tools", "voice_server_first.py")
+
+
+def _clone_server_stop_on_exit(why: str = "shutdown") -> str:
+    """An INTENTIONAL stop: stop the clone voice server JARVIS relies on
+    (CLIENT.stop_for_exit: only one it used or was starting, never one in
+    another voice). Not called by a restart, a crash or the blue-green
+    handoff: the next JARVIS reuses the server. Never from the test harness
+    or a staging instance (a staging JARVIS must not stop prod's server).
+    One log line. Bounded (~2.5 s); never raises.
+    Deliberately NOT gated on _clone_server_selected(): the clone voice can
+    be switched off (or to another engine) mid-session while the server it
+    used is still loaded; stop_for_exit decides by the client's own status
+    ('ready' / 'cooldown' / 'starting'), so a server JARVIS never used is
+    still left alone."""
+    try:
+        if not _clone_server_may_start():
+            return "left"
+        out = _cvc.CLIENT.stop_for_exit()
+        if out != "left":
+            print(f"  [clone-voice] {why}: the voice server was asked to "
+                  f"stop ({out})")
+        return out
+    except Exception as e:
+        print(f"  [clone-voice] {why}: could not stop the voice server "
+              f"({type(e).__name__}: {e})")
+        return "left"
+
+
+def _clone_server_successor_argv(python: str, script: str):
+    """For a self-restart (core.actions._act_restart): None = spawn the
+    successor directly -- the server is up ('ready' / 'cooldown') and the
+    successor reuses it at once ("already running"). Otherwise (still
+    loading, down, never started) the argv that runs
+    tools/voice_server_first.py --then <python> <script>: the server is
+    started (or waited for) FIRST, then the successor, so its first words
+    are in the clone voice too. None when the clone server is not selected,
+    in test / staging runs, with VOICE_SERVER_FIRST_WAIT_S 0, or without the
+    tool. Reads state only (no request); never raises."""
+    try:
+        if not _clone_server_selected() or not _clone_server_may_start():
+            return None
+        if float(globals().get("VOICE_SERVER_FIRST_WAIT_S", 90.0)) <= 0:
+            return None
+        if _cvc.CLIENT.status()[0] in ("ready", "cooldown"):
+            return None
+        if not os.path.isfile(_VOICE_FIRST_TOOL):
+            return None
+        return [str(python), _VOICE_FIRST_TOOL, "--then", str(python),
+                str(script)]
+    except Exception:
+        return None
+
+
 def _clone_server_active() -> bool:
     """Selected AND usable right now (see the block comment). An idle client
     is started here (non-blocking) and counts as not active yet. Never
@@ -59966,6 +60038,9 @@ def main():  # pragma: no cover - boot entrypoint + infinite main event loop (si
                 _wi._stop()
         except Exception:
             pass
+        # An intentional stop: the clone voice server goes too (it is not
+        # JARVIS's child when the launcher started it first). 2026-12-11.
+        _clone_server_stop_on_exit("Ctrl-C")
         # Release CUDA/Kinect/mic BEFORE terminating: a thread parked in a
         # driver at terminate time corpse-pins the VRAM until Windows reboots
         # (2026-07-13 — every restart leaked ~5GB per corpse). Route through the

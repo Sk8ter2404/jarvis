@@ -978,6 +978,43 @@ class CloneVoiceClient:
         except Exception:
             return False
 
+    def stop_for_exit(self) -> str:
+        """JARVIS is stopping ON PURPOSE (a shutdown, not a restart): stop
+        the server it relies on, so its RAM and VRAM are not left behind
+        (2026-12-11; since the launcher starts the server before JARVIS
+        (tools/voice_server_first.py) it is no longer JARVIS's child, so
+        nothing else ends it). Stops only a server this client used or was
+        starting -- 'ready', 'cooldown' or 'starting' -- never one it found
+        speaking another voice (not ours) or never reached. POST /shutdown;
+        when that is refused and this process spawned the server itself,
+        that process is ended instead. Returns 'stopped' / 'killed' /
+        'not-answering' / 'left' (not ours, or nothing to stop). Bounded by
+        HEALTH_TIMEOUT_S plus the connect cap; never raises."""
+        try:
+            with self._mu:
+                st = self._status
+                host, port = self._host, self._port
+                proc = self._proc
+            if not host or not port or st not in ("ready", "cooldown",
+                                                  "starting"):
+                return "left"
+            ok = self.stop_server()
+            with self._mu:
+                self._status = "down"
+                self._reason = "stopped: JARVIS is shutting down"
+                self._voice_down = False
+            if ok:
+                return "stopped"
+            try:
+                if proc is not None and proc.poll() is None:
+                    _kill_tree(proc)
+                    return "killed"
+            except Exception:
+                pass
+            return "not-answering"
+        except Exception:
+            return "left"
+
     # ── start ────────────────────────────────────────────────────────────
     def start_async(self, *, url: str, cmd: str, profile: str,
                     log_path: Optional[str] = None,
@@ -2153,6 +2190,27 @@ def _fast_connect(host: str, port: int, timeout_s: float):
                     pass
     raise ConnectionError(f"cannot connect to {host}:{port} "
                           f"({type(last).__name__ if last else 'no address'})")
+
+
+def _kill_tree(proc) -> None:
+    """End a server process this client spawned AND its children: the venv
+    launcher starts the real interpreter as its child, so killing the
+    launcher alone would leave the model loaded. By its own pid only (never
+    by name). Bounded; never raises."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/PID", str(int(proc.pid)), "/T", "/F"],
+                           stdin=subprocess.DEVNULL, capture_output=True,
+                           timeout=5.0,
+                           creationflags=getattr(subprocess,
+                                                 "CREATE_NO_WINDOW", 0))
+        else:
+            proc.kill()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
 
 
 class _HttpStatus(Exception):

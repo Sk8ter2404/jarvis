@@ -354,7 +354,10 @@ def main() -> int:
         subprocess.run(
             ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
              "-File", os.path.join(PROJ, "_boot_jarvis.ps1")],
-            capture_output=True, text=True, timeout=120, cwd=PROJ,
+            # 300: the launcher waits up to ~180 s for the clone voice server
+            # first (tools/boot_snippet_voice_first.ps1); a timeout here would
+            # kill it BEFORE it spawns JARVIS. 2026-12-11.
+            capture_output=True, text=True, timeout=300, cwd=PROJ,
         )
         _note("boot script invoked.")
     except Exception as e:
