@@ -466,6 +466,12 @@ class NoNewKillPathTests(MonolithGlobalsTestCase):
     # kept, never file names (the repo is public; some skills are private).
     # The files D7 touched are pinned one by one.
     _KILL_SITES_V3032_TOTAL = 88
+    # Agent mode P3a (v3.0.33, merged beside D7, reviewed over four security
+    # rounds): a job's own tree is stopped by its Job Object or its recorded
+    # PID (taskkill /T /PID, a signal to its own process group), never a
+    # process by name - plus the docstrings that describe that stop. Raised
+    # here in review, as the total's comment below asks.
+    _KILL_SITES_AGENT_MODE_P3A = 10
     _KILL_SITES_V3032_D7_FILES = {
         "bobert_companion.py": 15,
         "core/config.py": 0,
@@ -519,7 +525,8 @@ class NoNewKillPathTests(MonolithGlobalsTestCase):
             except (OSError, SyntaxError, ValueError):
                 continue
         # A new legitimate kill site must raise this number in review.
-        self.assertLessEqual(total, self._KILL_SITES_V3032_TOTAL)
+        self.assertLessEqual(total, self._KILL_SITES_V3032_TOTAL
+                             + self._KILL_SITES_AGENT_MODE_P3A)
 
     def test_the_ci_guard_keeps_the_real_reap_from_killing_anything(self):
         bc = self.bc

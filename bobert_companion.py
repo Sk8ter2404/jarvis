@@ -60112,7 +60112,8 @@ def _stop_agent_jobs_now() -> None:
     unmetered and uncancellable. Stop every running job's OWN tree (its Job
     Object and recorded PID, never a process by name) here. Only when the
     agent manager was ever built. Round 4: stop_all_now - no lock and no
-    taskkill.exe start, so this exit still cannot wait on a job thread.
+    tree-kill subprocess start, so this exit still cannot wait on a job
+    thread.
     Never raises."""
     try:
         _am_mod = sys.modules.get("core.agent_mode")
