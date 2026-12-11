@@ -97,6 +97,13 @@ ALARM_INPUT_SLOP_S = 0.5     # the input stamp may trail the tick by this much
 ALARM_PREP_MAX_S = 8.0       # speakers + volume get this long; the tone starts anyway
 ALARM_VOLUME_RETRY_S = 2.0   # the volume would not go up: try again this often
 ALARM_ASKED_WHEN_S = 90.0    # "what time should it ring?" is live this long
+# Row 451: a ring killed mid-way (a crash, a restart) left the PC at the
+# ring's level, and the re-ring then read that as his. The ringing row now
+# keeps his level from before the ring and the level the ring set; at the
+# next start his level is put back ONLY while the volume still reads as the
+# ring left it (level within this much, unmuted). If he has changed it since,
+# his choice wins and nothing is written.
+ALARM_RESTORE_MATCH = 0.02
 ALARM_RESTORE_LATE_S = 20.0  # one already due at start-up waits for the speakers
 ALARM_TONE_RETRY_S = 1.0     # the tone would not start: one more try after this
 ALARM_TONE_AGAIN_S = 10.0    # still no tone mid-ring: try it again this often
@@ -707,16 +714,120 @@ def _persist() -> None:
     try:
         with _persist_lock:
             with _lock:
-                rows = [{"id": aid, "at": a["at"], "label": a["label"]}
+                rows = [_row(aid, a["at"], a["label"], a.get("saved"))
                         for aid, a in sorted(_alarms.items())]
                 me = _ringing[0]
                 if me is not None and me.get("at") is not None \
                         and not me["why"]:
-                    rows.append({"id": me["id"], "at": me["at"],
-                                 "label": me["label"]})
+                    rows.append(_row(me["id"], me["at"], me["label"],
+                                     _ring_saved(me)))
             _atomic_write_json(_data_file(_ALARMS_FILE_NAME), rows)
     except Exception as e:
         print(f"  [alarm] could not save alarms ({e})")
+
+
+def _row(aid, at, label, saved) -> dict:
+    row = {"id": aid, "at": at, "label": label}
+    if saved:
+        row["before"] = [float(saved["before"][0]), bool(saved["before"][1])]
+        row["ring_level"] = float(saved["ring_level"])
+    return row
+
+
+def _ring_saved(me: dict):
+    """What a ring in progress must leave behind for the next start (row
+    451): his level before the ring and the level the ring has set, once
+    the ring has actually raised it. A re-ring that has not raised it yet
+    keeps the saved pair it was started with."""
+    box = me.get("box") or {}
+    before = box.get("before")
+    if box.get("raised") and before is not None \
+            and box.get("level") is not None:
+        return {"before": (float(before[0]), bool(before[1])),
+                "ring_level": float(box["level"])}
+    return me.get("saved")
+
+
+def _saved_from_row(row):
+    """The row-451 pair from a saved row, or None (an old row without it, or
+    a damaged one: it then loads exactly as before)."""
+    try:
+        b = row.get("before")
+        lvl = float(row["ring_level"]) if "ring_level" in row else None
+        if not isinstance(b, (list, tuple)) or len(b) != 2 or lvl is None:
+            return None
+        level, muted = float(b[0]), b[1]
+        if not isinstance(muted, bool):
+            return None
+        if not (math.isfinite(level) and math.isfinite(lvl)
+                and 0.0 <= level <= 1.0 and 0.0 <= lvl <= 1.0):
+            return None
+        return {"before": (level, muted), "ring_level": lvl}
+    except Exception:
+        return None
+
+
+def _at_ring_state(cur, ring_level) -> bool:
+    """Does the volume ``cur`` (level, muted) still read as a ring left it?"""
+    try:
+        return (cur is not None and ring_level is not None and not cur[1]
+                and abs(float(cur[0]) - float(ring_level))
+                <= ALARM_RESTORE_MATCH)
+    except Exception:
+        return False
+
+
+def _restore_volume_now(saved: dict, out: list) -> None:
+    try:
+        _com_enter()
+        cur = _volume_read()
+        level, muted = saved["before"]
+        if cur is None:
+            out.append("unreadable")
+            print("  [alarm] a ring was cut off; the volume cannot be read, "
+                  "so it is left as it is")
+        elif not _at_ring_state(cur, saved["ring_level"]):
+            out.append("changed")
+            print(f"  [alarm] a ring was cut off, but the volume has changed "
+                  f"since ({cur[0]:.2f}, muted={cur[1]}); leaving it")
+        elif _volume_write(level, muted):
+            out.append("restored")
+            print(f"  [alarm] a ring was cut off at {cur[0]:.2f}; volume put "
+                  f"back to {level:.2f}, muted={muted}")
+        else:
+            out.append("failed")
+            print("  [alarm] a ring was cut off; could not put the volume back")
+    except Exception as e:
+        out.append("failed")
+        print(f"  [alarm] volume restore failed ({e})")
+
+
+def _restore_volume(saved: dict) -> str:
+    """Put his pre-ring level back after a ring was cut off (row 451), on a
+    thread of its own: the volume is a call into the audio service with no
+    time limit, and this runs while the skills load. Returns the outcome."""
+    out: list = []
+    t = threading.Thread(target=_restore_volume_now, args=(saved, out),
+                         daemon=True)
+    t.start()
+    t.join(ALARM_PREP_MAX_S)
+    return out[0] if out else "pending"
+
+
+def _pick_before(box: dict):
+    """His level for a ring to give back when it ends. Normally the volume as
+    the ring finds it. A re-ring of one that was cut off (box["saved"]) that
+    finds the volume still where the cut-off ring left it uses the level saved
+    from before THAT ring instead: the raised level is not his (row 451)."""
+    cur = _volume_read()
+    saved = box.get("saved")
+    if saved and _at_ring_state(cur, saved.get("ring_level")):
+        level, muted = saved["before"]
+        print(f"  [alarm] the volume is still at the cut-off ring's "
+              f"{cur[0]:.2f}; using the level from before it "
+              f"({level:.2f}, muted={muted})")
+        return (float(level), bool(muted))
+    return cur
 
 
 def restore_persisted_alarms() -> int:
@@ -732,6 +843,7 @@ def restore_persisted_alarms() -> int:
     n = 0
     still = []
     now = time.time()
+    restored_volume = False
     for row in data if isinstance(data, list) else []:
         try:
             at = float(row["at"])
@@ -739,7 +851,13 @@ def restore_persisted_alarms() -> int:
         except Exception:
             continue
         if not math.isfinite(at) or at < 0 or at > now + 366 * 86400.0:
-            continue                      # a damaged row never rings
+            continue                      # a damaged row never rings, and
+                                          # its volume pair is not trusted
+        saved = _saved_from_row(row)
+        if saved and not restored_volume:
+            # A ring was cut off mid-way: the PC may still be at its level.
+            restored_volume = True
+            _restore_volume(saved)
         late = now - at
         if late > ALARM_LATE_RING_S:
             print(f"  [alarm] missed while I was off: {_clock(at)} {label}".rstrip())
@@ -754,7 +872,7 @@ def restore_persisted_alarms() -> int:
             wait = ALARM_RESTORE_LATE_S
         else:
             still.append(at)
-        _arm(wait, label, at=at)
+        _arm(wait, label, at=at, saved=saved)
         n += 1
     _persist()
     if still:
@@ -768,7 +886,7 @@ def restore_persisted_alarms() -> int:
 
 # ── arming and ringing ───────────────────────────────────────────────────
 def _arm(secs: float, label: str, at: float | None = None,
-         tries: int = 0, kind: str = "") -> int:
+         tries: int = 0, kind: str = "", saved: dict | None = None) -> int:
     """Arm one alarm. ``kind`` is how it was asked for ("clock" /
     "relative", _parse_when_kind; "" for a snooze, a retry or a restored
     one), read only by set_alarm's same-ask check."""
@@ -780,7 +898,8 @@ def _arm(secs: float, label: str, at: float | None = None,
     t.daemon = True
     with _lock:
         _alarms[aid] = {"at": fire_at, "label": label, "timer": t,
-                        "tries": int(tries), "kind": str(kind or "")}
+                        "tries": int(tries), "kind": str(kind or ""),
+                        "saved": saved}
     t.start()
     return aid
 
@@ -792,7 +911,7 @@ def _fire(aid: int) -> None:
         return
     tries = int(a.get("tries") or 0)
     try:
-        ring(aid, a["label"], at=a["at"], tries=tries)
+        ring(aid, a["label"], at=a["at"], tries=tries, saved=a.get("saved"))
     except Exception as e:
         # ring() is written never to raise. If it does, the alarm must not
         # vanish and must not leave "ringing" set (which drops every later
@@ -803,7 +922,8 @@ def _fire(aid: int) -> None:
             if _ringing[0] is not None and _ringing[0]["id"] == aid:
                 _ringing[0] = None
         if tries < ALARM_MAX_RETRIES:
-            _arm(ALARM_BUSY_RETRY_S, a["label"], at=a["at"], tries=tries + 1)
+            _arm(ALARM_BUSY_RETRY_S, a["label"], at=a["at"], tries=tries + 1,
+                 saved=a.get("saved"))
         _persist()
 
 
@@ -811,11 +931,13 @@ def is_ringing() -> bool:
     return _ringing[0] is not None
 
 
-def _ring_while_busy(aid: int, label: str, at, tries: int, cur: dict) -> None:
+def _ring_while_busy(aid: int, label: str, at, tries: int, cur: dict,
+                     saved: dict | None = None) -> None:
     """An alarm came due while another rings. It used to be dropped without
     a word, so a 7:05 backup behind a still-ringing 7:00 never rang. A true
     duplicate (same label, same minute) is one alarm; anything else waits
-    and tries again."""
+    and tries again, keeping its row-451 pair (``saved``): a re-ring of one
+    that was cut off must still know his level from before it."""
     if (label == cur.get("label") and at is not None
             and cur.get("at") is not None
             and abs(float(at) - float(cur["at"])) < ALARM_DUP_S):
@@ -824,7 +946,7 @@ def _ring_while_busy(aid: int, label: str, at, tries: int, cur: dict) -> None:
     else:
         print(f"  [alarm] #{aid} came due while #{cur['id']} rings; trying "
               f"again in {int(ALARM_BUSY_RETRY_S)} s")
-        _arm(ALARM_BUSY_RETRY_S, label, at=at, tries=tries)
+        _arm(ALARM_BUSY_RETRY_S, label, at=at, tries=tries, saved=saved)
     _persist()
 
 
@@ -859,7 +981,7 @@ def _prepare(box: dict) -> None:
     try:
         _com_enter()
         _to_speakers()
-        box["before"] = _volume_read()
+        box["before"] = _pick_before(box)
         level = _ramp_level(0.0)
         # Unmuted even when the level could not be read: a muted PC is the
         # one thing an alarm cannot have. The ring loop takes it up from here.
@@ -890,7 +1012,7 @@ def _volume_step(box: dict, level: float) -> None:
                 return
             _com_enter()
             if not box["raised"] and box["before"] is None:
-                box["before"] = _volume_read()
+                box["before"] = _pick_before(box)
             if _volume_write(level, False):
                 box["raised"] = True
                 box["level"] = level
@@ -905,11 +1027,17 @@ def _volume_step(box: dict, level: float) -> None:
 
 
 def ring(aid: int, label: str = "", at: float | None = None,
-         tries: int = 0) -> None:
-    """Ring until answered. Blocks its own thread; never raises."""
+         tries: int = 0, saved: dict | None = None) -> None:
+    """Ring until answered. Blocks its own thread; never raises.
+
+    ``saved``: the row-451 pair of a ring that was cut off (his level from
+    before it, the level it set), for a re-ring after a restart."""
     stop = threading.Event()
+    box = {"before": None, "raised": False, "done": False, "level": None,
+           "stepping": False, "closed": False, "lock": threading.Lock(),
+           "saved": saved}
     me = {"id": aid, "label": label, "at": at, "stop": stop, "why": "",
-          "since": time.monotonic()}
+          "since": time.monotonic(), "box": box, "saved": saved}
     with _lock:
         cur = _ringing[0]
         if cur is not None and (time.monotonic() - cur.get("since", 0.0)
@@ -922,10 +1050,8 @@ def ring(aid: int, label: str = "", at: float | None = None,
         if cur is None:
             _ringing[0] = me
     if cur is not None:
-        _ring_while_busy(aid, label, at, tries, cur)
+        _ring_while_busy(aid, label, at, tries, cur, saved)
         return
-    box = {"before": None, "raised": False, "done": False, "level": None,
-           "stepping": False, "closed": False, "lock": threading.Lock()}
     unproven = 0          # input seen but not counted as his (_input_is_his)
     try:
         print(f"  [alarm] \u23f0 ringing #{aid} {label}".rstrip())
@@ -949,8 +1075,18 @@ def ring(aid: int, label: str = "", at: float | None = None,
         vol_at = min(ALARM_VOLUME_RETRY_S, ALARM_RAMP_STEP_S)
         tone_at = ALARM_TONE_AGAIN_S
         beeps = True
+        saved_level = None    # the ring level last written to the file
         while not stop.wait(0.25):
             age = time.monotonic() - started
+            # Keep the file's copy of his level and the ring's level current
+            # (row 451), once per ramp step at most.
+            if (box["raised"] and box["before"] is not None
+                    and box["level"] is not None
+                    and (saved_level is None
+                         or abs(box["level"] - saved_level)
+                         >= ALARM_RESTORE_MATCH)):
+                saved_level = box["level"]
+                _persist()
             if age >= ALARM_MAX_RING_S:
                 with _lock:
                     me["why"] = me["why"] or "timeout"

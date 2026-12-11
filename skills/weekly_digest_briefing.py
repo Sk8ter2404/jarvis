@@ -90,6 +90,11 @@ CALL_WINDOW_HINTS = (
 
 _state_lock = threading.Lock()
 
+# Module-local alias for the temp-file maker, so a test can make THIS skill's
+# writes fail without patching the process-global tempfile.mkstemp (which any
+# other thread alive at that moment would also hit). Same call, same result.
+_mkstemp = tempfile.mkstemp
+
 
 # ─── config ──────────────────────────────────────────────────────────────
 
@@ -150,7 +155,7 @@ def _save_state(state: dict) -> None:
     fd: int = -1
     try:
         with _state_lock:
-            fd, tmp = tempfile.mkstemp(dir=_DATA_DIR, suffix=".tmp")
+            fd, tmp = _mkstemp(dir=_DATA_DIR, suffix=".tmp")
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 fd = -1   # fdopen took ownership of the descriptor
                 json.dump(state, f, indent=2)
@@ -337,7 +342,7 @@ def _enqueue_speech(message: str) -> bool:
         fd: int = -1
         tmp: str | None = None
         try:
-            fd, tmp = tempfile.mkstemp(dir=_PROJECT_DIR, suffix=".tmp")
+            fd, tmp = _mkstemp(dir=_PROJECT_DIR, suffix=".tmp")
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 fd = -1   # fdopen took ownership of the descriptor
                 json.dump(data, f, indent=2)

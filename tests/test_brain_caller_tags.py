@@ -92,6 +92,11 @@ RAW_CHAT_ALLOWED = {
         "_local_complete": "the skills' plain completion; caller= declared",
         "_post_prime": "idle re-prime: ledger name idle_reprime (background)",
         "_do": "boot warm-up: ledger name boot_warmup (background)",
+        "_wedge_probe": "D7 1-token health probe after a timeout / reap, "
+                        "no answer is used: ledger name wedge_probe "
+                        "(background)",
+        "_wedge_unload_vision_once": "D7 shed: model management "
+                                     "(keep_alive 0), no generation",
     },
     "core/orchestrator.py": {
         "_ollama_call": "the orchestrator's local stage helper; caller= "

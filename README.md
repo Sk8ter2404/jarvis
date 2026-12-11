@@ -3,12 +3,12 @@
 JARVIS is an Iron-Man-style voice assistant that runs on your own Windows
 machine. It listens, thinks with Claude (or a local LLM), speaks back, and can
 actually *do* things — control your PC, run a battery of skills (briefings,
-timers, smart-home, 3D-printer monitoring, and ~90 more), and remember context
+timers, smart-home, 3D-printer monitoring, and ~100 more), and remember context
 across conversations.
 
 ```
   mic → Whisper (STT) → Claude / Ollama (LLM) → edge-tts (TTS) → speakers
-        cameras → face/presence awareness        + ~95 dynamically-loaded skills
+        cameras → face/presence awareness        + ~100 dynamically-loaded skills
         persistent memory across conversations   + a self-diagnostic loop
 ```
 
@@ -27,7 +27,7 @@ across conversations.
   an in-character "JARVIS" persona and tone-aware delivery.
 - **PC control** — open apps and URLs, search, take screenshots, click/type, focus
   windows, run code snippets.
-- **~90 skills** (auto-loaded from `skills/`), including: morning/evening
+- **~100 skills** (auto-loaded from `skills/`), including: morning/evening
   briefings, weather & news, timers & reminders, a notification triage engine,
   smart-home control (Hue, Kasa, LIFX, Govee, Nest, Ecobee, …), Bambu Lab
   3D-printer monitoring, email helpers, pattern
@@ -93,7 +93,7 @@ python tools/update_wizard.py          # --check to just look, --yes to skip the
   parse actions → run → speak). A large monolith by design.
 - **`core/`** — reusable modules extracted from the monolith: LLM client, TTS,
   memory, mode routing, voice/emotion, the action registry, etc.
-- **`skills/`** — ~95 self-contained skills. Each defines `register(actions)` and
+- **`skills/`** — ~100 self-contained skills. Each defines `register(actions)` and
   is loaded dynamically at boot. Drop a new `.py` in here to teach JARVIS a trick.
 - **`hud/`** — optional on-screen HUD overlays (tkinter / PyQt).
 - **`tools/`** — dev tooling: test runner, codebase auditor, coverage, the

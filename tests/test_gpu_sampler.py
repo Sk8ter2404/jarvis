@@ -15,6 +15,11 @@ Pinned here (a fake NVML library - no driver, no GPU, no process):
     drops a reading taken through a replaced library, answers None without
     NVML, and never holds a caller on a stuck driver read (at most one read
     in flight, a bounded wait);
+  * v3.0.30: none of that depends on CPU time - the tests that expect a new
+    reading give the worker _TEST_WAIT_S and let a finished read's thread
+    exit first (a starved worker, or the fake clock jumping in no real time,
+    used to hand them the old reading); the stuck-driver test keeps its own
+    short bound, and the production bounds stay at 0.5 s or less;
   * every all-day poller - core/gpu_usage (HUD VRAM panel), skills/
     system_pulse (strip + pinned-GPU check), skills/status_panel - answers
     from NVML WITHOUT starting nvidia-smi, and still falls back to it where
@@ -141,6 +146,39 @@ class _Clock:
         return self.t
 
 
+# v3.0.30: the tests that expect a NEW reading used to fail under CPU
+# starvation (a full run at IDLE priority next to heavy jobs) and pass alone.
+# The fake read runs on the sampler's real worker thread, and three things
+# can hand the caller the OLD reading:
+#   * the worker misses _READ_WAIT_S (0.5 s) - the caller gives up waiting;
+#   * the worker misses _LOCK_WAIT_S (0.5 s) to the cache lock, held by a
+#     starved caller in _start_read - the read lands nowhere;
+#   * the fake clock jumps max_age_s in no real time, so the LAST read's
+#     thread can still be exiting (done already set, still is_alive()) and
+#     _start_read hands that finished read back - no new read starts.
+# The production bounds stay as they are (a wedged driver must never hold
+# the voice thread; ProductionBoundsTests pins them). _Base gives the worker
+# _TEST_WAIT_S for both and lets a finished read's thread exit first; the
+# stuck-driver test sets its own short bound.
+_TEST_WAIT_S = 10.0
+
+
+def _settled_start_read(real):
+    """``real`` (gs._start_read), after a FINISHED read's thread has exited.
+
+    In real time that thread exits microseconds after done.set(), long
+    before max_age_s passes; under the fake clock it may not have. A read
+    still RUNNING (done not set: the stuck-driver test) is left alone, so
+    "at most one read in flight" is still what the tests exercise."""
+    def start_read():
+        t, done = gs._inflight["thread"], gs._inflight["done"]
+        join = getattr(t, "join", None)
+        if done is not None and done.is_set() and callable(join):
+            join(_TEST_WAIT_S)
+        return real()
+    return start_read
+
+
 class _Base(unittest.TestCase):
     def setUp(self):
         self.lib = FakeNvml()
@@ -149,6 +187,12 @@ class _Base(unittest.TestCase):
         self.clock = _Clock()
         gs.set_clock(self.clock)
         self.addCleanup(gs.set_clock, None)
+        for patch in (mock.patch.object(gs, "_READ_WAIT_S", _TEST_WAIT_S),
+                      mock.patch.object(gs, "_LOCK_WAIT_S", _TEST_WAIT_S),
+                      mock.patch.object(gs, "_start_read",
+                                        _settled_start_read(gs._start_read))):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def no_nvml(self):
         gp.set_loader(lambda: None)
@@ -230,22 +274,27 @@ class SamplerTests(_Base):
         self.addCleanup(self.lib.gate.set)
         t0 = time.monotonic()
         out = io.StringIO()
+        # Its own SHORT bound, not _Base's _TEST_WAIT_S: this is the test of
+        # the bound (inheriting _TEST_WAIT_S fails the took < 2.0 check).
         with mock.patch.object(gs, "_READ_WAIT_S", 0.05), \
                 mock.patch.object(gs, "_slow_logged", [False]), \
                 contextlib.redirect_stdout(out):
             first = gs.util_pct(1.0)
+            stuck = gs._inflight["thread"]
             second = gs.util_pct(1.0)
         took = time.monotonic() - t0
         self.assertEqual((first, second), (92.0, 92.0))  # the last reading
         self.assertLess(took, 2.0)
-        self.assertEqual(self.lib.reads, 2)    # ONE stuck read, not one per call
+        # ONE stuck read, not one per call: the second call joined the same
+        # in-flight read (checked by thread, not by lib.reads - a starved
+        # worker may not have reached the library yet).
+        self.assertIs(gs._inflight["thread"], stuck)
         self.assertEqual(out.getvalue().count("[gpu-sampler] an NVML read is "
                                               "still running"), 1)
         self.lib.cards[1]["util"] = 11
         self.lib.gate.set()
-        deadline = time.monotonic() + 5.0
-        while time.monotonic() < deadline and gs._inflight["thread"].is_alive():
-            time.sleep(0.01)
+        stuck.join(_TEST_WAIT_S)
+        self.assertEqual(self.lib.reads, 2)       # the first read + the stuck one
         self.assertEqual(gs.util_pct(1.0), 37.0)  # the stuck read landed
 
     def test_never_raises(self):
@@ -261,6 +310,16 @@ class SamplerTests(_Base):
         gs._inflight["thread"] = types.SimpleNamespace()
         gs._inflight["done"] = threading.Event()
         self.assertEqual(gs.util_pct(0.0), 92.0)
+
+
+class ProductionBoundsTests(unittest.TestCase):
+    """_Base widens both waits for the tests; production must stay short:
+    a caller (the voice thread, via the pulse / panel / VRAM replies) waits
+    at most these for the cache lock and a new read."""
+
+    def test_the_caller_waits_stay_short(self):
+        self.assertLessEqual(gs._READ_WAIT_S, 0.5)
+        self.assertLessEqual(gs._LOCK_WAIT_S, 0.5)
 
 
 class NoRealNvmlInTestsTests(unittest.TestCase):

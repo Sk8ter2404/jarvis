@@ -465,6 +465,29 @@ LOCAL_BACKGROUND_MAX_DEFER_S = 120.0
 LOCAL_REPRIME_AFTER_BACKGROUND_WINDOW_S = 600.0
 BACKGROUND_TAG_STRICT = False
 
+# ─── Brain-wedge recovery (D7, 2026-12-10) ─────────────────────────────
+# Live 2026-11-16 the local brain wedged for about 13 minutes with RAM above
+# 90 %: every turn waited the full 50 s read timeout, a reap did not cure it,
+# and he heard "my local model isn't responding" again and again. Healthy
+# turns never need that long (p99 5.7 s; 1 of 254 over 20 s).
+# LOCAL_GENERATE_WARM_TIMEOUT_S — a VOICE turn of yours whose model Ollama
+#   already holds loaded (/api/ps) gives up after this many seconds instead
+#   of 50. A cold or unknown model keeps the 50 s, so a first load is never
+#   cut. Background jobs and other requests (a long draft, a summary) keep
+#   the 50 s. 0 = off (always 50 s).
+# LOCAL_WEDGE_PROBE — after a timed-out turn, and after a wedge reap, send a
+#   1-token request (10 s limit) to see at once whether the brain answers; a
+#   pass means no shed is needed. It never cancels the wedge count: two real
+#   turns that time out still restart the brain, as before.
+#   Log: "[wedge] probe ok|fail ms=". False = off.
+# LOCAL_WEDGE_SHED_RAM_PCT — when that probe fails AND memory use is at or
+#   above this percent: background brain jobs pause for 10 minutes, a loaded
+#   separate vision model is asked to unload once, the probe runs again, and
+#   one line tells you why (at most once per 10 minutes). 0 = off.
+LOCAL_GENERATE_WARM_TIMEOUT_S = 20.0
+LOCAL_WEDGE_PROBE = True
+LOCAL_WEDGE_SHED_RAM_PCT = 90.0
+
 # ─── Batched ambient learning (2026-10-12) ─────────────────────────────
 # Background learning used to send ~60 separate little requests to the local
 # brain a session (a memory extraction per turn of yours, a "is this the TV?"

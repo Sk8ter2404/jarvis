@@ -80,6 +80,8 @@ DEFAULT_MIN_GAP_S = 60.0
 DEAF_REPEAT_S = 600.0
 
 _FLAP_VERB = "keeps dropping in and out"
+# flush(): no device check ran for the held sentence.
+_NOT_CHECKED = object()
 
 
 def _clip(text: str, n: int = 90) -> str:
@@ -156,7 +158,7 @@ class AudioFlapGovernor:
             self._storm: dict | None = None
             self._last_emit_at: float | None = None
             self._last_emit_msg: str | None = None
-            self._held: tuple[str, str] | None = None
+            self._held: tuple[str, str, object] | None = None
             self._deaf_last_at: float | None = None
             self._deaf_outstanding = False
             self._changed_since_deaf = False
@@ -191,9 +193,15 @@ class AudioFlapGovernor:
         return out
 
     def submit(self, message: str, kind: str, *,
-               now: float | None = None) -> list[str]:
+               now: float | None = None, device=None) -> list[str]:
         """Ask to speak ``message``. Returns what may be spoken NOW (possibly
-        nothing: held, kept quiet, or dropped -- each logged)."""
+        nothing: held, kept quiet, or dropped -- each logged).
+
+        ``device``: what the sentence CLAIMS about where audio is (any value
+        the flush-time ``device_check`` understands; the monolith passes the
+        endpoint ids/names a switch sentence names). Only a HELD sentence uses
+        it: before a held claim is released, flush() asks whether it is still
+        true (row 444)."""
         if not message:
             return []
         if kind not in GOVERNED_KINDS and kind != KIND_ALERT:
@@ -208,17 +216,41 @@ class AudioFlapGovernor:
                 else:
                     out = [message]
             else:
-                out = self._submit_locked(message, kind, now, logs)
+                out = self._submit_locked(message, kind, now, logs, device)
         self._emit_logs(logs)
         return out
 
-    def flush(self, *, now: float | None = None) -> list[str]:
+    def flush(self, *, now: float | None = None,
+              device_check=None) -> list[str]:
         """Settle finished storms and release a held sentence whose gap has
-        opened. Call it wherever speech is drained."""
+        opened. Call it wherever speech is drained.
+
+        ``device_check(device) -> bool`` (optional): is the device a held
+        sentence names STILL where audio is? Asked, outside the lock, just
+        before a held sentence that carries a device claim is released. False
+        drops it (`[audio-flap] dropped stale`): the live 11-12 "audio moved
+        to the headset" was said two minutes after Windows had moved it back
+        (row 444). A check that RAISES drops it too -- silence is safer than a
+        false claim. Sentences without a claim, and callers that pass no check,
+        behave exactly as before."""
         logs: list[str] = []
+        verdict = _NOT_CHECKED
+        if device_check is not None:
+            # Read the device only when a claim is about to be released (the
+            # flush runs on every speech drain; the read is a COM call).
+            with self._lock:
+                held = self._held
+                due = (held is not None and held[2] is not None
+                       and self._gap_open(self._now(now)))
+            if due:
+                try:
+                    verdict = (held, bool(device_check(held[2])), "")
+                except Exception as e:      # read failure: drop, never claim
+                    verdict = (held, None, f"{type(e).__name__}: {e}")
         with self._lock:
             now = self._now(now)
-            out = self._flush_locked(now, logs)
+            out = self._flush_locked(now, logs, verdict,
+                                     device_check is not None)
         self._emit_logs(logs)
         return out
 
@@ -272,7 +304,8 @@ class AudioFlapGovernor:
         logs.append(f"quiet during the flap storm ({kind}): "
                     f"{_clip(message)}")
 
-    def _submit_locked(self, message, kind, now, logs) -> list[str]:
+    def _submit_locked(self, message, kind, now, logs,
+                       device=None) -> list[str]:
         out: list[str] = []
         # A hearing alert alternating with its own recovery is a flap too --
         # the daemon's deaf / recovered pair tracks the same bouncing device.
@@ -305,13 +338,14 @@ class AudioFlapGovernor:
                     logs.append("not announcing a recovery from a fault that "
                                 f"was never announced: {_clip(message)}")
                 return out
-        return out + self._offer_locked(message, kind, now, logs)
+        return out + self._offer_locked(message, kind, now, logs, device)
 
     def _gap_open(self, now: float) -> bool:
         return (self._last_emit_at is None
                 or now - self._last_emit_at >= self.min_gap_s)
 
-    def _offer_locked(self, message, kind, now, logs) -> list[str]:
+    def _offer_locked(self, message, kind, now, logs,
+                      device=None) -> list[str]:
         gap_open = self._gap_open(now)
         if (not gap_open and message == self._last_emit_msg):
             logs.append(f"dropping an exact repeat inside the "
@@ -331,7 +365,7 @@ class AudioFlapGovernor:
         logs.append(f"holding for {max(0.0, wait):.0f}s (at most one audio "
                     f"announcement per {self.min_gap_s:.0f}s): "
                     f"{_clip(message)}")
-        self._held = (message, kind)
+        self._held = (message, kind, device)
         return []
 
     def _note_emitted(self, message, kind, now) -> None:
@@ -347,7 +381,8 @@ class AudioFlapGovernor:
         else:
             self._changed_since_deaf = True
 
-    def _flush_locked(self, now, logs) -> list[str]:
+    def _flush_locked(self, now, logs, verdict=None,
+                      checking: bool = False) -> list[str]:
         out: list[str] = []
         if self._flapping:
             settle = self.settle_s
@@ -372,7 +407,19 @@ class AudioFlapGovernor:
                 f"announcing audio device changes again.",
                 _KIND_SETTLED, now, logs)
         if self._held is not None and self._gap_open(now):
-            message, kind = self._held
+            message, kind, device = self._held
+            if device is not None and checking:
+                if (verdict is _NOT_CHECKED or verdict is None
+                        or verdict[0] is not self._held):
+                    # Held after the check ran (a race): verify next flush.
+                    return out
+                if verdict[1] is not True:
+                    self._held = None
+                    why = (f"the device check failed ({verdict[2]})"
+                           if verdict[1] is None else
+                           "the device it names is no longer the current one")
+                    logs.append(f"dropped stale: {why}: {_clip(message)}")
+                    return out
             self._held = None
             self._note_emitted(message, kind, now)
             logs.append(f"releasing the held announcement: {_clip(message)}")

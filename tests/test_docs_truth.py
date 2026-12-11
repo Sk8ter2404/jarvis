@@ -41,6 +41,9 @@ from __future__ import annotations
 import ast
 import os
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -64,26 +67,66 @@ def _exists(*parts):
 
 # ── measurement helpers (the "truth" side of every assertion) ────────────────
 
-def measure_skills():
-    """Count what ``bobert_companion.load_skills()`` would actually load.
-
-    Mirrors that function's rule exactly: every ``skills/<name>/__init__.py``
-    package plus every ``skills/*.py`` whose name does not start with ``_``,
-    with packages winning a name collision.
-    """
-    skills_dir = os.path.join(_ROOT, "skills")
+def _skill_names(rel_paths):
+    """The loader's rule over POSIX paths relative to the repo root: every
+    ``skills/<name>/__init__.py`` package plus every ``skills/*.py`` whose name
+    does not start with ``_`` (packages and modules share one name space)."""
     names = set()
+    for rel in rel_paths:
+        parts = rel.split("/")
+        if len(parts) == 3 and parts[0] == "skills" and parts[2] == "__init__.py":
+            if not parts[1].startswith("_") and parts[1] != "__pycache__":
+                names.add(parts[1])
+        elif len(parts) == 2 and parts[0] == "skills" and parts[1].endswith(".py"):
+            if not parts[1].startswith("_"):
+                names.add(parts[1][:-3])
+    return names
+
+
+def _disk_skill_paths(root):
+    skills_dir = os.path.join(root, "skills")
+    out = []
     for entry in sorted(os.listdir(skills_dir)):
         sub = os.path.join(skills_dir, entry)
-        if not os.path.isdir(sub) or entry.startswith("_") or entry == "__pycache__":
-            continue
-        if os.path.isfile(os.path.join(sub, "__init__.py")):
-            names.add(entry)
-    for fn in sorted(os.listdir(skills_dir)):
-        if not fn.endswith(".py") or fn.startswith("_"):
-            continue
-        names.add(fn[:-3])
-    return len(names)
+        if os.path.isdir(sub):
+            if os.path.isfile(os.path.join(sub, "__init__.py")):
+                out.append("skills/%s/__init__.py" % entry)
+        elif entry.endswith(".py"):
+            out.append("skills/" + entry)
+    return out
+
+
+def _tracked_skill_paths(root):
+    """``git ls-files skills`` as POSIX paths, or None outside a git checkout
+    (a ``git archive`` export, a zip) or when git is unavailable."""
+    if not os.path.exists(os.path.join(root, ".git")):
+        return None
+    try:
+        r = subprocess.run(["git", "-C", root, "ls-files", "-z", "--", "skills"],
+                           capture_output=True, timeout=60,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    return [p.decode("utf-8", "replace") for p in r.stdout.split(b"\0") if p]
+
+
+def measure_skills(root=None):
+    """Count the skills the PUBLIC tree ships, by ``load_skills()``'s rule.
+
+    Counts TRACKED files (``git ls-files``) in a git checkout, so skills that
+    are gitignored on one machine (private, never published) cannot push the
+    count outside the README's band there while CI, which only sees the tracked
+    tree, stays green. Outside a git checkout the files on disk ARE the export,
+    so it falls back to counting the disk. Only a number is produced: no skill
+    name ever leaves this function.
+    """
+    root = _ROOT if root is None else root
+    paths = _tracked_skill_paths(root)
+    if paths is None:
+        paths = _disk_skill_paths(root)
+    return len(_skill_names(paths))
 
 
 def measure_monolith_lines():
@@ -255,6 +298,60 @@ class SkillCountTests(unittest.TestCase):
         # 4 skills are named inline before the "~N more"; allow a wide band.
         _assert_close(self, int(m.group(1).replace(",", "")) + 4,
                       measure_skills(), "README.md intro ('and ~N more')")
+
+
+def _git_works():
+    try:
+        r = subprocess.run(["git", "--version"], capture_output=True, timeout=30,
+                           stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return r.returncode == 0
+
+
+class SkillCountSourceTests(unittest.TestCase):
+    """measure_skills() counts what the public tree SHIPS: untracked (private,
+    gitignored) skills on one machine must not move the number."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="docs_truth_skills_")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        os.makedirs(os.path.join(self.root, "skills", "pkg_skill"))
+        os.makedirs(os.path.join(self.root, "skills", "not_a_pkg"))
+        for rel in ("skills/alpha.py", "skills/beta.py", "skills/_helper.py",
+                    "skills/pkg_skill/__init__.py", "skills/not_a_pkg/x.py",
+                    "skills/notes.txt"):
+            with open(os.path.join(self.root, *rel.split("/")), "w") as fh:
+                fh.write("# synthetic\n")
+
+    def _add_untracked(self, n=7):
+        for i in range(n):
+            with open(os.path.join(self.root, "skills", "dummy_%d.py" % i), "w") as fh:
+                fh.write("# untracked dummy\n")
+
+    def test_disk_count_outside_a_git_checkout(self):
+        # No .git: the files on disk are the export (git archive), so count them.
+        self.assertEqual(measure_skills(self.root), 3)
+        self._add_untracked()
+        self.assertEqual(measure_skills(self.root), 10)
+
+    def test_untracked_skills_do_not_count_in_a_checkout(self):
+        if not _git_works():
+            self.skipTest("git is not available")
+        subprocess.run(["git", "init", "-q", self.root], check=True,
+                       capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+        subprocess.run(["git", "-C", self.root, "add", "--", "skills"], check=True,
+                       capture_output=True, timeout=60, stdin=subprocess.DEVNULL)
+        self.assertEqual(measure_skills(self.root), 3)
+        self._add_untracked(7)
+        # 7 untracked dummy skills sit on disk; the tracked count is unchanged.
+        self.assertEqual(measure_skills(self.root), 3)
+
+    def test_live_tree_count_matches_the_tracked_count(self):
+        tracked = _tracked_skill_paths(_ROOT)
+        if tracked is None:
+            self.skipTest("not a git checkout (export): disk count is the truth")
+        self.assertEqual(measure_skills(), len(_skill_names(tracked)))
 
 
 class TestSuiteSizeTests(unittest.TestCase):
