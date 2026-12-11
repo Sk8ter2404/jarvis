@@ -1225,16 +1225,23 @@ class CutOffRingTests(_AlarmCase):
         self.addCleanup(t.join, 5.0)
         t.start()
         cap = self.mod.ALARM_VOLUME
+        # The ring writes its level to the file only when it moved by
+        # ALARM_RESTORE_MATCH or more since the last write, so the file may
+        # keep a last step just under the cap (0.483 for 0.50 on a slow run)
+        # and the next start reads the level within that same tolerance.
+        match = self.mod.ALARM_RESTORE_MATCH
         deadline = time.monotonic() + 5.0
         rows = None
         while time.monotonic() < deadline:
             rows = self._file()
-            if rows and rows[-1].get("ring_level") == cap:
+            if (rows and rows[-1].get("ring_level") is not None
+                    and abs(rows[-1]["ring_level"] - cap) <= match
+                    and self.rig.volume == (cap, False)):
                 break
             time.sleep(0.02)
         self.assertEqual(self.rig.volume, (cap, False))
         self.assertEqual(rows[-1]["before"], [0.22, True], rows)
-        self.assertEqual(rows[-1]["ring_level"], cap, rows)
+        self.assertAlmostEqual(rows[-1]["ring_level"], cap, delta=match, msg=rows)
         self.mod._stop_ringing("test over")
         t.join(5.0)
         return rows
