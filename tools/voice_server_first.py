@@ -60,7 +60,7 @@ LIFECYCLE (who starts and stops the server)
     Ctrl-C): JARVIS asks the server it uses to stop
     (bobert_companion._clone_server_stop_on_exit), so ~3 GB of RAM and the
     3090's VRAM are freed for games.
-  * a JARVIS killed from outside (Stop-Process / taskkill) cannot do that:
+  * a JARVIS ended from outside (Task Manager, a stop script) cannot do that:
     the server is no longer JARVIS's child, so a stop script that kills
     JARVIS must also run this tool with --stop.
   * nothing pre-started it (an older launcher, a direct python launch):

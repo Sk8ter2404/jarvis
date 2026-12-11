@@ -472,6 +472,11 @@ class NoNewKillPathTests(MonolithGlobalsTestCase):
     # process by name - plus the docstrings that describe that stop. Raised
     # here in review, as the total's comment below asks.
     _KILL_SITES_AGENT_MODE_P3A = 10
+    # v3.0.34 voice-server-first: core/clone_voice_client._kill_tree ends
+    # ONLY the clone voice server this client itself spawned, by its own PID
+    # tree (taskkill /PID <pid> /T /F; proc.kill() off Windows and as the
+    # fallback) - never a process by name. Raised here in review.
+    _KILL_SITES_VOICE_FIRST_V3034 = 3
     _KILL_SITES_V3032_D7_FILES = {
         "bobert_companion.py": 15,
         "core/config.py": 0,
@@ -526,7 +531,8 @@ class NoNewKillPathTests(MonolithGlobalsTestCase):
                 continue
         # A new legitimate kill site must raise this number in review.
         self.assertLessEqual(total, self._KILL_SITES_V3032_TOTAL
-                             + self._KILL_SITES_AGENT_MODE_P3A)
+                             + self._KILL_SITES_AGENT_MODE_P3A
+                             + self._KILL_SITES_VOICE_FIRST_V3034)
 
     def test_the_ci_guard_keeps_the_real_reap_from_killing_anything(self):
         bc = self.bc
