@@ -83,7 +83,14 @@ NEVER_VOICED = frozenset((
     'whats_on_file', 'youtube', 'youtube_play',
     # 2026-12-11: youtube_play's YouTube Music sibling, a pure side effect
     # the same way (a failure is still voiced through the failure path).
-    'youtube_music'
+    'youtube_music',
+    # v3.0.36: "put it back" for the volume - a pure side effect, routed like
+    # its siblings volume_up / volume_down / set_volume above. Its only caller
+    # (bobert_companion.maybe_undo_last_change) speaks ONE line of its own
+    # ("Volume back to 20 percent, sir."); a speak set would only matter on
+    # the brain's action path, where verbatim would double-speak the inline
+    # reply and informative would spend a follow-up call restating it.
+    'restore_volume'
 ))
 
 

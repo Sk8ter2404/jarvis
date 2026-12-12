@@ -221,8 +221,7 @@ class UndoLastChangeTests(_Base):
         self.assertEqual(self.calls["restore_volume"], [""])
         self.assertEqual(self.calls["volume_down"], [])
         self.assertEqual(self.calls["undo_last_move"], [])
-        self.assertEqual(self.spoken,
-                         ["Put it back, sir. The volume's at 12 percent."])
+        self.assertEqual(self.spoken, ["Volume back to 12 percent, sir."])
         self.assertIn("[route] undo last change -> restore_volume", log)
         self.assertEqual(self.history[-1]["action"], "restore_volume")
         self.assertTrue(self.history[-1].get("undo"))
@@ -242,8 +241,7 @@ class UndoLastChangeTests(_Base):
         self.assertEqual(self.calls["restore_volume"], [""])
         self.assertEqual(self.calls["resume_music"], [""])
         self.assertEqual(self.calls["volume_up"], [])
-        self.assertEqual(self.spoken,
-                         ["Put it back, sir. The volume's at 30 percent."])
+        self.assertEqual(self.spoken, ["Volume back to 30 percent, sir."])
         self.assertIn("[route] undo last change -> also resume_music", log)
         self.assertTrue(self.history[-1].get("undo"))
 
@@ -256,8 +254,39 @@ class UndoLastChangeTests(_Base):
                                                "resume_music failed")
         handled, _log = self._turn("put it back")
         self.assertTrue(handled)
-        self.assertIn("The volume's at 30 percent", self.spoken[-1])
-        self.assertIn("couldn't undo the rest", self.spoken[-1])
+        self.assertEqual(self.spoken, [
+            "Volume back to 30 percent, but I couldn't undo the rest of "
+            "that change, sir."])
+
+    def test_put_it_back_is_heard_once(self):
+        # v3.0.36 Dell gate + the v3.0.35 live 00:34:36 turn ("Put it back,
+        # sir." with the action's own "volume up to 20 percent, sir" beside
+        # it in the log): the route speaks ONE line, and restore_volume's
+        # result is only logged. It sits in no speak set, like its siblings,
+        # so no other path could voice that result a second time.
+        bc = self.bc
+        for name in ("restore_volume", "volume_up", "volume_down",
+                     "set_volume"):
+            with self.subTest(name=name):
+                self.assertNotIn(name, bc.SPEAK_RESULT_VERBATIM_ACTIONS)
+                self.assertNotIn(name, bc.INFORMATIVE_ACTIONS)
+                self.assertFalse(bc.is_self_voiced(name))
+        from tests.monolith.test_monolith_speak_contract_ratchet import (
+            NEVER_VOICED)
+        self.assertIn("restore_volume", NEVER_VOICED)
+        self._seed("volume_up", 30, turn=8,
+                   result="volume up to 22 percent, sir")
+        self._seed("volume_up", 15, turn=9,
+                   result="volume up to 24 percent, sir")
+        self.restore_result = "volume back to 20 percent, sir"
+        handled, log = self._turn("put it back")
+        self.assertTrue(handled)
+        self.assertEqual(self.spoken, ["Volume back to 20 percent, sir."])
+        self.assertEqual(self.appended,
+                         [("put it back", "Volume back to 20 percent, sir.")])
+        self.assertIn("[action] restore_volume: volume back to 20 percent, "
+                      "sir", log)
+        self.assertEqual(self.calls["volume_down"], [])
 
     def test_no_earlier_level_and_no_inverse_says_so(self):
         self._seed("set_volume", 10, result="volume set to 60 percent, sir")
