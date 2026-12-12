@@ -146,6 +146,9 @@ def _quiet(fn, *a, **k):
 class PlayMusicTransportTests(unittest.TestCase):
     def setUp(self):
         self._patch(cfg, "PLAY_MUSIC_TRANSPORT_WORDS", True, create=True)
+        # The transport-word rules, on the pre-Phase-A search seam
+        # (_act_apple_music); Phase A's player is tests/test_music_phase_a.
+        self._patch(cfg, "MUSIC_PHASE_A_YOUTUBE", False, create=True)
         self.resume = self._patch(A, "_act_resume_music",
                                   return_value="Resumed Chrome, sir.")
         self.pause = self._patch(A, "_act_pause_music",

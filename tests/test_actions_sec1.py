@@ -513,7 +513,8 @@ class StreamingTests(unittest.TestCase):
         (lambda: A._act_disney_plus("q"), "disney_plus"),
         (lambda: A._act_hulu("q"), "hulu"),
         (lambda: A._act_max("q"), "max"),
-        (lambda: A._act_spotify("q"), "spotify"),
+        # spotify: he doesn't use it (v3.0.36) - an honest line, pinned in
+        # tests/test_music_phase_a.py.
         (lambda: A._act_youtube_play("q"), "youtube"),
     ]
 

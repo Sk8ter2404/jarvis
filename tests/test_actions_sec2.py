@@ -303,6 +303,15 @@ class ListSkillsTests(_BaseActTest):
 
 # ── _act_apple_music ─────────────────────────────────────────────────────────
 class AppleMusicTests(_BaseActTest):
+    """The pre-Phase-A Apple Music web flow (MUSIC_PHASE_A_YOUTUBE False).
+    Phase A's routing is pinned in tests/test_music_phase_a.py."""
+
+    def setUp(self):
+        super().setUp()
+        p = mock.patch("core.config.MUSIC_PHASE_A_YOUTUBE", False, create=True)
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_playlist_route(self):
         self.bc._looks_like_playlist_request.return_value = (True, "Chill Mix")
         self.bc._apple_music_play_playlist.return_value = "playing playlist Chill Mix"
@@ -974,7 +983,10 @@ class MusicStatusTests(_BaseActTest):
         self.bc._apple_music_title_now_playing.return_value = "Thriller — Michael Jackson"
         out = A._act_music_status("")
         self.assertIn("open in the browser", out)
-        self.assertIn("Thriller — Michael Jackson", out)
+        # 2026-12-11 (LIVE 100/104): a tab TITLE is not playback - with no
+        # media session for it, the page is idle, never "now playing".
+        self.assertNotIn("Thriller", out)
+        self.assertIn("nothing is playing in it", out)
 
     def test_web_player_idle(self):
         self.patch_apple_music_app(running=False)

@@ -102,21 +102,29 @@ async def _read_session_async() -> "dict | None":  # pragma: no cover - winrt-on
     )
     mgr = await MGR.request_async()
     cur = mgr.get_current_session()
-    if cur is None:
-        return None
-    props = await cur.try_get_media_properties_async()
-    pb = cur.get_playback_info()
-    status = _STATUS_NAMES.get(int(pb.playback_status), "unknown")
-    return {
-        "app": _clean_app(cur.source_app_user_model_id),
-        "title": (props.title or "").strip(),
-        "artist": (props.artist or "").strip(),
-        # 2026-10-01: lets music_status tell the Apple Music web player (a
-        # song: artist + album) from a video playing in the same browser.
-        "album": (props.album_title or "").strip(),
-        "status": status,
-        "playing": status == "playing",
-    }
+    cur_id = cur.source_app_user_model_id if cur is not None else None
+    infos = []
+    # 2026-12-11 (Phase A step 7): every session, so a PLAYING music
+    # session wins over a paused OS "current" one (pick_now_playing).
+    for s in list(mgr.get_sessions()):
+        try:
+            props = await s.try_get_media_properties_async()
+            pb = s.get_playback_info()
+            status = _STATUS_NAMES.get(int(pb.playback_status), "unknown")
+            infos.append({
+                "app": _clean_app(s.source_app_user_model_id),
+                "title": (props.title or "").strip(),
+                "artist": (props.artist or "").strip(),
+                # 2026-10-01: lets music_status tell the Apple Music web
+                # player (a song: artist + album) from a browser video.
+                "album": (props.album_title or "").strip(),
+                "status": status,
+                "playing": status == "playing",
+                "current": s.source_app_user_model_id == cur_id,
+            })
+        except Exception:
+            continue
+    return pick_now_playing(infos)
 
 
 def _default_reader() -> "dict | None":
@@ -354,6 +362,8 @@ def note_started_media(title, now=None) -> None:
         lst = _state._jarvis_started_media_titles
         lst.append((t, float(time.time() if now is None else now)))
         del lst[:-_STARTED_MAX]
+        # Kept across restarts too (Phase A step 7).
+        note_last_player(t, now=now)
     except Exception:
         pass
 
@@ -429,7 +439,7 @@ def clean_now_playing(title, artist) -> "tuple[str, str]":
         return raw_t, raw_a
 
 
-def choose_transport_target(sessions: list, op: str
+def choose_transport_target(sessions: list, op: str, assume_music: bool = False
                             ) -> "tuple[str, int | None]":
     """Pick which session ``op`` acts on. Pure, so it is tested on any OS.
 
@@ -446,6 +456,10 @@ def choose_transport_target(sessions: list, op: str
     The music player always wins: the web player first (the owner's player),
     the Store app only when no web-player session fits; then the OS current
     session; then list order.
+
+    ``assume_music`` (2026-12-11, LIVE 93/109/136): his words this turn said
+    song / track / music ("skip this song"), so for next / prev a browser
+    session counts as the music even without a marker - he named it.
     """
     rank = {"web": 0, "app": 1}
 
@@ -489,12 +503,61 @@ def choose_transport_target(sessions: list, op: str
         return "go", i
     # Only a browser session that isn't the web player is left: skipping it
     # would skip the video (the next episode). Say so instead.
-    i = _best(lambda s: (playing(s) or paused(s)) and _is_browser_app(s.get("app")))
+    i = _best(lambda s: playing(s) and _is_browser_app(s.get("app")))
+    if i is None:
+        i = _best(lambda s: paused(s) and _is_browser_app(s.get("app")))
+    if i is not None and assume_music:
+        return "go", i
     return ("not_music", i) if i is not None else ("none", None)
 
 
-async def _transport_async(op: str, web_player_titles):  # pragma: no cover - winrt-only
-    """One SMTC transport call -> ``(outcome, app)`` (see transport())."""
+# ─── Did the transport call really take? (2026-12-11, LIVE 123) ────────────
+# "pause it" answered "paused Chrome, sir" while the track KEPT PLAYING: a
+# frozen page (a "Leave site?" dialog) accepts TryPause and does nothing.
+# After the call the session is read again (_VERIFY_WAIT_S, polled); a pause
+# that is still playing, a resume still paused, or a skip whose title never
+# changed is "stuck" - never "done".
+_VERIFY_WAIT_S = 1.5
+_VERIFY_POLL_S = 0.25
+
+
+def transport_effect(op: str, before: dict, after: dict) -> str:
+    """``"done"`` when the session state after the call shows ``op`` took,
+    ``"stuck"`` when it plainly did not, ``"pending"`` while it may still
+    land (keep polling). ``before`` / ``after``: ``{"status", "title"}``.
+    Pure; never raises ("stuck" on garbage)."""
+    try:
+        b_title = _fold((before or {}).get("title"))
+        a_status = str((after or {}).get("status") or "")
+        a_title = _fold((after or {}).get("title"))
+        if op == "pause":
+            return "done" if a_status in ("paused", "stopped") else "pending"
+        if op == "play":
+            return "done" if a_status == "playing" else "pending"
+        if op in ("next", "prev"):
+            if a_title and a_title != b_title:
+                return "done"
+            return "pending"
+        return "stuck"
+    except Exception:
+        return "stuck"
+
+
+_last_transport: dict = {"title": "", "artist": "", "op": ""}
+
+
+def last_transport_title() -> str:
+    """The title the last verified next / prev landed on ('' unknown)."""
+    try:
+        return str(_last_transport.get("title") or "")
+    except Exception:
+        return ""
+
+
+async def _transport_async(op: str, web_player_titles,
+                           assume_music: bool = False):  # pragma: no cover - winrt-only
+    """One SMTC transport call -> ``(outcome, app[, title])`` (see
+    transport())."""
     from winrt.windows.media.control import (
         GlobalSystemMediaTransportControlsSessionManager as MGR,
     )
@@ -521,21 +584,61 @@ async def _transport_async(op: str, web_player_titles):  # pragma: no cover - wi
                          "web" if is_music_session(info, web_player_titles)
                          else None)
         infos.append(info)
-    outcome, idx = choose_transport_target(infos, op)
+    outcome, idx = choose_transport_target(infos, op, assume_music)
     if idx is None:
         return outcome, None
     app = infos[idx]["app"]
     if outcome != "go":
         return outcome, app
     sess = sessions[idx]
+    # A live stream publishes next / previous as disabled: say so instead
+    # of "skipped" (Phase A step 7).
+    if op in ("next", "prev"):
+        try:
+            ctl = sess.get_playback_info().controls
+            enabled = (ctl.is_next_enabled if op == "next"
+                       else ctl.is_previous_enabled)
+            if not enabled:
+                return "no_next", app
+        except Exception:
+            pass
+
+    async def _read_state():
+        st = _STATUS_NAMES.get(
+            int(sess.get_playback_info().playback_status), "unknown")
+        title = artist = ""
+        try:
+            p = await sess.try_get_media_properties_async()
+            title, artist = (p.title or "").strip(), (p.artist or "").strip()
+        except Exception:
+            pass
+        return {"status": st, "title": title, "artist": artist}
+
+    before = await _read_state()
     call = {"pause": sess.try_pause_async, "play": sess.try_play_async,
             "next": sess.try_skip_next_async,
             "prev": sess.try_skip_previous_async}[op]
     ok = await call()
-    return ("done" if ok else "failed"), app
+    if not ok:
+        return "failed", app
+    # Verify (LIVE 123): re-read THIS session until the change shows.
+    waited, last = 0.0, {}
+    while True:
+        last = await _read_state()
+        verdict = transport_effect(op, before, last)
+        if verdict != "pending" or waited >= _VERIFY_WAIT_S:
+            break
+        await asyncio.sleep(_VERIFY_POLL_S)
+        waited += _VERIFY_POLL_S
+    if verdict != "done" and op == "prev" and last.get("status") == "playing":
+        verdict = "done"
+    if verdict != "done":
+        return "stuck", app
+    return "done", app, (last.get("title") or ""), (last.get("artist") or "")
 
 
-def _default_transport(op: str, web_player_titles=()):  # pragma: no cover - winrt-only
+def _default_transport(op: str, web_player_titles=(),
+                       assume_music: bool = False):  # pragma: no cover - winrt-only
     """Run one SMTC transport call on a short-lived worker thread with its own
     event loop, so the WinRT call never runs on the caller's (possibly main)
     thread and a hung call can't freeze it. A timeout reports "failed" — never
@@ -550,7 +653,8 @@ def _default_transport(op: str, web_player_titles=()):  # pragma: no cover - win
         loop = asyncio.new_event_loop()
         try:
             box["v"] = loop.run_until_complete(
-                _transport_async(op, tuple(web_player_titles or ())))
+                _transport_async(op, tuple(web_player_titles or ()),
+                                 assume_music))
         except Exception as e:  # noqa: BLE001 - reported to the caller
             box["e"] = e
         finally:
@@ -558,17 +662,21 @@ def _default_transport(op: str, web_player_titles=()):  # pragma: no cover - win
 
     t = threading.Thread(target=_run, name="smtc-transport", daemon=True)
     t.start()
-    t.join(_TRANSPORT_TIMEOUT_S)
+    t.join(_TRANSPORT_TIMEOUT_S + _VERIFY_WAIT_S)
     if "e" in box:
         raise box["e"]
     return box.get("v", ("failed", None))
 
 
-_TRANSPORT_OUTCOMES = ("done", "already", "none", "failed", "not_music")
+# "stuck": the session accepted the call but its state never changed (LIVE
+# 123). "no_next": next / previous are disabled (a live stream).
+_TRANSPORT_OUTCOMES = ("done", "already", "none", "failed", "not_music",
+                       "stuck", "no_next")
 
 
 def transport(op: str, web_player_titles=(),
-              runner=None) -> "tuple[str, str | None] | None":
+              runner=None, assume_music: bool = False
+              ) -> "tuple[str, str | None] | None":
     """Pause / resume / skip the right media session, idempotently.
 
     ``op`` is one of ``"pause"``, ``"play"``, ``"next"``, ``"prev"``.
@@ -589,17 +697,24 @@ def transport(op: str, web_player_titles=(),
             return None
         runner = _default_transport  # pragma: no cover - winrt-only
     try:
-        res = runner(op, tuple(web_player_titles or ()))
+        if assume_music:
+            res = runner(op, tuple(web_player_titles or ()), assume_music=True)
+        else:
+            res = runner(op, tuple(web_player_titles or ()))
     except Exception as e:  # noqa: BLE001 - never raise into an action
         print(f"  [smtc] transport {op} failed: {type(e).__name__}: {e}",
               flush=True)
         return ("failed", None)
-    if (not isinstance(res, tuple) or len(res) != 2
+    if (not isinstance(res, tuple) or len(res) not in (2, 3, 4)
             or res[0] not in _TRANSPORT_OUTCOMES):
         return ("failed", None)
+    _last_transport.update(op=op, title="", artist="")
+    if len(res) > 2 and res[0] == "done":
+        _last_transport.update(title=str(res[2] or ""),
+                               artist=str(res[3] or "") if len(res) > 3 else "")
     with _lock:  # the cached now-playing snapshot is stale after a transport
         _last_read = 0.0
-    return res
+    return res[0], res[1]
 
 
 def now_playing_text(max_len: int = 60) -> "str | None":
@@ -615,3 +730,271 @@ def now_playing_text(max_len: int = 60) -> "str | None":
     if len(line) > max_len:
         line = line[: max_len - 1].rstrip() + "…"
     return line
+
+
+# ─── Which session "now playing" means (2026-12-11, Phase A step 7) ───────
+# LIVE 104: with everything paused, "what's playing right now" read a page
+# title as playing. The OS "current" session can be a PAUSED one while a
+# music session plays; the PLAYING music session wins.
+
+def pick_now_playing(sessions) -> "dict | None":
+    """The session a "what's playing" means, from every SMTC session
+    ({app, title, artist, album, status, playing, current}): a PLAYING
+    music session (the Store app, a web-player / music-video session, or the
+    one JARVIS last started), then any playing session (the current one
+    first), then the OS current session, then the first. Pure; never
+    raises (None)."""
+    try:
+        rows = [s for s in (sessions or ()) if isinstance(s, dict)
+                and (s.get("title") or s.get("status"))]
+        if not rows:
+            return None
+        last = last_player()
+        last_t = last.get("title") if last else ""
+
+        def _musicish(s):
+            if s.get("app") == _STORE_APP:
+                return True
+            if is_music_session(s):
+                return True
+            return bool(last_t) and titles_match(s.get("title"), last_t)
+
+        playing = [s for s in rows if s.get("status") == "playing"]
+        for pool in ([s for s in playing if _musicish(s)], playing,
+                     [s for s in rows if s.get("current")], rows):
+            if pool:
+                best = sorted(pool, key=lambda s: not s.get("current"))[0]
+                out = {k: v for k, v in best.items() if k != "current"}
+                out["playing"] = out.get("status") == "playing"
+                return out
+        return None
+    except Exception:
+        return None
+
+
+# ─── Title matching (pure) ────────────────────────────────────────────────
+_STOP_WORDS = frozenset({"the", "a", "an", "of", "and", "by", "ft", "feat",
+                         "official", "video", "audio", "music", "lyrics",
+                         "lyric", "hd", "4k", "mix", "topic"})
+
+
+def titles_match(a, b) -> bool:
+    """True when two media titles name the same thing: one folded title
+    contains the other, or most of the shorter one's real words are in the
+    longer one. Pure; never raises."""
+    try:
+        fa, fb = _alnum(_fold(a)), _alnum(_fold(b))
+        if not fa or not fb:
+            return False
+        if fa in fb or fb in fa:
+            return True
+        wa = {w for w in re.findall(r"[a-z0-9]+", _fold(a)) if w not in _STOP_WORDS}
+        wb = {w for w in re.findall(r"[a-z0-9]+", _fold(b)) if w not in _STOP_WORDS}
+        if not wa or not wb:
+            return False
+        small, big = (wa, wb) if len(wa) <= len(wb) else (wb, wa)
+        return len(small & big) / len(small) >= 0.6
+    except Exception:
+        return False
+
+
+# ─── The player JARVIS last started, kept across restarts ─────────────────
+# Phase A step 7: data/music_last_player.json. A restart used to forget the
+# YouTube song JARVIS had put on, and "next song" refused it as "a video".
+_LAST_PLAYER_FILE = "music_last_player.json"
+# Older than this, the record no longer says "JARVIS's music".
+LAST_PLAYER_MAX_AGE_S = 6 * 3600.0
+
+
+def _last_player_path() -> str:
+    import os
+    from core import paths as _paths
+    return os.path.join(_paths.data_dir(), _LAST_PLAYER_FILE)
+
+
+def note_last_player(title, app="", service="", now=None, path=None) -> None:
+    """Persist the music session JARVIS just started. Never raises."""
+    try:
+        import json
+        import os
+        t = " ".join(str(title or "").split())
+        if not t:
+            return
+        p = path or _last_player_path()
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"title": t, "app": str(app or ""),
+                       "service": str(service or ""),
+                       "at": float(time.time() if now is None else now)}, f)
+        os.replace(tmp, p)
+    except Exception:
+        pass
+
+
+def last_player(max_age_s=None, now=None, path=None) -> dict:
+    """The persisted last player ({title, app, service, at}) while younger
+    than ``max_age_s`` (LAST_PLAYER_MAX_AGE_S), else {}. Never raises."""
+    try:
+        import json
+        with open(path or _last_player_path(), encoding="utf-8") as f:
+            rec = json.load(f)
+        if not isinstance(rec, dict) or not rec.get("title"):
+            return {}
+        age = float(time.time() if now is None else now) - float(rec.get("at", 0))
+        limit = LAST_PLAYER_MAX_AGE_S if max_age_s is None else float(max_age_s)
+        return rec if 0 <= age <= limit else {}
+    except Exception:
+        return {}
+
+
+# ─── Session reads / ops for the quiet music player (Phase A step 5) ──────
+# ``session_op(kind, arg)``:
+#   "list"          -> [ {app, title, artist, album, status, current}, ... ]
+#   "pause_titles"  -> how many PLAYING sessions whose title matches one of
+#                      ``arg`` (titles) were paused - JARVIS's own player only
+#   "play_title"    -> TryPlay on the paused session whose title matches
+#                      ``arg`` (one title); True when it was asked
+# The WinRT body is _default_session_op (the hermetic guard refuses it).
+
+async def _session_op_async(kind: str, arg):  # pragma: no cover - winrt-only
+    from winrt.windows.media.control import (
+        GlobalSystemMediaTransportControlsSessionManager as MGR,
+    )
+    mgr = await MGR.request_async()
+    cur = mgr.get_current_session()
+    cur_id = cur.source_app_user_model_id if cur is not None else None
+    rows = []
+    for s in list(mgr.get_sessions()):
+        try:
+            props = await s.try_get_media_properties_async()
+            st = _STATUS_NAMES.get(int(s.get_playback_info().playback_status),
+                                   "unknown")
+            rows.append((s, {"app": _clean_app(s.source_app_user_model_id),
+                             "title": (props.title or "").strip(),
+                             "artist": (props.artist or "").strip(),
+                             "album": (props.album_title or "").strip(),
+                             "status": st,
+                             "current": s.source_app_user_model_id == cur_id}))
+        except Exception:
+            continue
+    if kind == "list":
+        return [info for _s, info in rows]
+    if kind == "pause_titles":
+        n = 0
+        for s, info in rows:
+            if info["status"] == "playing" and any(
+                    titles_match(info["title"], t) for t in (arg or ())):
+                if await s.try_pause_async():
+                    n += 1
+        return n
+    if kind == "play_title":
+        for s, info in rows:
+            if info["status"] == "paused" and titles_match(info["title"], arg):
+                return bool(await s.try_play_async())
+        return False
+    return None
+
+
+def _default_session_op(kind: str, arg=None):  # pragma: no cover - winrt-only
+    """Run one _session_op_async on a short-lived worker thread (the caller's
+    thread never touches WinRT). Refused by the hermetic guard."""
+    box: dict = {}
+
+    def _run():
+        loop = asyncio.new_event_loop()
+        try:
+            box["v"] = loop.run_until_complete(_session_op_async(kind, arg))
+        except Exception as e:  # noqa: BLE001
+            box["e"] = e
+        finally:
+            loop.close()
+
+    t = threading.Thread(target=_run, name="smtc-session-op", daemon=True)
+    t.start()
+    t.join(_TRANSPORT_TIMEOUT_S)
+    if "e" in box:
+        raise box["e"]
+    return box.get("v")
+
+
+def session_op(kind: str, arg=None, runner=None):
+    """One session read / op (see above). None when SMTC is unavailable or
+    the call failed. ``runner(kind, arg)`` is the test seam. Never
+    raises."""
+    global _last_read
+    if runner is None:
+        if not _winrt_available():
+            return None
+        runner = _default_session_op  # pragma: no cover - winrt-only
+    try:
+        out = runner(kind, arg)
+    except Exception as e:  # noqa: BLE001
+        print(f"  [smtc] session op {kind} failed: {type(e).__name__}: {e}",
+              flush=True)
+        return None
+    if kind != "list":
+        with _lock:
+            _last_read = 0.0
+    return out
+
+
+def pause_jarvis_media(extra_titles=(), runner=None) -> int:
+    """Pause the player JARVIS himself started last (the started titles,
+    the persisted last player and ``extra_titles``) before a new one starts
+    (2026-12-11, LIVE 119: a YouTube video JARVIS had opened kept playing
+    under every later song). Only a PLAYING session whose title matches is
+    touched - never one of his own. How many were paused. Never raises."""
+    try:
+        titles = list(recent_started_titles(LAST_PLAYER_MAX_AGE_S))
+        lp = last_player()
+        if lp.get("title"):
+            titles.append(lp["title"])
+        titles += [t for t in (extra_titles or ()) if t]
+        if not titles:
+            return 0
+        n = session_op("pause_titles", tuple(titles), runner=runner)
+        n = int(n or 0)
+        if n:
+            print(f"  [music] paused JARVIS's previous player ({n})",
+                  flush=True)
+        return n
+    except Exception:
+        return 0
+
+
+def confirm_playing(title_hint, before=(), runner=None, wait_s: float = 10.0,
+                    poll_s: float = 0.5, sleep=None) -> "dict | None":
+    """Wait (up to ``wait_s``) for the music JARVIS just opened to show up
+    as a media session and PLAY: a browser session whose title matches
+    ``title_hint``, or one that was not in ``before`` (the session list
+    taken before the open). A matching session that loaded paused gets ONE
+    TryPlay. The playing session's dict, or None. Never raises."""
+    if sleep is None:
+        sleep = time.sleep   # read at call time (tests patch time.sleep)
+    try:
+        seen = {(_fold(s.get("app")), _fold(s.get("title")))
+                for s in (before or ()) if isinstance(s, dict)}
+        waited, nudged = 0.0, False
+        while True:
+            rows = session_op("list", runner=runner) or []
+            cand = None
+            for s in rows:
+                if not isinstance(s, dict) or not _is_browser_app(s.get("app")):
+                    continue
+                if title_hint and titles_match(s.get("title"), title_hint):
+                    cand = s
+                    break
+                key = (_fold(s.get("app")), _fold(s.get("title")))
+                if s.get("title") and key not in seen and cand is None:
+                    cand = s
+            if cand is not None and cand.get("status") == "playing":
+                return dict(cand)
+            if cand is not None and cand.get("status") == "paused" and not nudged:
+                nudged = True
+                session_op("play_title", cand.get("title"), runner=runner)
+            if waited >= wait_s:
+                return None
+            sleep(poll_s)
+            waited += poll_s
+    except Exception:
+        return None

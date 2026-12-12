@@ -243,10 +243,31 @@ class PendingConfirmationLifetimeTests(MonolithGlobalsTestCase):
 # ════════════════════════════════════════════════════════════════════════════
 @requires_monolith
 class ShufflePlaylistEndToEndTests(MonolithGlobalsTestCase):
+    def test_phase_a_playlist_is_an_honest_line_never_a_song(self):
+        # v3.0.36 (LIVE 113/117): the signed-out web flow is out of the
+        # voice chain and a playlist is never downgraded to a song.
+        from tests._skill_harness import load_skill_isolated
+        bc = self.bc
+        mod, _acts = load_skill_isolated("itunes_library")
+        with mock.patch.object(mod.itunes_bridge, "get_client",
+                               return_value=(None, "iTunes is gone")), \
+                mock.patch.dict(sys.modules, {"__main__": bc}), \
+                mock.patch.object(bc, "_apple_music_play_playlist",
+                                  return_value="playing 'road trip'") as flow, \
+                mock.patch.object(bc, "_streaming_auto_play",
+                                  return_value="a random song") as song:
+            out = mod.play_playlist("shuffle road trip")
+        flow.assert_not_called()
+        song.assert_not_called()
+        self.assertIn("playlists aren't hooked up yet", out)
+
     def test_shuffle_playlist_fallback_reaches_library_playlists(self):
         from tests._skill_harness import load_skill_isolated
         bc = self.bc
         mod, _acts = load_skill_isolated("itunes_library")
+        p = mock.patch("core.config.MUSIC_PHASE_A_YOUTUBE", False, create=True)
+        p.start()
+        self.addCleanup(p.stop)
         with mock.patch.object(mod.itunes_bridge, "get_client",
                                return_value=(None, "iTunes is gone")), \
                 mock.patch.dict(sys.modules, {"__main__": bc}), \

@@ -131,12 +131,36 @@ class YoutubeSearchDirectActionTests(unittest.TestCase):
         # never posted (the v3.0.35 gate: the action reached a real Chrome
         # window through SetForegroundWindow).
         self.posted = []
+        # The media session (2026-12-11, v3.0.36) is faked too: JARVIS's
+        # previous player is paused through it and the new video noted.
+        self.events = []
         for name, kw in (("_jarvis_youtube_hwnds", {"return_value": {}}),
                          ("_post_wm_close",
-                          {"side_effect": lambda h: self.posted.append(h)})):
+                          {"side_effect": lambda h: self.posted.append(h)}),
+                         ("_pause_prior_media",
+                          {"side_effect": lambda: self.events.append("pause")
+                           or 0}),
+                         ("_media_sessions", {"return_value": []}),
+                         ("_note_started_video",
+                          {"side_effect": lambda b: self.events.append(
+                              "noted") or ""}),
+                         ("_note_opened_tab",
+                          {"side_effect": lambda u: self.events.append(
+                              ("tab", u))})):
             p = mock.patch.object(self.mod, name, **kw)
             p.start()
             self.addCleanup(p.stop)
+
+    def test_prior_media_paused_first_and_the_tab_recorded(self):
+        # LIVE 119 (two players at once) and LIVE 132 ("close the youtube
+        # tab" -> "no record").
+        with mock.patch.object(self.mod, "find_direct_url", return_value=_WATCH), \
+             mock.patch.object(self.mod.webbrowser, "open",
+                               side_effect=lambda u: self.events.append("open")), \
+             mock.patch.object(self.mod.time, "sleep"):
+            self.actions["youtube_search_direct"]("rick astley")
+        self.assertEqual(self.events,
+                         ["pause", "open", ("tab", _WATCH), "noted"])
 
     def test_nothing_on_record_closes_nothing(self):
         with mock.patch.object(self.mod, "find_direct_url", return_value=_WATCH), \

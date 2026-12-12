@@ -1367,6 +1367,8 @@ MUSIC_ACTION_NAMES = {
     "play_unheard", "play_vibe", "skip_track",
     # itunes_library actions also start playback
     "play_playlist", "shuffle_library",
+    # Music Phase A: a mood mix (core/actions._act_play_mood)
+    "play_mood",
 }
 # Window-title fragments (lowercase) likely to host an active music session
 # that swallows global media keys unless focused. Ordered by priority — first
@@ -1821,6 +1823,7 @@ from core import guest_mode as _guest_mode  # noqa: E402
 # 2026-10-02, all stdlib-only (CI-light tier).
 from core import streaming_search as _streaming_search  # noqa: E402
 from core import opened_ledger as _opened_ledger  # noqa: E402
+from core import hands_off as _hands_off  # noqa: E402
 from core import monitor_geometry as _monitor_geometry  # noqa: E402
 # Which windows a window command may touch: never JARVIS's own or the shell's
 # (2026-10-03, "close every window but X"), stdlib-only.
@@ -33928,7 +33931,14 @@ def _nudge_from_corner(pag) -> bool:
 
 def _ui_safe(pag, op, *args, **kwargs):
     """Run a pyautogui operation. On FailSafeException, nudge the mouse off
-    the corner and retry once; if it still trips, raise UIFailsafeError."""
+    the corner and retry once; if it still trips, raise UIFailsafeError.
+
+    Refused (UIFailsafeError) while the hands-off fence is up (Music Phase
+    A, core.hands_off): background work never drives the mouse / keys."""
+    if _hands_off.refused("ui_" + str(getattr(op, "__name__", "op"))):
+        raise UIFailsafeError(
+            "I left the mouse and keyboard alone, sir - that runs in the "
+            "background.")
     try:
         return op(*args, **kwargs)
     except Exception as e:
@@ -34234,11 +34244,17 @@ def _adopt_media_window(cfg: dict, service_key: str, before: set,
     hw = getattr(win, "_hWnd", None)
     if hw is not None:
         _JARVIS_MEDIA_WINDOW_HWND[service_key] = hw
-    try:
-        win.activate()
-        time.sleep(0.2)
-    except Exception:
-        pass
+    # Music never comes to the front (Music Phase A, 2026-12-11), and
+    # nothing does while the hands-off fence is up (core.hands_off).
+    if cfg.get("music"):
+        print(f"  [auto-play] {service_key} is music - not activating its "
+              f"window", flush=True)
+    elif not _hands_off.refused("_adopt_media_window activate"):
+        try:
+            win.activate()
+            time.sleep(0.2)
+        except Exception:
+            pass
     # Pull the window JARVIS JUST OPENED fully on-screen and maximize it
     # ("windowed full screen"). Chrome's `--new-window` restores to its
     # last remembered position, which on this rig's negative-origin
@@ -34421,7 +34437,11 @@ def _place_new_browser_window_async(before, monitor: str | None = None,
                                     activate: bool = True):
     """_place_new_browser_window on a daemon thread (the open-URL callers
     must not block the voice turn on a window that may never come); the
-    thread lives at most _NEW_WINDOW_PLACE_TIMEOUT_S. Returns the thread."""
+    thread lives at most _NEW_WINDOW_PLACE_TIMEOUT_S. Returns the thread
+    (None while the hands-off fence is up: nothing is placed)."""
+    if _hands_off.refused("_place_new_browser_window_async"):
+        return None
+
     def _run():
         try:
             _place_new_browser_window(before, monitor=monitor,
@@ -34434,7 +34454,7 @@ def _place_new_browser_window_async(before, monitor: str | None = None,
 
 
 def _open_url_in_browser(url: str, close_matching=None, close_hwnd=None,
-                         monitor: str | None = None) -> str:
+                         monitor: str | None = None, media: bool = False) -> str:
     """Open `url` in a REAL web browser, deliberately bypassing the default
     URL handler.
 
@@ -34469,7 +34489,9 @@ def _open_url_in_browser(url: str, close_matching=None, close_hwnd=None,
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
 
-    media_mode = bool(close_matching) or close_hwnd is not None
+    # ``media`` (Music Phase A): a dedicated new window, nothing closed and
+    # nothing placed / activated - the caller adopts it quietly.
+    media_mode = bool(close_matching) or close_hwnd is not None or bool(media)
     # Sampled BEFORE the launch (see _focus_steal_guard_active).
     _place_before = None
     _place_activate = True
@@ -34492,7 +34514,7 @@ def _open_url_in_browser(url: str, close_matching=None, close_hwnd=None,
                                             activate=_place_activate)
         except Exception:
             pass
-    if media_mode:
+    if media_mode and (close_matching or close_hwnd is not None):
         try:
             n = _close_browser_windows_matching(close_matching, only_hwnd=close_hwnd)
             if n:
@@ -36313,6 +36335,118 @@ def _streaming_music_resolved(cfg: dict, service_key: str,
         return yt_resolved
 
 
+# ── Music Phase A: the quiet player (2026-12-11) ───────────────────────────
+# LIVE 87/113/115/117/119/125: music took the screen, the mouse and the global
+# media key, played previews of the wrong track, stacked two players and hid
+# behind "Leave site?" dialogs. Music now: JARVIS's previous player is paused
+# through the media session (never a key) and its own window closed with
+# WM_CLOSE; the new song opens in a dedicated window that is never activated,
+# maximized or put in full screen; the media session (SMTC) confirms it
+# plays (one TryPlay if it loaded paused); then the window is minimized
+# without activation (MUSIC_MINIMIZE_AFTER_CONFIRM). All of it inside the
+# hands-off fence (core.hands_off). The result is a verbatim line; a failure
+# is TERMINAL.
+MUSIC_MINIMIZE_AFTER_CONFIRM = True
+# The media-key / browser services whose recorded windows are JARVIS's music.
+_MUSIC_SERVICE_KEYS = ("youtube_music", "youtube", "apple_music", "spotify")
+_SW_SHOWMINNOACTIVE = 7
+
+
+def _minimize_no_activate(hwnd) -> bool:
+    """Minimize ``hwnd`` without activating anything (SW_SHOWMINNOACTIVE).
+    The real-window boundary - tests patch it. Never raises."""
+    try:
+        import ctypes
+        return bool(ctypes.windll.user32.ShowWindow(
+            ctypes.c_void_p(int(hwnd)), _SW_SHOWMINNOACTIVE))
+    except Exception:
+        return False
+
+
+def _stop_jarvis_music_players() -> int:
+    """Pause JARVIS's previous player through the media session, then close
+    the music windows JARVIS himself opened (recorded handles only, WM_CLOSE
+    via pygetwindow's close - never focus, never Ctrl+W). Paused first, so a
+    page has nothing unsaved to ask "Leave site?" about (LIVE 115/122).
+    Returns how many windows were asked to close. Never raises."""
+    try:
+        from core.media_now_playing import pause_jarvis_media
+        pause_jarvis_media()
+    except Exception:
+        pass
+    n = 0
+    for key in _MUSIC_SERVICE_KEYS:
+        hw = _JARVIS_MEDIA_WINDOW_HWND.get(key)
+        if hw is None:
+            continue
+        try:
+            n += _close_browser_windows_matching(None, only_hwnd=hw)
+        except Exception:
+            pass
+        _JARVIS_MEDIA_WINDOW_HWND.pop(key, None)
+    return n
+
+
+def _music_quiet_play(cfg: dict, service_key: str, q: str, yt_resolved) -> str:
+    """Play a resolved song / mix on a music service (cfg["music"]) the
+    quiet way - see the section comment. Never raises."""
+    from core.failure_markers import TERMINAL_FAILURE_PREFIX as _TFP
+    from core import media_now_playing as _mnp
+    label = cfg.get("name") or service_key
+    if not yt_resolved or not yt_resolved.get("url"):
+        return _TFP + f"I couldn't find {q} on {label}, sir."
+    url = yt_resolved["url"]
+    want = (yt_resolved.get("title") or q).strip()
+    try:
+        with _hands_off.fence("music:" + service_key, max_s=60):
+            closed = _stop_jarvis_music_players()
+            if closed:
+                print(f"  [music] closed {closed} of JARVIS's previous "
+                      f"player window(s)", flush=True)
+            before_sessions = _mnp.session_op("list") or []
+            before = _window_handles_snapshot()
+            via = _open_url_in_browser(url, media=True)
+            print(f"  [music] opened {label} for {want!r} (via {via}), "
+                  f"unfocused", flush=True)
+            _mnp.note_started_media(want)
+            hw = None
+            terms = cfg.get("tab_match")
+            win = None
+            for _ in range(8):
+                time.sleep(0.5)
+                win = (_find_browser_window_matching(terms, exclude=before)
+                       if terms else None)
+                if win is not None:
+                    break
+            if win is not None:
+                hw = getattr(win, "_hWnd", None)
+                if hw is not None:
+                    _JARVIS_MEDIA_WINDOW_HWND[service_key] = hw
+                    _opened_ledger.note_opened(
+                        "play_streaming", url, hwnd=hw, kind="window",
+                        title=getattr(win, "title", "") or "")
+            sess = _mnp.confirm_playing(want, before=before_sessions)
+            if sess is None:
+                return (_TFP + f"I opened {want} on {label}, sir, but it "
+                        f"hasn't started playing - the page may need a click "
+                        f"from you.")
+            title = sess.get("title") or want
+            _mnp.note_started_media(title)
+            _mnp.note_last_player(title, app=sess.get("app") or "",
+                                  service=service_key)
+            if hw is not None and globals().get(
+                    "MUSIC_MINIMIZE_AFTER_CONFIRM", True):
+                if _minimize_no_activate(hw):
+                    print(f"  [music] minimized the {label} window without "
+                          f"activating it", flush=True)
+            t, a = _mnp.clean_now_playing(title, sess.get("artist") or "")
+            what = f"{t} by {a}" if a else t
+            return f"playing {what} on {label}, sir"
+    except Exception as e:
+        return (_TFP + f"I couldn't start {want} on {label}, sir "
+                f"({type(e).__name__}).")
+
+
 def _streaming_auto_play(service_key: str, query: str) -> str:
     """Open a streaming service's search page for `query`, activate the first
     result, then start playback. Services with `verify_play: True` confirm
@@ -36398,6 +36532,9 @@ def _streaming_auto_play(service_key: str, query: str) -> str:
                   f"{(yt_resolved.get('title') or yt_resolved['video_id'])[:70]}",
                   flush=True)
             yt_resolved = _streaming_music_resolved(cfg, service_key, yt_resolved)
+    if cfg.get("music") and cfg.get("resolve_youtube"):
+        # Music Phase A: no vision, no clicks, no keys, no focus.
+        return _music_quiet_play(cfg, service_key, q, yt_resolved)
     if resolved:
         url = resolved["url"]
         q = (f"{resolved['name']} by {resolved['artist']}"
@@ -36670,6 +36807,8 @@ def _streaming_go_fullscreen(cfg: dict, service_label: str) -> None:
     fall back to the pre-existing behaviour of pressing on the current
     foreground, which for the streaming flow is the just-activated player."""
     if not _streaming_auto_fullscreen_enabled():
+        return
+    if _hands_off.refused("_streaming_go_fullscreen"):
         return
     # Music never goes fullscreen (2026-12-11, live 14:05: F was pressed on
     # a song): YouTube Music, and a music video played on plain YouTube
@@ -38204,6 +38343,8 @@ def _focus_music_window() -> str | None:
     found or focusing failed. Callers should sleep briefly (~120ms) after a
     successful focus so the foreground change settles before sending input.
     """
+    if _hands_off.refused("_focus_music_window"):
+        return None
     target = _find_music_window()
     if target is None:
         return None
@@ -38248,6 +38389,8 @@ def _focus_window_hwnd(hwnd) -> bool:
     pygetwindow's activate() to match _focus_music_window, tolerating the
     benign 'operation completed successfully' pseudo-error Win32 sometimes
     surfaces from SetForegroundWindow."""
+    if _hands_off.refused("_focus_window_hwnd"):
+        return False
     try:
         h = int(hwnd)
     except (TypeError, ValueError):
@@ -38337,6 +38480,8 @@ def _ensure_window_visible_maximized(hwnd, settle: float = 0.0, *,
     error is a silent no-op that returns False. NEVER raises — a placement
     hiccup must not abort the media flow that opened the window.
     """
+    if _hands_off.refused("_ensure_window_visible_maximized"):
+        return False
     try:
         h = int(hwnd)
     except (TypeError, ValueError):
@@ -39291,6 +39436,11 @@ def _media_session_present():
 
 
 def _media_key_with_focus(vk: str, vision_hint: str, label: str) -> str:
+    # Never a global key / vision click from background music work (Music
+    # Phase A, core.hands_off; LIVE 125 pressed the GLOBAL play key).
+    if _hands_off.refused("_media_key_with_focus"):
+        return ("couldn't press the media key: I'm keeping hands off the "
+                "keyboard and mouse for background music")
     pag = _get_pyautogui()
     if not pag:
         return "pyautogui unavailable"
@@ -40012,6 +40162,7 @@ ACTIONS = {
     "close_last_opened": _act_close_last_opened,
     # iTunes music playback
     "play_music":      _act_play_music,
+    "play_mood":       _act_play_mood,    # Music Phase A: a mood = a mix
     "pause_music":     _act_pause_music,
     "resume_music":    _act_resume_music,
     "next_song":       _act_next_song,
@@ -45241,7 +45392,10 @@ INFORMATIVE_ACTIONS = {
     "where_is_user", "see_user", "which_monitor", "list_windows", "now_playing",
     # Music actions: results contain "playing X by Y" or failure info that JARVIS
     # should report back to the user.
-    "play_music", "pause_music", "resume_music", "next_song", "previous_song",
+    # play_music left this set (Music Phase A, 2026-12-11): its result is
+    # spoken verbatim (SPEAK_RESULT_VERBATIM_ACTIONS) with no follow-up
+    # round, and its failures are TERMINAL lines.
+    "pause_music", "resume_music", "next_song", "previous_song",
     # music_status reports installed/running/now-playing the user asked about.
     "music_status",
     # Task queue: show_tasks returns the list contents to read back
@@ -45691,6 +45845,9 @@ SPEAK_RESULT_VERBATIM_ACTIONS: set[str] = {
     #   media fallbacks — one-line "playing X" / "opened …" confirmations.
     "play_unheard", "play_vibe", "skip_track",                 # apple_music_intel.py
     "play_playlist", "shuffle_library",                        # itunes_library.py
+    # Music Phase A (2026-12-11): the play result is the answer, spoken
+    # word for word, never re-worded by a follow-up round.
+    "play_music", "play_mood",                                 # core/actions.py
     "keep_music_open", "stop_keeping_music_open",              # itunes_library.py
     "youtube_search_direct", "youtube_direct", "yt_direct",    # youtube_search.py
     # ── 2026-07-21 audit: holographic_overlay package status read-outs ───────
@@ -45745,10 +45902,21 @@ LONG_RUNNING_ACTIONS: set[str] = {
     "apple_music", "netflix", "prime_video",
     "disney_plus", "hulu", "max",
     "spotify", "youtube_play", "youtube_music",
+    # Music Phase A (2026-12-11, LIVE 89/114/117: 37-44 s of silence): every
+    # play_* action speaks a short "music" line early (_MID_TASK_DELAY_S).
+    "play_music", "play_playlist", "shuffle_library", "play_vibe",
+    "play_mood",
     # Upgrade pipeline / overnight ideas — spawn a console subprocess; the
     # _act_ wrappers themselves return fast, but they're listed for spec
     # completeness so a future synchronous variant inherits the wrapper.
     "upgrade", "start_overnight_upgrade",
+}
+
+# Per-action mid-task delay (seconds) where the default MID_TASK_STATUS_DELAY
+# is too long to sit in silence: music speaks at 2.5 s (Music Phase A).
+_MID_TASK_DELAY_S: dict[str, float] = {
+    n: 2.5 for n in ("play_music", "play_playlist", "shuffle_library",
+                     "play_vibe", "play_mood")
 }
 
 # Actions that schedule os._exit(0) on a short background timer. The
@@ -45806,6 +45974,11 @@ _MID_TASK_STATUS_LINES: dict[str, tuple[str, ...]] = {
         "Apologies for the delay — {service} is being uncooperative.",
         "Wrangling {service} now, sir.",
     ),
+    "music": (
+        "Getting the music going, sir.",
+        "Lining that up, sir.",
+        "One moment, sir, the music's on its way.",
+    ),
     "upgrade": (
         "The upgrade pipeline is grinding away, sir — give it a moment.",
         "Still handing things off to Claude Code, sir.",
@@ -45834,6 +46007,11 @@ _MID_TASK_STATUS_BUCKET: dict[str, str] = {
     "spotify":         "streaming",
     "youtube_play":    "streaming",
     "youtube_music":   "streaming",
+    "play_music":      "music",
+    "play_playlist":   "music",
+    "shuffle_library": "music",
+    "play_vibe":       "music",
+    "play_mood":       "music",
     "upgrade":         "upgrade",
     "start_overnight_upgrade": "overnight",
 }
@@ -47657,6 +47835,34 @@ def _media_toggle_done(name, result) -> bool:
         if _action_result_failed(result, name):
             return False
         return _MEDIA_TOGGLE_DONE_RE.fullmatch(result.strip()) is not None
+    except Exception:
+        return False
+
+
+# 2026-12-11 (LIVE 96): "pause it" with everything paused - pause_music said
+# "<app> is already paused", the follow-up round fired resume_music and
+# STARTED the music. An "already" result for the op he asked for is the
+# answer: spoken as-is (the reply's own prose may claim a change that never
+# happened, so it is replaced), with no follow-up round.
+_MEDIA_TOGGLE_ALREADY_RE = {
+    "pause_music": re.compile(r"\S.*\s+is\s+already\s+paused,\s+sir\.?",
+                              re.I | re.S),
+    "resume_music": re.compile(r"\S.*\s+is\s+already\s+playing,\s+sir\.?",
+                               re.I | re.S),
+}
+
+
+def _media_toggle_already(name, result) -> bool:
+    """True when ``name`` is pause_music / resume_music and ``result`` says
+    the request was ALREADY true ("Chrome is already paused, sir") and
+    MEDIA_TOGGLE_NO_FOLLOWUP is on. Never raises (False)."""
+    try:
+        if not globals().get("MEDIA_TOGGLE_NO_FOLLOWUP", True):
+            return False
+        rx = _MEDIA_TOGGLE_ALREADY_RE.get(str(name or "").strip().lower())
+        if rx is None or not isinstance(result, str) or len(result) > 160:
+            return False
+        return rx.fullmatch(result.strip()) is not None
     except Exception:
         return False
 
@@ -49789,7 +49995,7 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
                 and name not in _FIRE_AND_EXIT_ACTIONS):
             try:
                 _mid_task_timer = threading.Timer(
-                    MID_TASK_STATUS_DELAY,
+                    _MID_TASK_DELAY_S.get(name, MID_TASK_STATUS_DELAY),
                     _emit_mid_task_status,
                     args=(name, arg, _mid_task_fired),
                 )
@@ -49815,6 +50021,11 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
                 _is_info = False
                 _toggle_lines.append(res)
                 print(f"  [media-toggle] {name} worked - no follow-up round")
+            elif _is_info and _media_toggle_already(name, res):
+                _is_info = False
+                _toggle_already.append(res)
+                print(f"  [media-toggle] {name}: already so - spoken as-is, "
+                      f"no follow-up round")
             results.append((name, res, _is_info))
             print(f"  [action] {name}: {res[:120]}{'…' if len(res) > 120 else ''}")
             # Turn grounding ledger: lets a later follow-up round that reads
@@ -49898,6 +50109,8 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
     # Media toggles that worked (MEDIA_TOGGLE_NO_FOLLOWUP): their result line
     # is spoken when the reply has no prose of its own.
     _toggle_lines: list[str] = []
+    # "already paused / playing" results: spoken as-is, prose replaced.
+    _toggle_already: list[str] = []
 
     def _runner_holding(match):
         n0 = len(results)
@@ -49926,6 +50139,11 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
             and not re.search(r"\w", _answer_first_audible_lead(cleaned))):
         _tags = _LEADING_BRACKET_TAGS_RE.match(cleaned or "")
         _line = _media_toggle_line(_toggle_lines[0])
+        if _line:
+            cleaned = ((_tags.group(0).strip() + " ") if _tags else "") + _line
+    if _toggle_already:
+        _tags = _LEADING_BRACKET_TAGS_RE.match(cleaned or "")
+        _line = _media_toggle_line(_toggle_already[0])
         if _line:
             cleaned = ((_tags.group(0).strip() + " ") if _tags else "") + _line
     if _head_mode != "off":

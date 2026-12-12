@@ -863,25 +863,26 @@ def _act_skip_track(_: str = "") -> str:
         _append_jsonl(_HISTORY_FILE, entry)
         _append_jsonl(_SKIPS_FILE, entry)
 
-    # Issue the actual skip — try iTunes COM first, fall back to media key.
+    # Issue the actual skip through next_song: the media-session (SMTC)
+    # transport, which picks the music session and verifies the skip
+    # (Music Phase A step 7). Never the global media key - it toggles
+    # whatever Windows calls current (2026-12-11).
     bc = _bobert()
-    skipped_via = None
-    if bc is not None and hasattr(bc, "_act_next_song") and (cur or {}).get("source") == "itunes":
+    skip_line = ""
+    nxt = getattr(bc, "_act_next_song", None) if bc is not None else None
+    if nxt is not None:
         try:
-            bc._act_next_song("")
-            skipped_via = "iTunes"
-        except Exception:
-            pass
-    if skipped_via is None and bc is not None and hasattr(bc, "_act_media_next"):
-        try:
-            bc._act_media_next("")
-            skipped_via = "media key"
-        except Exception:
-            pass
+            skip_line = str(nxt("") or "")
+        except Exception as e:
+            skip_line = f"the skip itself failed ({type(e).__name__})"
 
     track_note = f"'{title}' by {artist}" if (artist and title) else "the current track"
-    where = f" (via {skipped_via})" if skipped_via else ""
-    return f"Noted, sir — I'll set {track_note} aside for the rest of the session{where}."
+    if skip_line.startswith("failed (final): "):
+        skip_line = skip_line[len("failed (final): "):]
+    tail = f" {skip_line[:1].upper()}{skip_line[1:]}" if skip_line else ""
+    if tail and not tail.endswith((".", "!", "?")):
+        tail += "."
+    return f"Noted, sir — I'll set {track_note} aside for the rest of the session.{tail}"
 
 
 def _act_music_history(_: str = "") -> str:

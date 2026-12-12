@@ -73,18 +73,44 @@ class MediaToggleNoFollowupTests(_LaneEBase):
         self.followup.assert_not_called()
         self.assertEqual(self.spoken, ["Paused Chrome, sir."])
 
-    def test_already_paused_still_goes_back_to_the_model(self):
-        # v3.0.10 review: a no-op is not a success - the reply's prose may
-        # claim a change that never happened, so the old hold and round run.
+    def test_already_paused_is_spoken_as_is_with_no_second_round(self):
+        # 2026-12-11 (LIVE 96): the follow-up round for "already paused"
+        # fired resume_music and STARTED the music. The "already" line for
+        # the op he asked for is the answer: spoken as-is, the reply's prose
+        # (which may claim a change that never happened) replaced, and no
+        # follow-up round. (v3.0.10 sent it back to the model.)
         self.bc.ACTIONS["pause_music"] = (
             lambda a="": "Chrome is already paused, sir")
-        self.followup.side_effect = ["Chrome was already paused, sir.", ""]
+        resumed = []
+        self.bc.ACTIONS["resume_music"] = (
+            lambda a="": resumed.append(a) or "resumed Chrome, sir")
         printed = self._run_turn(
             "Right away, sir. [ACTION: pause_music] I've paused the movie, "
             "sir.", "pause it")
-        self.followup.assert_called()
+        self.followup.assert_not_called()
+        self.assertEqual(resumed, [])
         self.assertNotIn("I've paused the movie", " ".join(self.spoken))
-        self.assertNotIn("[media-toggle]", printed)
+        self.assertIn("Chrome is already paused, sir.", " ".join(self.spoken))
+        self.assertIn("already so - spoken as-is", printed)
+
+    def test_already_playing_on_resume_is_spoken_as_is(self):
+        self.bc.ACTIONS["resume_music"] = (
+            lambda a="": "Chrome is already playing, sir")
+        self._run_turn("[ACTION: resume_music]", "resume it")
+        self.followup.assert_not_called()
+        self.assertEqual(self.spoken, ["Chrome is already playing, sir."])
+
+    def test_already_helper_reads_only_the_op_asked_for(self):
+        already = self.bc._media_toggle_already
+        self.assertTrue(already("pause_music", "Chrome is already paused, sir"))
+        self.assertTrue(already("resume_music",
+                                "Chrome is already playing, sir"))
+        self.assertFalse(already("pause_music",
+                                 "Chrome is already playing, sir"))
+        self.assertFalse(already("resume_music",
+                                 "Chrome is already paused, sir"))
+        self.assertFalse(already("next_song", "Chrome is already paused, sir"))
+        self.assertFalse(already("pause_music", None))
 
     def test_a_tag_only_reply_speaks_the_result_line(self):
         # v3.0.10 review: "[intent:confirmation] [ACTION: pause_music]"

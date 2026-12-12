@@ -286,7 +286,9 @@ class VerbatimResultSpokenTests(MonolithGlobalsTestCase):
         # previously (wrongly) listed here and thereby made SILENT — it has no
         # side effect; its result IS the answer, so it moved to the verbatim set
         # (see test_readout_family_in_verbatim_set).
-        for name in ("play_music", "volume_up", "set_timer", "launch_app",
+        # play_music left this list (Music Phase A, 2026-12-11): its result
+        # IS the answer now, spoken word for word with no follow-up round.
+        for name in ("volume_up", "set_timer", "launch_app",
                      "pause_music", "next_song"):
             self.assertNotIn(name, self.bc.SPEAK_RESULT_VERBATIM_ACTIONS)
 
@@ -329,7 +331,7 @@ class VerbatimResultSpokenTests(MonolithGlobalsTestCase):
         with mock.patch.object(bc, "_speak",
                                side_effect=lambda t, *a, **k: spoken.append(t)):
             handled = bc._speak_verbatim_results(
-                [("play_music", "playing Take Five by Dave Brubeck", True)])
+                [("launch_app", "launched Notepad", True)])
         self.assertEqual(spoken, [])
         self.assertEqual(handled, set())
 
@@ -383,13 +385,16 @@ class VerbatimResultSpokenTests(MonolithGlobalsTestCase):
                          f"inlined answer double-spoken: {spoken}")
 
     def test_dispatch_side_effect_result_not_verbatim_spoken(self):
-        # play_music is in INFORMATIVE_ACTIONS but NOT the verbatim set — its
-        # result must not be read aloud as a second confirmation.
+        # pause_music is in INFORMATIVE_ACTIONS but NOT the verbatim set —
+        # its result must not be read aloud as a second confirmation.
+        # (play_music moved to the verbatim set in Music Phase A: its
+        # verified result is the answer - tests/monolith/
+        # test_monolith_music_phase_a.py.)
         spoken = self._dispatch_capture(
-            "Playing your jazz playlist, sir. [ACTION: play_music, jazz]",
-            {"play_music": lambda a="": "playing Take Five by Dave Brubeck"})
+            "Paused it, sir. [ACTION: launch_app, notepad]",
+            {"launch_app": lambda a="": "launched Notepad Take Five"})
         self.assertFalse(any("Take Five" in s for s in spoken),
-                         f"side-effect music result was verbatim-spoken: {spoken}")
+                         f"side-effect result was verbatim-spoken: {spoken}")
 
 
 @requires_monolith
