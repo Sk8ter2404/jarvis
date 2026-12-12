@@ -5332,8 +5332,9 @@ def _apply_user_settings() -> None:
             # other / mismatched types: keep the default rather than risk a bad value
         except Exception:
             continue
-    _normalize_cameras_setting()
+    # The camera normalization stays LAST (tests/test_camera_entries_v3029).
     _normalize_music_default_service()
+    _normalize_cameras_setting()
 
 
 def _normalize_music_default_service() -> None:

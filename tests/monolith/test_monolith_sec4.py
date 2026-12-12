@@ -3284,8 +3284,12 @@ class AppleMusicPlaylistSidebarTests(MonolithGlobalsTestCase):
         # Same real-world boundaries as StreamingAutoPlayBranchTests: a REAL
         # browser launch (webbrowser.get(), which these tests' webbrowser.open
         # patch never covered) and a real window lookup by title.
+        # And JARVIS's own player (2026-12-12): the Apple path pauses and
+        # closes JARVIS's quiet YouTube Music player first, a real media-
+        # session call (the hermetic guard's catch).
         for name, value in (("_open_url_in_browser", "chrome"),
-                            ("_find_browser_window_matching", None)):
+                            ("_find_browser_window_matching", None),
+                            ("_stop_jarvis_music_players", 0)):
             patcher = mock.patch.object(self.bc, name, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -4019,6 +4023,12 @@ class AppleMusicAutoPlayNoVisionTests(MonolithGlobalsTestCase):
             patcher = mock.patch.object(self.bc, name, return_value=None)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # The Apple path pauses and closes JARVIS's quiet YouTube Music
+        # player first (2026-12-12), a real media-session call.
+        patcher = mock.patch.object(self.bc, "_stop_jarvis_music_players",
+                                    return_value=0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_plays_without_vision_via_title(self):
         bc = self.bc
