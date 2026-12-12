@@ -121,6 +121,34 @@ class QuietPlayerTests(MonolithGlobalsTestCase):
         self.assertEqual(seen, ["music:youtube_music"])
         self.assertEqual(hands_off.active(), "")
 
+    def test_a_plain_youtube_music_video_is_not_the_quiet_player(self):
+        # Verifier 2026-12-11: "play the X music video on youtube" - a plain
+        # YouTube result titled "(Official Video)" sets cfg["music"] (no full
+        # screen, no maximize) but is a video he asked to WATCH. It must not
+        # go to the quiet player, which minimizes the window and closes his
+        # other JARVIS players.
+        bc = self.bc
+
+        class _Stop(Exception):
+            pass
+        self.p(bc, "_youtube_resolve_video", return_value={
+            "url": "https://www.youtube.com/watch?v=abcdefghijk",
+            "video_id": "abcdefghijk",
+            "title": "Example Band - Example Song (Official Video)"})
+        quiet = self.p(bc, "_music_quiet_play", return_value="quiet")
+        self.p(bc, "_foreground_now", return_value=None)
+        self.opened.side_effect = _Stop
+        with self.assertRaises(_Stop):
+            bc._streaming_auto_play("youtube", "example song music video")
+        quiet.assert_not_called()
+        self.minimize.assert_not_called()
+        self.assertFalse([k for k, _ in self.ops if k == "pause_titles"])
+
+    def test_youtube_music_is_the_quiet_player(self):
+        quiet = self.p(self.bc, "_music_quiet_play", return_value="quiet")
+        self.assertEqual(self.play(), "quiet")
+        quiet.assert_called_once()
+
 
 @requires_monolith
 class HandsOffWiringTests(MonolithGlobalsTestCase):

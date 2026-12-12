@@ -170,15 +170,17 @@ class YoutubeSearchDirectActionTests(unittest.TestCase):
         self.assertEqual(self.posted, [])
 
     def test_the_old_window_is_closed_before_the_new_video_opens(self):
-        order = []
+        # Paused first, then WM_CLOSE (no "Leave site?"), then the open.
         with mock.patch.object(self.mod, "_close_prior_youtube_windows",
-                               side_effect=lambda: order.append("close")), \
+                               side_effect=lambda: self.events.append(
+                                   "close")), \
              mock.patch.object(self.mod, "find_direct_url", return_value=_WATCH), \
              mock.patch.object(self.mod.webbrowser, "open",
-                               side_effect=lambda u: order.append("open")), \
+                               side_effect=lambda u: self.events.append(
+                                   "open")), \
              mock.patch.object(self.mod.time, "sleep"):
             self.actions["youtube_search_direct"]("rick astley")
-        self.assertEqual(order, ["close", "open"])
+        self.assertEqual(self.events[:3], ["pause", "close", "open"])
 
     def test_no_query(self):
         self.assertIn("no query", self.actions["youtube_search_direct"]("").lower())

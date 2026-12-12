@@ -2164,6 +2164,19 @@ def _smtc_transport_reply(op: str) -> "str | None":
     if outcome == "no_next":
         return _terminal(f"That's a live stream in {app}, sir, there's no "
                          f"{'next' if op == 'next' else 'previous'} track.")
+    if outcome == "restarted":
+        # A verified restart (the timeline went back to the start), never
+        # "went back to" the same title as if the track changed.
+        try:
+            from core.media_now_playing import (last_transport_title,
+                                                clean_now_playing)
+            from core.media_now_playing import _last_transport as _lt
+            raw = last_transport_title()
+            t, a = clean_now_playing(raw, _lt.get("artist") or "")
+            now = (f"{t} by {a}" if a else t) or "the track"
+        except Exception:
+            now = "the track"
+        return f"started {now} over in {app}, sir"
     if outcome == "done" and op in ("next", "prev"):
         try:
             from core.media_now_playing import (last_transport_title,
@@ -5923,11 +5936,26 @@ def _music_request(arg: str) -> str:
             intent = turn       # "play some lofi" whatever the brain passed
     if intent is None:
         intent = _mi.MusicIntent("song", value)
-    if not field and re.search(r"(?i)\bplay\s*list$", value):
-        # play_playlist hands "<name> playlist" here: a playlist is never
-        # downgraded to a song or a mix (LIVE 113/117).
-        name = re.sub(r"(?i)^(?:my|the)\s+|\s*\bplay\s*list$", "", value)
-        intent = _mi.MusicIntent("my_playlist", name.strip() or value)
+    playlist_tail = bool(not field
+                         and re.search(r"(?i)\bplay\s*list$", value))
+    bare = re.sub(r"(?i)^(?:my|the)\s+|\s*\bplay\s*list$", "",
+                  value).strip()
+    if (turn is not None and turn.kind == "artist"
+            and _mi.same_name(bare, turn.query)):
+        # His words this turn are the request: "play some skrillex on
+        # shuffle" is an artist mix, whether the brain passed "skrillex"
+        # (play_music) or play_playlist turned it into "skrillex playlist"
+        # (LIVE 113).
+        intent = turn
+    elif playlist_tail and (not said or _mi.says_playlist(said)):
+        # play_playlist hands "<name> playlist" here: a playlist he asked
+        # for is never downgraded to a song or a mix (LIVE 113/117).
+        intent = _mi.MusicIntent("my_playlist", bare or value)
+    elif playlist_tail:
+        # The "playlist" is play_playlist's, not his (he never said it):
+        # the name is music - an artist mix, as "shuffle <name>" means.
+        intent = _mi.MusicIntent("artist", bare or value, artist=bare or value,
+                                 shuffle=True)
     if intent.kind == "my_playlist":
         return _terminal(_PLAYLIST_NOT_HOOKED.format(
             name=f"your {intent.query} playlist"))

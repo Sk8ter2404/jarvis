@@ -36519,6 +36519,13 @@ def _streaming_auto_play(service_key: str, query: str) -> str:
     # song row's "..." menu, never playing — confirmed live 2026-06-04), but a
     # track detail page has the single large Play button play_button targets.
     # Fall back to the search page if resolution fails.
+    # The quiet music player is for a MUSIC SERVICE (its template says
+    # "music": True - YouTube Music). Read it before resolution: a plain
+    # YouTube result whose title looks like a music video also sets
+    # cfg["music"] (no full screen, no maximize), but that is a video he
+    # asked to watch - it must not be minimized or swap his other players
+    # out (verifier, 2026-12-11).
+    quiet_music_service = bool(cfg.get("music"))
     resolved = _apple_music_resolve_track(q) if cfg.get("resolve_itunes") else None
     yt_resolved = None
     if not resolved and cfg.get("resolve_youtube"):
@@ -36532,7 +36539,7 @@ def _streaming_auto_play(service_key: str, query: str) -> str:
                   f"{(yt_resolved.get('title') or yt_resolved['video_id'])[:70]}",
                   flush=True)
             yt_resolved = _streaming_music_resolved(cfg, service_key, yt_resolved)
-    if cfg.get("music") and cfg.get("resolve_youtube"):
+    if quiet_music_service and cfg.get("resolve_youtube"):
         # Music Phase A: no vision, no clicks, no keys, no focus.
         return _music_quiet_play(cfg, service_key, q, yt_resolved)
     if resolved:

@@ -368,11 +368,13 @@ def youtube_search_direct(query: str) -> str:
     if not query:
         return "no query given, sir"
 
-    # Don't play over the last video: close the YouTube window JARVIS himself
-    # opened for it (by its recorded handle, never by title, never with focus
-    # or keys) before opening this one.
-    _close_prior_youtube_windows()
+    # Don't play over the last video: pause JARVIS's previous player through
+    # the media session FIRST (a paused page has nothing to ask "Leave
+    # site?" about), then close the YouTube window JARVIS himself opened for
+    # it (by its recorded handle, never by title, never with focus or keys)
+    # before opening this one.
     _pause_prior_media()
+    _close_prior_youtube_windows()
 
     cmd = _probe_ytdlp()
     if not cmd:

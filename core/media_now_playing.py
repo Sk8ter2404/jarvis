@@ -543,6 +543,36 @@ def transport_effect(op: str, before: dict, after: dict) -> str:
         return "stuck"
 
 
+def _position_s(state) -> "float | None":
+    try:
+        v = (state or {}).get("position")
+        return None if v is None else float(v)
+    except Exception:
+        return None
+
+
+def settle_transport(op: str, before: dict, after: dict, verdict: str) -> str:
+    """The final outcome once polling stopped on ``verdict``
+    (transport_effect's last answer). A "previous" whose title never changed
+    is "restarted" ONLY when the session's timeline shows the track went back
+    to its start (position before / after, seconds) - otherwise "stuck",
+    never "done" on faith (verifier 2026-12-11: a playing session whose
+    title never changed was read back as "went back to <same title>").
+    Pure; never raises ("stuck" on garbage)."""
+    try:
+        if verdict == "done":
+            return "done"
+        if op == "prev":
+            b_pos, a_pos = _position_s(before), _position_s(after)
+            if (b_pos is not None and a_pos is not None
+                    and str((after or {}).get("status") or "") == "playing"
+                    and a_pos + 1.0 < b_pos and a_pos <= 5.0):
+                return "restarted"
+        return "stuck"
+    except Exception:
+        return "stuck"
+
+
 _last_transport: dict = {"title": "", "artist": "", "op": ""}
 
 
@@ -612,7 +642,16 @@ async def _transport_async(op: str, web_player_titles,
             title, artist = (p.title or "").strip(), (p.artist or "").strip()
         except Exception:
             pass
-        return {"status": st, "title": title, "artist": artist}
+        pos = None
+        try:
+            tl = sess.get_timeline_properties()
+            pv = tl.position
+            pos = (pv.total_seconds() if hasattr(pv, "total_seconds")
+                   else float(getattr(pv, "duration", pv)) / 1e7)
+        except Exception:
+            pos = None
+        return {"status": st, "title": title, "artist": artist,
+                "position": pos}
 
     before = await _read_state()
     call = {"pause": sess.try_pause_async, "play": sess.try_play_async,
@@ -630,11 +669,10 @@ async def _transport_async(op: str, web_player_titles,
             break
         await asyncio.sleep(_VERIFY_POLL_S)
         waited += _VERIFY_POLL_S
-    if verdict != "done" and op == "prev" and last.get("status") == "playing":
-        verdict = "done"
-    if verdict != "done":
+    verdict = settle_transport(op, before, last, verdict)
+    if verdict == "stuck":
         return "stuck", app
-    return "done", app, (last.get("title") or ""), (last.get("artist") or "")
+    return verdict, app, (last.get("title") or ""), (last.get("artist") or "")
 
 
 def _default_transport(op: str, web_player_titles=(),
@@ -670,8 +708,10 @@ def _default_transport(op: str, web_player_titles=(),
 
 # "stuck": the session accepted the call but its state never changed (LIVE
 # 123). "no_next": next / previous are disabled (a live stream).
+# "restarted": a previous that started the same track over, proved by the
+# session's timeline (settle_transport).
 _TRANSPORT_OUTCOMES = ("done", "already", "none", "failed", "not_music",
-                       "stuck", "no_next")
+                       "stuck", "no_next", "restarted")
 
 
 def transport(op: str, web_player_titles=(),
@@ -709,7 +749,7 @@ def transport(op: str, web_player_titles=(),
             or res[0] not in _TRANSPORT_OUTCOMES):
         return ("failed", None)
     _last_transport.update(op=op, title="", artist="")
-    if len(res) > 2 and res[0] == "done":
+    if len(res) > 2 and res[0] in ("done", "restarted"):
         _last_transport.update(title=str(res[2] or ""),
                                artist=str(res[3] or "") if len(res) > 3 else "")
     with _lock:  # the cached now-playing snapshot is stale after a transport

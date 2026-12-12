@@ -148,7 +148,9 @@ def parse(text, *, have_play_verb: Optional[bool] = None) -> Optional[MusicInten
             body = body[verb.end():]
         elif have_play_verb:
             return None
-        shuffle = bool(_SHUFFLE_RE.search(body))
+        # "shuffle skrillex": the verb itself asks for shuffle.
+        shuffle = bool(_SHUFFLE_RE.search(body)) or bool(
+            verb and verb.group(0).lower().startswith("shuffle"))
         body = _SHUFFLE_RE.sub(" ", body)
         for _ in range(3):
             body = _TAIL_RE.sub("", " ".join(body.split())).strip(" ,.")
@@ -192,9 +194,40 @@ def parse(text, *, have_play_verb: Optional[bool] = None) -> Optional[MusicInten
             # "some skrillex": an artist (a mix of theirs), never a playlist.
             q = _clean(s.group("q"))
             return MusicIntent("artist", q, artist=q, shuffle=shuffle)
+        if shuffle:
+            # "shuffle skrillex" / "play skrillex on shuffle": you shuffle an
+            # artist or a collection, not one song - a mix of theirs
+            # (LIVE 113).
+            q = _clean(body)
+            return MusicIntent("artist", q, artist=q, shuffle=True)
         return MusicIntent("song", _clean(body), shuffle=shuffle)
     except Exception:
         return None
+
+
+_PLAYLIST_WORD_RE = re.compile(r"\b(?:play\s*list|playlists?)\b", re.I)
+
+
+def says_playlist(text) -> bool:
+    """True when ``text`` (his words) names a playlist. Never raises."""
+    try:
+        return bool(_PLAYLIST_WORD_RE.search(str(text or "")))
+    except Exception:
+        return False
+
+
+def same_name(a, b) -> bool:
+    """True when two names are the same request ("Skrillex" / "skrillex",
+    "the weeknd" / "weeknd"). Never raises."""
+    try:
+        def norm(x):
+            t = _clean(x).lower()
+            t = re.sub(r"^(?:the|some|my)\s+", "", t)
+            return re.sub(r"[^a-z0-9]+", "", t)
+        na, nb = norm(a), norm(b)
+        return bool(na) and na == nb
+    except Exception:
+        return False
 
 
 def play_query(intent: Optional[MusicIntent]) -> str:

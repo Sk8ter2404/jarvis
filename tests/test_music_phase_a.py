@@ -96,6 +96,22 @@ class MusicIntentTests(unittest.TestCase):
         self.assertIsNone(mi.parse("watch the next episode"))
         self.assertIsNone(mi.parse(""))
 
+    def test_shuffle_a_name_is_an_artist_mix(self):
+        # LIVE 113: "shuffle skrillex" is the artist, never one song.
+        it = mi.parse("shuffle skrillex")
+        self.assertEqual((it.kind, it.query, it.shuffle),
+                         ("artist", "skrillex", True))
+        self.assertEqual(self.kind("shuffle my music"),
+                         ("library_shuffle", ""))
+        self.assertEqual(self.kind("shuffle my road trip playlist"),
+                         ("my_playlist", "road trip"))
+        self.assertTrue(mi.says_playlist("start up my gym playlist"))
+        self.assertFalse(mi.says_playlist("play some skrillex on shuffle"))
+        self.assertTrue(mi.same_name("Skrillex", "skrillex"))
+        self.assertTrue(mi.same_name("The Weeknd", "weeknd"))
+        self.assertFalse(mi.same_name("skrillex", "deadmau5"))
+        self.assertFalse(mi.same_name("", ""))
+
     def test_like_and_similar(self):
         # LIVE 111 / 112.
         self.assertEqual(mi.parse("like this song").kind, "like")
@@ -122,6 +138,24 @@ class HandsOffTests(unittest.TestCase):
             with self.assertRaises(hands_off.HandsOffRefused):
                 _quiet(hands_off.refused, "ui_click")
         self.assertEqual(hands_off.active(), "")
+
+    def test_another_thread_is_not_fenced(self):
+        # Verifier 2026-12-11: a process-wide fence refused a UI action the
+        # owner asked for on another thread while music started.
+        import threading
+        seen = {}
+
+        def other():
+            seen["active"] = hands_off.active()
+            seen["refused"] = hands_off.refused("ui_click")
+        with hands_off.fence("music:test"):
+            t = threading.Thread(target=other)
+            t.start()
+            t.join(5)
+            self.assertEqual(hands_off.active(), "music:test")
+            self.assertEqual(hands_off.any_active(), "music:test")
+        self.assertEqual(seen, {"active": "", "refused": False})
+        self.assertEqual(hands_off.any_active(), "")
 
     def test_reentrant_and_deadline(self):
         with hands_off.fence("outer"):
@@ -151,6 +185,34 @@ class TransportEffectTests(unittest.TestCase):
             "next", b, {"status": "playing", "title": "Other"}), "done")
         self.assertEqual(mnp.transport_effect("next", b, b), "pending")
         self.assertEqual(mnp.transport_effect("bogus", b, b), "stuck")
+
+    def test_prev_with_the_same_title_is_never_done_on_faith(self):
+        # Verifier 2026-12-11: a playing session whose title never changed
+        # was read back as "went back to <same title>".
+        b = {"status": "playing", "title": "Song", "position": 95.0}
+        same = {"status": "playing", "title": "Song", "position": 96.5}
+        self.assertEqual(mnp.settle_transport("prev", b, same, "pending"),
+                         "stuck")
+        # The timeline went back to the start: a verified restart.
+        back = {"status": "playing", "title": "Song", "position": 0.8}
+        self.assertEqual(mnp.settle_transport("prev", b, back, "pending"),
+                         "restarted")
+        # Position unknown: no proof, so stuck.
+        nopos = {"status": "playing", "title": "Song"}
+        self.assertEqual(mnp.settle_transport(
+            "prev", {"status": "playing", "title": "Song"}, nopos, "pending"),
+            "stuck")
+        self.assertEqual(mnp.settle_transport(
+            "prev", b, {"status": "playing", "title": "Other"}, "done"), "done")
+        self.assertEqual(mnp.settle_transport("pause", b, same, "pending"),
+                         "stuck")
+        self.assertEqual(mnp.settle_transport("prev", None, None, "x"), "stuck")
+
+    def test_transport_passes_a_restart_with_its_title(self):
+        res = mnp.transport(
+            "prev", runner=lambda op, t: ("restarted", "Chrome", "Song", "Band"))
+        self.assertEqual(res, ("restarted", "Chrome"))
+        self.assertEqual(mnp.last_transport_title(), "Song")
 
     def test_transport_passes_new_outcomes_and_title(self):
         def runner(op, titles, assume_music=False):
@@ -276,6 +338,17 @@ class TransportReplyTests(_BaseActTest):
         self.assertIn("live stream", out)
         self.assertTrue(out.startswith(TFP))
 
+    def test_a_verified_restart_says_started_over_not_went_back(self):
+        def fake(op, *a, **k):
+            mnp._last_transport.update(title="Back In Black (Official Video)",
+                                       artist="acdcVEVO")
+            return ("restarted", "Chrome")
+        self.pin_smtc_transport(fake)
+        out = A._act_previous_song("")
+        self.assertEqual(out,
+                         "started Back In Black by acdc over in Chrome, sir")
+        self.assertNotIn("went back", out)
+
     def test_next_reads_back_the_new_title(self):
         def fake(op, *a, **k):
             mnp._last_transport.update(title="Back In Black (Official Video)",
@@ -363,6 +436,54 @@ class MusicRequestTests(_BaseActTest):
         wb.assert_not_called()
         self.bc._streaming_auto_play.assert_called_once_with(
             "youtube_music", "Band radio mix")
+
+    def test_skrillex_on_shuffle_is_an_artist_mix_on_every_route(self):
+        # LIVE 113, the ACTION path (not just the parser): his words parse
+        # as an artist, so the brain's "skrillex" (play_music) and
+        # play_playlist's "skrillex playlist" (apple_music) both play the
+        # artist mix - never a song search, never "can't start your
+        # skrillex playlist".
+        self.said.return_value = "play some skrillex on shuffle"
+        out = _quiet(A._act_play_music, "skrillex")
+        self.bc._streaming_auto_play.assert_called_once_with(
+            "youtube_music", "skrillex mix")
+        self.assertFalse(out.startswith(TFP))
+        self.bc._streaming_auto_play.reset_mock()
+        out = _quiet(A._act_apple_music, "skrillex playlist")
+        self.bc._streaming_auto_play.assert_called_once_with(
+            "youtube_music", "skrillex mix")
+        self.assertNotIn("playlist", out)
+
+    def test_play_playlist_shuffle_skrillex_end_to_end(self):
+        # The prompt teaches play_playlist, shuffle skrillex: the skill
+        # hands "skrillex playlist" to apple_music, which plays the mix.
+        import sys
+        import types
+        from skills import itunes_library
+        self.said.return_value = "play some skrillex on shuffle"
+        fake_main = types.SimpleNamespace(
+            ACTIONS={"apple_music": A._act_apple_music,
+                     "play_music": A._act_play_music})
+        with mock.patch.dict(sys.modules, {"__main__": fake_main}), \
+                mock.patch.object(itunes_library.itunes_bridge, "get_client",
+                                  return_value=(None, "no iTunes")):
+            out = _quiet(itunes_library.play_playlist, "shuffle skrillex")
+        self.bc._streaming_auto_play.assert_called_once_with(
+            "youtube_music", "skrillex mix")
+        self.assertIn("YouTube Music", out)
+        self.assertNotIn("can't start", out)
+
+    def test_a_playlist_he_named_stays_a_playlist(self):
+        # The turn says "playlist": honest line, never a mix or a song.
+        self.said.return_value = "put on the gym playlist"
+        out = _quiet(A._act_apple_music, "gym playlist")
+        self.bc._streaming_auto_play.assert_not_called()
+        self.assertIn("playlists aren't hooked up yet", out)
+        # No turn words at all (a tray / scheduled call): still a playlist.
+        self.said.return_value = ""
+        out = _quiet(A._act_apple_music, "skrillex playlist")
+        self.bc._streaming_auto_play.assert_not_called()
+        self.assertIn("playlists aren't hooked up yet", out)
 
     def test_failure_line_passes_through(self):
         self.bc._streaming_auto_play.return_value = TFP + "nope"
