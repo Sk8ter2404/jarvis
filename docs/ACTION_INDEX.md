@@ -27,16 +27,16 @@
 
 | metric | count |
 |---|---|
-| Total registered actions (incl. aliases) | 773 |
+| Total registered actions (incl. aliases) | 776 |
 | — monolith `ACTIONS` dict | 159 |
-| — skill / core registered | 614 |
-| tested | 737 |
+| — skill / core registered | 617 |
+| tested | 740 |
 | **untested** (no test names it) | 36 |
-| spoken note: VERBATIM | 420 |
+| spoken note: VERBATIM | 423 |
 | spoken note: INFORMATIVE | 83 |
 | spoken note: SELF-VOICED | 0 |
 | **no spoken note** (neither) | 270 |
-| no `prompts.py` example | 540 |
+| no `prompts.py` example | 542 |
 
 A result with no spoken note is correct for side-effect actions but is the recurring
 "logged but never voiced" bug for read-outs — see the audit that seeded the 2026-07
@@ -123,7 +123,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `bambu_overlay_status` | `skills/holographic_overlay/__init__.py:785` | **VERBATIM** | — | yes |
 | `bambu_overlay_toggle` | `skills/holographic_overlay/__init__.py:779` | neither | — | yes |
 | `bambu_setup` | `skills/bambu_setup.py:538` | neither | — | yes |
-| `bandwidth_hogs` | `skills/network_deco.py:741` | **VERBATIM** | — | yes |
+| `bandwidth_hogs` | `skills/network_deco.py:804` | **VERBATIM** | — | yes |
 | `banter_status` | `skills/banter.py:710` | **VERBATIM** | yes | yes |
 | `battery_health` | `skills/battery.py:1597` | **VERBATIM** | yes | yes |
 | `battery_saver` | `skills/battery.py:2204` | **VERBATIM** | yes | yes |
@@ -200,14 +200,14 @@ One row per action, sorted by name; aliases share their handler's location.
 | `current_speaker` | `skills/audio_devices.py:307` | **VERBATIM** | — | yes |
 | `daily_briefing` | `skills/daily_briefing/__init__.py:530` | neither | yes | yes |
 | `daily_recap` | `skills/daily_briefing/recap.py:802` | neither | yes | yes |
-| `deco_refresh` | `skills/network_deco.py:847` | **VERBATIM** | — | yes |
-| `deco_status` | `skills/network_deco.py:833` | **VERBATIM** | — | yes |
-| `deco_topology` | `skills/network_deco.py:817` | **VERBATIM** | — | yes |
-| `device_online` | `skills/network_deco.py:719` | **VERBATIM** | — | yes |
+| `deco_refresh` | `skills/network_deco.py:922` | **VERBATIM** | — | yes |
+| `deco_status` | `skills/network_deco.py:904` | **VERBATIM** | — | yes |
+| `deco_topology` | `skills/network_deco.py:888` | **VERBATIM** | — | yes |
+| `device_online` | `skills/network_deco.py:782` | **VERBATIM** | — | yes |
 | `diagnostic_daemon_status` | `core/diagnostic_daemons.py:1630` | **VERBATIM** | — | yes |
-| `diagnostic_history` | `skills/self_diagnostic.py:4925` | **VERBATIM** | — | yes |
+| `diagnostic_history` | `skills/self_diagnostic.py:4923` | **VERBATIM** | — | yes |
 | `diagnostic_status` | `bobert_companion.py:56589` | **VERBATIM** | yes | yes |
-| `disable_guest_network` | `skills/network_deco.py:809` | neither | — | yes |
+| `disable_guest_network` | `skills/network_deco.py:880` | neither | — | yes |
 | `disable_night_owl` | `skills/night_owl_mode.py:502` | neither | — | yes |
 | `disable_voice_clone` | `skills/voice_clone.py:244` | **VERBATIM** | yes | yes |
 | `discard_draft` | `skills/email_triage.py:1188` | **VERBATIM** | — | yes |
@@ -227,7 +227,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `edit_pending_draft` | `skills/email_triage.py:1197` | **VERBATIM** | — | yes |
 | `email_briefing` | `skills/email_triage.py:1281` | **VERBATIM** | — | yes |
 | `email_triage_status` | `skills/email_triage.py:1325` | **VERBATIM** | — | yes |
-| `enable_guest_network` | `skills/network_deco.py:813` | neither | — | yes |
+| `enable_guest_network` | `skills/network_deco.py:884` | neither | — | yes |
 | `enable_night_owl` | `skills/night_owl_mode.py:499` | neither | — | yes |
 | `end_focus_mode` | `skills/focus_mode.py:336` | **VERBATIM** | yes | yes |
 | `end_night_owl` | `skills/night_owl_mode.py:502` | neither | — | yes |
@@ -265,7 +265,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `forget_screen` | `core/actions.py:4739` | **VERBATIM** | yes | yes |
 | `forget_voice` | `skills/enroll_voice.py:373` | **VERBATIM** | — | yes |
 | `forget_voice_line` | `skills/voice_clone.py:286` | **VERBATIM** | yes | yes |
-| `free_memory` | `skills/system_pulse.py:2029` | **VERBATIM** | yes | yes |
+| `free_memory` | `skills/system_pulse.py:2212` | **VERBATIM** | yes | yes |
 | `full_power` | `skills/game_mode.py:2239` | **VERBATIM** | — | yes |
 | `game_mode_learn_this` | `skills/game_mode.py:2284` | **VERBATIM** | — | yes |
 | `game_mode_off` | `skills/game_mode.py:2239` | **VERBATIM** | — | yes |
@@ -305,7 +305,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `hand_tracking_off` | `skills/hand_tracking.py:880` | **VERBATIM** | yes | yes |
 | `hand_tracking_on` | `skills/hand_tracking.py:838` | **VERBATIM** | yes | yes |
 | `hand_tracking_status` | `skills/hand_tracking.py:948` | **VERBATIM** | yes | yes |
-| `hardware_sensors` | `skills/hardware_sensors.py:20` | **VERBATIM** | yes | yes |
+| `hardware_sensors` | `skills/hardware_sensors.py:60` | **VERBATIM** | yes | yes |
 | `headset_battery` | `skills/headset_status.py:370` | **VERBATIM** | yes | yes |
 | `headset_battery_level` | `skills/headset_status.py:370` | **VERBATIM** | — | yes |
 | `headset_on` | `skills/headset_status.py:347` | **VERBATIM** | — | yes |
@@ -359,11 +359,13 @@ One row per action, sorted by name; aliases share their handler's location.
 | `hulu` | `core/actions.py:926` | neither | yes | yes |
 | `identify_speaker` | `skills/enroll_voice.py:337` | **VERBATIM** | — | yes |
 | `inbox_briefing` | `skills/email_triage.py:1281` | **VERBATIM** | — | no |
-| `is_device_online` | `skills/network_deco.py:719` | **VERBATIM** | yes | yes |
+| `internet_status` | `skills/internet_check.py:107` | **VERBATIM** | yes | yes |
+| `is_device_online` | `skills/network_deco.py:782` | **VERBATIM** | yes | yes |
 | `is_headset_on` | `skills/headset_status.py:347` | **VERBATIM** | — | yes |
 | `is_my_headset_on` | `skills/headset_status.py:347` | **VERBATIM** | — | yes |
-| `is_printer_online` | `skills/network_deco.py:699` | **VERBATIM** | yes | yes |
+| `is_printer_online` | `skills/network_deco.py:747` | **VERBATIM** | yes | yes |
 | `is_there_an_update` | `core/actions.py:5158` | **VERBATIM** | — | yes |
+| `jarvis_uptime` | `skills/self_status.py:80` | **VERBATIM** | — | yes |
 | `job_proposals` | `skills/agent_mode.py:252` | **VERBATIM** | — | yes |
 | `job_result` | `skills/agent_mode.py:238` | **VERBATIM** | — | yes |
 | `job_status` | `skills/agent_mode.py:234` | **VERBATIM** | — | yes |
@@ -372,10 +374,10 @@ One row per action, sorted by name; aliases share their handler's location.
 | `kasa_list_devices` | `skills/sh_kasa.py:503` | *INFORMATIVE* | — | yes |
 | `kasa_smart_home_control` | `core/smart_home_router.py:1132` | neither | — | yes |
 | `keep_music_open` | `skills/itunes_library.py:385` | **VERBATIM** | yes | yes |
-| `kick_guest_network` | `skills/network_deco.py:809` | neither | yes | yes |
+| `kick_guest_network` | `skills/network_deco.py:880` | neither | yes | yes |
 | `kinect_look` | `skills/kinect_vision.py:181` | *INFORMATIVE* | — | yes |
 | `kinect_status` | `skills/kinect_vision.py:107` | **VERBATIM** | — | yes |
-| `last_diagnostic_run` | `skills/self_diagnostic.py:4957` | **VERBATIM** | — | yes |
+| `last_diagnostic_run` | `skills/self_diagnostic.py:4955` | **VERBATIM** | — | yes |
 | `last_gate_result` | `skills/stability_gate_status.py:56` | **VERBATIM** | — | yes |
 | `last_screen` | `core/actions.py:6819` | *INFORMATIVE* | — | yes |
 | `last_stability_gate` | `skills/stability_gate_status.py:56` | **VERBATIM** | — | yes |
@@ -410,7 +412,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `list_tts_backends` | `skills/custom_voice.py:516` | **VERBATIM** | — | yes |
 | `list_unread` | `skills/email_triage.py:1076` | *INFORMATIVE* | — | yes |
 | `list_voice_profiles` | `skills/voice_clone.py:157` | **VERBATIM** | yes | yes |
-| `list_wifi_clients` | `skills/network_deco.py:683` | *INFORMATIVE* | — | yes |
+| `list_wifi_clients` | `skills/network_deco.py:717` | *INFORMATIVE* | — | yes |
 | `list_windows` | `core/actions.py:2259` | *INFORMATIVE* | — | yes |
 | `llm_costs` | `core/actions.py:1455` | **VERBATIM** | — | yes |
 | `local_click_target_by_description` | `skills/local_vision.py:324` | **VERBATIM** | — | yes |
@@ -450,9 +452,9 @@ One row per action, sorted by name; aliases share their handler's location.
 | `nest_authorize` | `skills/sh_nest.py:383` | **VERBATIM** | — | yes |
 | `nest_list_devices` | `skills/sh_nest.py:406` | *INFORMATIVE* | — | yes |
 | `netflix` | `core/actions.py:914` | neither | yes | yes |
-| `network_clients` | `skills/network_deco.py:683` | *INFORMATIVE* | — | yes |
-| `network_topology` | `skills/network_deco.py:817` | *INFORMATIVE* | — | yes |
-| `network_usage` | `skills/network_deco.py:741` | **VERBATIM** | — | yes |
+| `network_clients` | `skills/network_deco.py:717` | *INFORMATIVE* | — | yes |
+| `network_topology` | `skills/network_deco.py:888` | *INFORMATIVE* | — | yes |
+| `network_usage` | `skills/network_deco.py:804` | **VERBATIM** | — | yes |
 | `news_briefing` | `skills/daily_briefing/news.py:401` | neither | yes | yes |
 | `next_robot_step` | `skills/repo_robot.py:253` | **VERBATIM** | yes | yes |
 | `next_song` | `core/actions.py:3993` | *INFORMATIVE* | yes | yes |
@@ -517,7 +519,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `print_status` | `skills/bambu_h2d_voice_companion.py:578` | **VERBATIM** | — | yes |
 | `printer_cam` | `skills/holographic_overlay/__init__.py:1019` | neither | — | no |
 | `printer_camera` | `skills/holographic_overlay/__init__.py:1019` | neither | — | no |
-| `printer_online` | `skills/network_deco.py:699` | **VERBATIM** | — | yes |
+| `printer_online` | `skills/network_deco.py:747` | **VERBATIM** | — | yes |
 | `proactive_announcer_status` | `skills/bambu_print_announcer.py:533` | **VERBATIM** | — | yes |
 | `project_status` | `skills/project_status.py:276` | **VERBATIM** | yes | yes |
 | `pull_up_dossier` | `skills/dossier.py:666` | neither | — | yes |
@@ -528,6 +530,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `push_to_phone` | `skills/phone_bridge.py:1073` | **VERBATIM** | — | yes |
 | `python` | `skills/code_executor.py:395` | *INFORMATIVE* | — | yes |
 | `queue_task` | `core/actions.py:2237` | *INFORMATIVE* | yes | yes |
+| `quiet_hours_status` | `skills/self_status.py:113` | **VERBATIM** | — | yes |
 | `quiet_mode` | `skills/focus_mode.py:298` | **VERBATIM** | — | yes |
 | `quit_jarvis` | `core/actions.py:8269` | neither | — | yes |
 | `rag_configure` | `skills/personal_rag.py:240` | **VERBATIM** | — | yes |
@@ -548,7 +551,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `recent_delivery` | `skills/amazon_order_tracker.py:1073` | *INFORMATIVE* | — | yes |
 | `recent_notifications_summary` | `skills/notification_triage.py:1698` | *INFORMATIVE* | yes | yes |
 | `recognize_face` | `skills/face_id.py:338` | **VERBATIM** | yes | yes |
-| `refresh_network` | `skills/network_deco.py:847` | **VERBATIM** | — | yes |
+| `refresh_network` | `skills/network_deco.py:922` | **VERBATIM** | — | yes |
 | `refresh_smart_home` | `skills/smart_home_discover.py:2144` | *INFORMATIVE* | — | yes |
 | `refresh_smart_home_router` | `core/smart_home_router.py:1451` | neither | — | yes |
 | `release_the_cursor` | `skills/kinect_air_mouse.py:4059` | **VERBATIM** | — | yes |
@@ -604,13 +607,13 @@ One row per action, sorted by name; aliases share their handler's location.
 | `self_diagnostic` | `skills/self_diagnostic.py:4688` | **VERBATIM** | — | yes |
 | `send_draft` | `skills/email_triage.py:1169` | **VERBATIM** | — | yes |
 | `send_pending_draft` | `skills/email_triage.py:1169` | **VERBATIM** | — | yes |
-| `server_status` | `skills/server_watch.py:627` | **VERBATIM** | yes | yes |
+| `server_status` | `skills/server_watch.py:772` | **VERBATIM** | yes | yes |
 | `session_memory_recall` | `core/actions.py:6653` | **VERBATIM** | yes | yes |
 | `session_resume` | `core/actions.py:1288` | neither | — | yes |
 | `set_active_speaker` | `skills/enroll_voice.py:385` | **VERBATIM** | — | yes |
 | `set_alarm` | `skills/alarm.py:1328` | **VERBATIM** | yes | yes |
-| `set_brain` | `skills/model_picker.py:624` | **VERBATIM** | yes | yes |
-| `set_model` | `skills/model_picker.py:520` | **VERBATIM** | yes | yes |
+| `set_brain` | `skills/model_picker.py:650` | **VERBATIM** | yes | yes |
+| `set_model` | `skills/model_picker.py:546` | **VERBATIM** | yes | yes |
 | `set_timer` | `skills/timer.py:870` | neither | yes | yes |
 | `set_tts_backend` | `skills/custom_voice.py:512` | neither | yes | yes |
 | `set_voice_profile` | `skills/voice_clone.py:182` | **VERBATIM** | yes | yes |
@@ -674,7 +677,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `status_hud_off` | `skills/holographic_overlay/__init__.py:1669` | neither | — | yes |
 | `status_hud_on` | `skills/holographic_overlay/__init__.py:1664` | neither | — | yes |
 | `status_panel` | `skills/status_panel.py:526` | **VERBATIM** | yes | yes |
-| `status_report` | `skills/system_pulse.py:2013` | **VERBATIM** | — | yes |
+| `status_report` | `skills/system_pulse.py:2191` | **VERBATIM** | — | yes |
 | `status_ring` | `skills/holographic_overlay/__init__.py:1674` | neither | — | yes |
 | `status_ring_off` | `skills/holographic_overlay/__init__.py:1669` | neither | — | yes |
 | `status_ring_on` | `skills/holographic_overlay/__init__.py:1664` | neither | — | yes |
@@ -701,7 +704,7 @@ One row per action, sorted by name; aliases share their handler's location.
 | `switch_to_speakers` | `skills/audio_autoswitch.py:272` | **VERBATIM** | — | no |
 | `switch_voice_profile` | `skills/voice_clone.py:182` | **VERBATIM** | — | yes |
 | `system_check` | `skills/self_diagnostic.py:4688` | **VERBATIM** | yes | yes |
-| `system_pulse` | `skills/system_pulse.py:2013` | **VERBATIM** | yes | yes |
+| `system_pulse` | `skills/system_pulse.py:2191` | **VERBATIM** | yes | yes |
 | `system_status` | `skills/status_panel.py:526` | **VERBATIM** | — | yes |
 | `take_the_cursor` | `skills/kinect_air_mouse.py:4030` | **VERBATIM** | — | yes |
 | `teams_unread` | `skills/ms_graph.py:870` | **VERBATIM** | yes | yes |
@@ -772,17 +775,17 @@ One row per action, sorted by name; aliases share their handler's location.
 | `what_changed` | `core/actions.py:6943` | **VERBATIM** | — | yes |
 | `what_do_you_have_on` | `skills/dossier.py:666` | neither | — | yes |
 | `what_do_you_see_kinect` | `skills/kinect_vision.py:223` | *INFORMATIVE* | — | yes |
-| `what_is_broken` | `skills/self_diagnostic.py:4890` | **VERBATIM** | — | yes |
+| `what_is_broken` | `skills/self_diagnostic.py:4888` | **VERBATIM** | — | yes |
 | `what_mic` | `skills/audio_devices.py:303` | **VERBATIM** | — | yes |
 | `what_microphone` | `skills/audio_devices.py:303` | **VERBATIM** | yes | yes |
 | `what_speakers` | `skills/audio_devices.py:307` | **VERBATIM** | yes | yes |
 | `what_version` | `core/actions.py:5073` | **VERBATIM** | — | yes |
-| `whats_broken` | `skills/self_diagnostic.py:4890` | **VERBATIM** | — | yes |
+| `whats_broken` | `skills/self_diagnostic.py:4888` | **VERBATIM** | — | yes |
 | `whats_loaded` | `skills/gpu_usage.py:218` | **VERBATIM** | — | yes |
 | `whats_missed` | `skills/focus_mode.py:379` | **VERBATIM** | yes | yes |
 | `whats_new` | `core/actions.py:6943` | **VERBATIM** | — | yes |
 | `whats_on_file` | `skills/dossier.py:666` | neither | — | yes |
-| `whats_using_bandwidth` | `skills/network_deco.py:741` | **VERBATIM** | — | yes |
+| `whats_using_bandwidth` | `skills/network_deco.py:804` | **VERBATIM** | — | yes |
 | `when_condition` | `skills/schedule_manager.py:405` | **VERBATIM** | — | yes |
 | `when_updated` | `core/actions.py:5073` | **VERBATIM** | — | yes |
 | `where_am_i` | `skills/camera_system.py:651` | **VERBATIM** | — | yes |
@@ -794,8 +797,8 @@ One row per action, sorted by name; aliases share their handler's location.
 | `which_speakers` | `skills/audio_devices.py:307` | **VERBATIM** | — | yes |
 | `who_am_i` | `skills/face_id.py:338` | **VERBATIM** | — | yes |
 | `who_is_here` | `skills/kinect_vision.py:146` | **VERBATIM** | — | yes |
-| `who_is_on_the_wifi` | `skills/network_deco.py:683` | *INFORMATIVE* | — | yes |
-| `who_is_on_wifi` | `skills/network_deco.py:683` | *INFORMATIVE* | yes | yes |
+| `who_is_on_the_wifi` | `skills/network_deco.py:717` | *INFORMATIVE* | — | yes |
+| `who_is_on_wifi` | `skills/network_deco.py:717` | *INFORMATIVE* | yes | yes |
 | `who_is_talking` | `skills/enroll_voice.py:337` | **VERBATIM** | — | yes |
 | `whoami` | `skills/face_id.py:338` | **VERBATIM** | — | yes |
 | `whos_at_the_desk` | `skills/face_id.py:338` | **VERBATIM** | — | yes |

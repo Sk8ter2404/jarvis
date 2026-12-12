@@ -504,7 +504,33 @@ def current_model(arg: str = "") -> str:
     if not active:
         return ("I'm not sure which local model is active, sir — I can't reach "
                 "the model selector right now.")
-    return f"I'm running on {_short_name(active)} locally, sir ({active}).{glow}"
+    # v3.0.36 (live 2026-12-11): the raw tag ("gemma4:26b-a4b-it-qat") was
+    # read aloud in brackets, and "are you using Claude or just the local
+    # one" never heard whether the Claude escalation is on. The short name
+    # only, then the escalation state.
+    return (f"I'm running on {_short_name(active)} locally, sir."
+            f"{_escalation_sentence()}{glow}")
+
+
+def _escalation_sentence() -> str:
+    """Whether a turn can go to Claude right now, for the local route: on
+    only when the chat may use the cloud (the monolith's
+    _chat_cloud_allowed) AND the turn checker retries on Claude
+    (_turn_check_mode() == 'on'). "" when the monolith cannot be read (never
+    a guess). Never raises."""
+    bc = _monolith()
+    try:
+        allowed = bool(bc._chat_cloud_allowed())
+    except Exception:
+        return ""
+    try:
+        mode = str(bc._turn_check_mode())
+    except Exception:
+        mode = "off"
+    if allowed and mode == "on":
+        return (" Claude escalation is on: a turn I get wrong is retried on "
+                "Claude.")
+    return " Claude escalation is off right now, so everything stays on this PC."
 
 
 def _publish_brain_glow(bc) -> None:

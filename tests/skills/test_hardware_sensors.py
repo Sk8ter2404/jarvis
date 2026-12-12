@@ -34,10 +34,11 @@ class HardwareSensorsTests(unittest.TestCase):
         fake.summary.return_value = self._summary()
         with _patch_hwinfo(fake):
             out = self.actions["hardware_sensors"]("")
-        self.assertIn("CPU 55", out)
-        self.assertIn("GPU 48", out)
+        # v3.0.36: temperatures in Fahrenheit (55 C = 131 F, 48 C = 118 F).
+        self.assertIn("CPU 131 degrees Fahrenheit", out)
+        self.assertIn("GPU 118 degrees Fahrenheit", out)
         self.assertIn("2 fans", out)
-        self.assertIn("90 watts", out)
+        self.assertIn("90 watts CPU package power", out)
 
     def test_sm_off_gives_actionable_message(self):
         fake = mock.MagicMock()
@@ -52,7 +53,7 @@ class HardwareSensorsTests(unittest.TestCase):
         with _patch_hwinfo(fake):
             out = self.actions["hardware_sensors"]("hot spot")
         self.assertIn("GPU Hot Spot", out)
-        self.assertIn("70", out)
+        self.assertIn("158 degrees Fahrenheit", out)       # 70 C
 
     def test_fragment_not_found_when_available(self):
         fake = mock.MagicMock()

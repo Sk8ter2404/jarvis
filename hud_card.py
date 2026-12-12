@@ -197,12 +197,87 @@ _WEATHER_EMOJI = [
 ]
 
 
-def _emoji_for_desc(desc: str) -> str:
+# After dark a clear sky is a moon, not a sun (v3.0.36, live 2026-12-11: the
+# HUD showed a SUN for "Clear" at 6:39 PM in December). Only the CURRENT
+# reading uses these; a forecast day is a daytime icon.
+_NIGHT_EMOJI = [
+    ("partly cloudy", "\u2601"),        # cloud (no sun peeking out)
+    ("clear",         "\U0001F319"),    # crescent moon
+    ("sunny",         "\U0001F319"),
+    ("fair",          "\U0001F319"),
+]
+
+
+def _emoji_for_desc(desc: str, night: bool = False) -> str:
     d = (desc or "").lower()
+    if night:
+        for needle, glyph in _NIGHT_EMOJI:
+            if needle in d:
+                return glyph
     for needle, glyph in _WEATHER_EMOJI:
         if needle in d:
             return glyph
     return "\U0001F321"   # thermometer
+
+
+def _home_latlon():
+    """(lat, lon) of the configured home or the cached geolocation, None
+    when neither is on file. NEVER a network lookup (the HUD card must not
+    reach out just to pick an icon). Seam for tests. Never raises."""
+    bs = _briefing_sources()
+    if bs is None:
+        return None
+    try:
+        home = bs._configured_home()
+        if home is not None:
+            return float(home[0]), float(home[1])
+    except Exception:
+        pass
+    try:
+        cached = bs._safe_load_json(bs._GEO_CACHE_FILE) or {}
+        return float(cached["lat"]), float(cached["lon"])
+    except Exception:
+        return None
+
+
+def sun_is_up(now: Optional[float] = None, latlon=None) -> bool:
+    """Is the sun above the horizon at ``now`` (epoch s) for ``latlon``?
+    NOAA's low-precision solar position (good to a few minutes). With no
+    location on file: latitude 40 and the longitude of the local time zone's
+    meridian - right to within about half an hour. Never raises (True on a
+    fault: the day icon, as before)."""
+    import datetime as _dt
+    import math
+    try:
+        now = time.time() if now is None else float(now)
+        if latlon is None:
+            off_h = (_dt.datetime.fromtimestamp(now)
+                     - _dt.datetime.fromtimestamp(now, _dt.timezone.utc).replace(tzinfo=None)).total_seconds() / 3600.0
+            latlon = (40.0, off_h * 15.0)
+        lat, lon = float(latlon[0]), float(latlon[1])
+        u = _dt.datetime.fromtimestamp(now, _dt.timezone.utc).replace(tzinfo=None)
+        hour = u.hour + u.minute / 60.0 + u.second / 3600.0
+        g = 2.0 * math.pi / 365.0 * (u.timetuple().tm_yday - 1 + (hour - 12.0) / 24.0)
+        decl = (0.006918 - 0.399912 * math.cos(g) + 0.070257 * math.sin(g)
+                - 0.006758 * math.cos(2 * g) + 0.000907 * math.sin(2 * g)
+                - 0.002697 * math.cos(3 * g) + 0.00148 * math.sin(3 * g))
+        eqt = 229.18 * (0.000075 + 0.001868 * math.cos(g) - 0.032077 * math.sin(g)
+                        - 0.014615 * math.cos(2 * g) - 0.040849 * math.sin(2 * g))
+        ha = math.radians((hour * 60.0 + eqt + 4.0 * lon) / 4.0 - 180.0)
+        la = math.radians(lat)
+        cos_z = (math.sin(la) * math.sin(decl)
+                 + math.cos(la) * math.cos(decl) * math.cos(ha))
+        elev = 90.0 - math.degrees(math.acos(max(-1.0, min(1.0, cos_z))))
+        return elev > -0.833
+    except Exception:
+        return True
+
+
+def _night_now() -> bool:
+    try:
+        return not sun_is_up(latlon=_home_latlon())
+    except Exception:
+        return False
 
 
 # Cached wttr.in fetch — the same JSON drives both current + forecast,
@@ -278,7 +353,7 @@ def _weather_now_from_sources() -> Optional[dict]:
         temp_f = int(round(temp_c * 9 / 5 + 32))
     desc = (data.get("desc") or "").strip()
     return {"temp_c": temp_c, "temp_f": temp_f, "desc": desc,
-            "emoji": _emoji_for_desc(desc)}
+            "emoji": _emoji_for_desc(desc, night=_night_now())}
 
 
 def _forecast_from_sources() -> list:
@@ -341,7 +416,7 @@ def _gather_weather_now() -> Optional[dict]:
             # (this project's own units rule). 2026-07-14 audit.
             "temp_f": int(round(temp_c * 9 / 5 + 32)),
             "desc": desc,
-            "emoji": _emoji_for_desc(desc),
+            "emoji": _emoji_for_desc(desc, night=_night_now()),
         }
     except (KeyError, IndexError, ValueError, TypeError):
         return None

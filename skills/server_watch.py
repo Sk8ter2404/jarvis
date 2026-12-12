@@ -46,9 +46,12 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+
+from core.units import spoken_temp_f
 
 SPEAK_VERBATIM_ACTIONS = ("server_status",)
 
@@ -67,7 +70,11 @@ PROMPT_EXAMPLES = (
     "                  Fire on 'how is the server', 'is the server up', 'is unraid\n"
     "                  online', 'check the server', 'any disks down',\n"
     "                  'how is the rebuild going', 'parity check', 'is the array\n"
-    "                  ok' (it reads the rebuild's percent and time left).\n"
+    "                  ok' (it reads the rebuild percent and time left). It also\n"
+    "                  answers the part asked: 'is the server on mains', 'is the\n"
+    "                  ups ok', 'are all my containers up', 'server disk heat'.\n"
+    "                  Drives running hot, asked right after server talk, means\n"
+    "                  the SERVER disks (server_status), not this PC.\n"
     "  'is the server up' -> [ACTION: server_status]\n"
 )
 
@@ -519,7 +526,7 @@ def step_health(state: dict, health: dict, claim_held=None):
                         hot.add(d)
                         if not first:
                             lines.append(f"Sir, {_disk_word(d)} on the {nm} is at "
-                                         f"{temp} degrees Celsius.")
+                                         f"{spoken_temp_f(temp)}.")
                     elif temp < HOT_REARM_C:
                         hot.discard(d)
             st["disk_errors"], st["disk_hot"] = known_err, sorted(hot)
@@ -583,9 +590,124 @@ def resync_line(a: dict) -> str:
         return ""
 
 
-def describe(result: dict, state: dict, now=None) -> str:
-    """The spoken answer, built only from what was read."""
+# v3.0.36 (live 2026-12-11): "is the server on battery", "how long till the
+# rebuild is done", "are all my containers running", "any of the drives
+# running hot" all got the same services + array line, which never answered
+# them; a UPS it cannot read sounded the same as a healthy one. The words of
+# the ask now pick the part said.
+_ASK_UPS_RE = re.compile(r"\b(?:ups|battery|batteries|mains|power|outage|"
+                         r"blackout)\b")
+_ASK_CHARGE_RE = re.compile(r"\b(?:percent|charge|charged|level|how\s+much|"
+                            r"runtime|time\s+left|battery\s+at|at\s+what)\b")
+_ASK_RESYNC_RE = re.compile(r"\b(?:rebuild\w*|parity|resync\w*|sync\w*)\b")
+_ASK_DOCKER_RE = re.compile(r"\b(?:containers?|dockers?)\b")
+_ASK_DISK_HEAT_RE = re.compile(
+    r"\b(?:disks?|drives?|hdds?|ssds?|cache)\b.*\b(?:hot|temps?|temperatures?|"
+    r"heat|warm|cool)\b|\b(?:hot|temps?|temperatures?|heat|warm)\b.*\b(?:disks?|"
+    r"drives?)\b")
+
+
+def _asked_parts(asked: str) -> list:
+    t = " ".join(str(asked or "").lower().replace("'", "").split())
+    if not t:
+        return []
+    parts = []
+    if _ASK_UPS_RE.search(t):
+        parts.append("ups")
+    if _ASK_RESYNC_RE.search(t):
+        parts.append("resync")
+    if _ASK_DOCKER_RE.search(t):
+        parts.append("docker")
+    if _ASK_DISK_HEAT_RE.search(t):
+        parts.append("disk_heat")
+    return parts
+
+
+def _ups_line(h: dict, asked: str) -> str:
+    ups = (h or {}).get("ups")
     nm = name()
+    if ups == "ONBATT":
+        line = f"The {nm} is running on battery power right now, sir."
+    elif ups == "ONLINE":
+        line = f"The {nm} is on mains power, sir - the UPS is not on battery."
+    else:
+        # Never the healthy line: an unreadable UPS (its USB cable out) must
+        # not sound like one on mains. No failure-marker words ("can't"):
+        # this honest answer is spoken as written.
+        return (f"I'm not able to read the {nm}'s UPS right now, sir, so there "
+                f"is no telling whether it's on mains or battery - it may be "
+                f"unplugged from the server.")
+    if _ASK_CHARGE_RE.search(str(asked or "").lower()):
+        line += " I only read whether it's on battery, not the charge level."
+    return line
+
+
+def _resync_answer(a: dict) -> str:
+    if not a:
+        return "I'm not able to read the array's state just now, sir."
+    rs = resync_line(a)
+    if rs:
+        return rs
+    return "No rebuild or parity check is running, sir."
+
+
+def _docker_line(h: dict) -> str:
+    dock = (h or {}).get("docker")
+    nm = name()
+    if not isinstance(dock, dict) or not dock:
+        return f"I'm not able to read the {nm}'s containers just now, sir."
+    stopped = sorted(c for c, st in dock.items() if _exited(st))
+    total = len(dock)
+    if not stopped:
+        return (f"All {total} container{'' if total == 1 else 's'} on the "
+                f"{nm} are up, sir." if total != 1 else
+                f"The one container on the {nm} is up, sir.")
+    names = (", ".join(stopped[:-1]) + " and " + stopped[-1]
+             if len(stopped) > 1 else stopped[0])
+    up = total - len(stopped)
+    return (f"{up} of {total} containers are up, sir; "
+            f"{names} {'is' if len(stopped) == 1 else 'are'} stopped.")
+
+
+def _disk_heat_line(h: dict) -> str:
+    disks = (h or {}).get("disks")
+    nm = name()
+    temps = [(d, i.get("temp")) for d, i in sorted((disks or {}).items())
+             if isinstance(i, dict) and i.get("temp") is not None]
+    if not temps:
+        if isinstance(disks, dict) and disks:
+            return f"The {nm}'s disks are spun down, sir, so none are warm."
+        return f"I'm not able to read the {nm}'s disk temperatures just now, sir."
+    hot = [(d, t) for d, t in temps if t >= HOT_C]
+    d, t = max(temps, key=lambda dt: dt[1])
+    w = _disk_word(d)
+    if hot:
+        names = ", ".join(_disk_word(x) for x, _ in hot[:3])
+        return (f"Yes, sir: {names} {'is' if len(hot) == 1 else 'are'} running "
+                f"hot - the hottest, {w}, is at {spoken_temp_f(t)}.")
+    return (f"No, sir, none of the {nm}'s disks are running hot - the "
+            f"warmest, {w}, is at {spoken_temp_f(t)}.")
+
+
+def describe(result: dict, state: dict, now=None, asked: str = "") -> str:
+    """The spoken answer, built only from what was read. ``asked`` (his
+    words this turn, v3.0.36): a UPS / rebuild / containers / disk-heat
+    question is answered on its own; anything else gets the general line."""
+    nm = name()
+    parts = _asked_parts(asked) if result.get("up") else []
+    if parts:
+        h = result.get("health") or {}
+        said = []
+        for part in parts:
+            if part == "ups":
+                said.append(_ups_line(h, asked))
+            elif part == "resync":
+                said.append(_resync_answer(result.get("array") or {}))
+            elif part == "docker":
+                said.append(_docker_line(h))
+            elif part == "disk_heat":
+                said.append(_disk_heat_line(h))
+        return " ".join(said)
     if not result.get("up"):
         since = state.get("since") if state.get("believed") == "down" else None
         last_up = state.get("last_up")
@@ -619,12 +741,44 @@ def describe(result: dict, state: dict, now=None) -> str:
            if isinstance(i, dict) and i.get("temp") is not None and i["temp"] >= HOT_C]
     for d, t in hot[:3]:
         w = _disk_word(d)
-        line += f" {w[:1].upper() + w[1:]} is at {t} degrees Celsius."
+        line += f" {w[:1].upper() + w[1:]} is at {spoken_temp_f(t)}."
     return line
 
 
 # ── voice + background poll ────────────────────────────────────────────
-def server_status(_: str = "") -> str:
+def _turn_words() -> str:
+    """The owner's words this turn ("" outside a turn). Never raises."""
+    try:
+        bc = sys.modules.get("__main__") or sys.modules.get("bobert_companion")
+        said = getattr(bc, "_turn_user_text")()
+    except Exception:
+        return ""
+    return said.strip() if isinstance(said, str) else ""
+
+
+# When server_status last answered (time.time()): "any of the drives running
+# hot" right after server talk is about the server's disks (live 2026-12-11,
+# 2 of 2 went to the PC's hardware_sensors).
+_last_answer_at = [0.0]
+FOLLOWUP_S = 180.0
+
+
+# The registry server_status was registered in (register), so a question
+# about JARVIS's OWN voice server can be handed to voice_clone_status.
+_actions_ref: dict = {}
+_OWN_SERVER_RE = re.compile(r"\b(?:voice|clone|cloning|tts)\b", re.I)
+
+
+def server_status(arg: str = "") -> str:
+    # v3.0.36 (live 2026-12-11, 2 of 2): "is the clone voice server up" ran
+    # this and read the HOME server back. JARVIS's own voice server is
+    # voice_clone_status's to answer.
+    words = _turn_words()
+    if _OWN_SERVER_RE.search(f"{words} {arg if isinstance(arg, str) else ''}"):
+        reg = _actions_ref.get("_registry") or {}
+        own = reg.get("voice_clone_status") if isinstance(reg, dict) else None
+        if callable(own):
+            return own("")
     if not host():
         return ("I'm not watching a server yet, sir - its address isn't in my "
                 "settings (SERVER_WATCH_HOST).")
@@ -632,7 +786,9 @@ def server_status(_: str = "") -> str:
         result = check()
         state, _msg = step(load_state(), result, agree=1)
         save_state(state)
-    return describe(result, state)
+    _last_answer_at[0] = time.time()
+    asked = f"{words} {arg if isinstance(arg, str) else ''}"
+    return describe(result, state, asked=asked)
 
 
 def _announce(msg: str) -> None:
@@ -687,11 +843,25 @@ _REBUILD_RE = re.compile(
 _REBUILD_NOT_RE = re.compile(r"\b(website|site|app|project|index|cache|model|plan)\b", re.I)
 
 
-def _route(text):
+# Containers and the UPS belong to the server (this PC has neither).
+_HEALTH_ROUTE_RE = re.compile(
+    r"\b(?:are|is|how'?s|how\s+are|check|any)\b.{0,30}?\b(?:containers?|"
+    r"dockers?|ups)\b", re.I)
+
+
+def _route(text, now=None):
     t = str(text or "")
     if len(t) > 120:
         return None
     if _ROUTE_RE.search(t) and not _NOT_RE.search(t):
+        return "[ACTION: server_status]"
+    if host() and _HEALTH_ROUTE_RE.search(t) and not _NOT_RE.search(t):
+        return "[ACTION: server_status]"
+    now = time.time() if now is None else now
+    if (host() and now - _last_answer_at[0] <= FOLLOWUP_S
+            and _ASK_DISK_HEAT_RE.search(t.lower())
+            and not re.search(r"\b(?:pc|computer|cpu|gpu|my\s+[a-z]\s+drive)\b",
+                              t, re.I)):
         return "[ACTION: server_status]"
     if host() and _REBUILD_RE.search(t) and not (_NOT_RE.search(t) or _REBUILD_NOT_RE.search(t)):
         return "[ACTION: server_status]"
@@ -700,6 +870,9 @@ def _route(text):
 
 def register(actions):
     actions["server_status"] = server_status
+    if isinstance(actions, dict):
+        # Looked up at call time: voice_clone may register after this skill.
+        _actions_ref["_registry"] = actions
     try:
         su = globals().get("skill_utils") or {}
         reg = su.get("register_utterance_route") if isinstance(su, dict) else None

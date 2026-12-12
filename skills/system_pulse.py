@@ -64,6 +64,7 @@ import threading
 import time
 
 from core.atomic_io import _atomic_write_json
+from core.units import spoken_temp_f
 
 try:
     import psutil
@@ -601,7 +602,7 @@ def _format_report(pulse: dict, lead: str = "", *, lead_key: str = "",
     cpu_temp = pulse.get("cpu_temp_c")
     said = lead_key if lead else ""   # the metric the lead already states
     parts: list[str] = []
-    cpu_part = (f"CPU {cpu:.0f} percent at {cpu_temp:.0f} degrees"
+    cpu_part = (f"CPU {cpu:.0f} percent at {spoken_temp_f(cpu_temp)}"
                 if cpu_temp is not None else f"CPU {cpu:.0f} percent")
     if said != "cpu":
         parts.append(cpu_part)
@@ -618,7 +619,7 @@ def _format_report(pulse: dict, lead: str = "", *, lead_key: str = "",
     elif gpu_temp is not None:
         # No utilization reading available — fall back to temperature.
         verb = "running hot at" if gpu_temp >= GPU_TEMP_ABNORMAL_C else "idling at"
-        parts.append(f"GPU {verb} {gpu_temp:.0f} degrees")
+        parts.append(f"GPU {verb} {spoken_temp_f(gpu_temp)}")
     if (said != "battery" and bat is not None
             and pulse.get("battery_plugged") is False):
         parts.append(f"battery at {bat:.0f} percent on battery power")
@@ -720,7 +721,7 @@ def _abnormal_reasons(pulse: dict) -> list[tuple[str, str]]:
         reasons.append(("gpu", f"GPU pinned at {gpu_util:.0f} percent, sir."))
     elif gpu_util is None and gpu_temp is not None and gpu_temp >= GPU_TEMP_ABNORMAL_C:
         # Utilization unavailable — fall back to the hot-temperature signal.
-        reasons.append(("gpu", f"GPU running rather hot, sir — {gpu_temp:.0f} degrees."))
+        reasons.append(("gpu", f"GPU running rather hot, sir — {spoken_temp_f(gpu_temp)}."))
     bat = pulse.get("battery_pct")
     if (bat is not None
             and bat < BATTERY_LOW_PCT
@@ -1469,7 +1470,7 @@ def _gpu_mine_line(pulse: dict) -> str:
             return f"The GPU's busy at {util:.0f} percent - that's me thinking."
         temp = pulse.get("gpu_temp_c")
         if temp is not None:
-            return f"The GPU's warm at {temp:.0f} degrees - that's me thinking."
+            return f"The GPU's warm at {spoken_temp_f(temp)} - that's me thinking."
     except Exception:
         pass
     return ""
@@ -1626,7 +1627,7 @@ def _gpu_exception_lead(pulse: dict) -> str:
             return (f"All nominal apart from the GPU, sir: it's working hard "
                     f"at {util:.0f} percent.")
         return (f"All nominal apart from the GPU, sir: it's running hot at "
-                f"{pulse.get('gpu_temp_c', 0.0):.0f} degrees.")
+                f"{spoken_temp_f(pulse.get('gpu_temp_c', 0.0))}.")
     except Exception:
         return "All nominal apart from the GPU, sir."
 
@@ -2007,6 +2008,183 @@ def _proactive_loop() -> None:
         time.sleep(PULSE_PROACTIVE_INTERVAL_SECONDS)
 
 
+# ─── focused answers (v3.0.36) ───────────────────────────────────────────
+# Live 2026-12-11 (daily test): system_pulse was the catch-all for every PC
+# question and always spoke the same CPU/RAM/GPU readout. "how much space do
+# I have left on D" (3 of 3), "how long has the PC been on" (2 of 2) and
+# "what's the CPU temp right now" were never answered, although the pulse
+# already reads uptime. The turn's words (and the action argument) now pick
+# a focused answer; anything else is the full report, as before.
+
+_DRIVE_WORD = r"(?:drive|disk|ssd|hdd|storage)"
+_SPACE_WORD = r"(?:space|free|room|full|left|storage|capacity)"
+# A drive letter: "the D drive", "drive D", "D:", "on D", "what about C".
+# 'a' is never read as a letter on its own ("a drive" is an article).
+_DRIVE_LETTER_RES = (
+    re.compile(r"\b([b-z])\s*(?::|\s+drive\b)"),
+    re.compile(r"\bdrive\s+([b-z])\b"),
+    re.compile(r"\bon\s+(?:my\s+|the\s+)?([b-z])\b\s*(?:drive\b|[?.!,]|$)"),
+    re.compile(r"^(?:and\s+)?(?:what|how)\s+about\s+(?:my\s+|the\s+)?"
+               r"([b-z])\b(?:\s+drive)?\s*[?.!]*$"),
+)
+_DRIVE_Q_RE = re.compile(
+    r"\b" + _SPACE_WORD + r"\b.*\b" + _DRIVE_WORD + r"s?\b|\b" + _DRIVE_WORD
+    + r"s?\b.*\b" + _SPACE_WORD + r"\b|\bdisk\s+space\b|\bhow\s+much\s+"
+    r"(?:space|storage|room)\b")
+_PC_WORD = r"(?:pc|computer|machine|system|desktop|rig|box)"
+_UPTIME_Q_RE = re.compile(
+    r"\bup\s*-?\s*time\b"
+    r"|\bhow\s+long\b.*\b" + _PC_WORD + r"\b.*\b(?:on|up|running)\b"
+    r"|\bwhen\s+did\s+(?:i|you|the\s+" + _PC_WORD + r"|my\s+" + _PC_WORD
+    + r"|it)\s+(?:last\s+)?(?:re)?(?:boot|start)(?:ed)?\b"
+    r"|\b(?:last|since\s+the\s+last)\s+(?:re)?boot\b"
+    r"|\blast\s+restart\b")
+_TEMP_WORD_RE = re.compile(
+    r"\b(?:temps?|temperatures?|hot|warm|cool|cold|degrees|heat|"
+    r"overheat\w*|thermals?)\b")
+_CPU_WORD_RE = re.compile(r"\b(?:cpu|processor|chip)\b")
+_GPU_WORD_RE = re.compile(r"\b(?:gpu|graphics(?:\s+card)?|video\s+card)\b")
+_PC_WORD_RE = re.compile(r"\b" + _PC_WORD + r"\b")
+
+
+def _drive_usage(letter: str):
+    """(free_gb, total_gb) for one drive letter, None when it cannot be read
+    (no such drive, no psutil). The seam tests fake. Never raises."""
+    if not _HAS_PSUTIL:
+        return None
+    try:
+        u = psutil.disk_usage(f"{letter.upper()}:\\")
+        return u.free / (1024 ** 3), u.total / (1024 ** 3)
+    except Exception:
+        return None
+
+
+def _fixed_drive_letters() -> list:
+    """Letters of the PC's fixed drives ("C", "D" ...), [] when unreadable.
+    The seam tests fake. Never raises."""
+    if not _HAS_PSUTIL:
+        return []
+    out = []
+    try:
+        for p in psutil.disk_partitions(all=False):
+            opts = (getattr(p, "opts", "") or "").lower()
+            if "cdrom" in opts or "removable" in opts:
+                continue
+            dev = (getattr(p, "device", "") or "").strip()
+            if len(dev) >= 2 and dev[1] == ":" and dev[0].isalpha():
+                out.append(dev[0].upper())
+    except Exception:
+        return []
+    return sorted(set(out))
+
+
+def _speak_size(gb: float) -> str:
+    """1534.2 -> "1.5 terabytes", 212.4 -> "212 gigabytes"."""
+    if gb >= 1000.0:
+        return f"{gb / 1024.0:.1f} terabytes"
+    if gb >= 10.0:
+        return f"{gb:.0f} gigabytes"
+    return f"{gb:.1f} gigabytes"
+
+
+def _drive_letter_in(text: str) -> str:
+    for rx in _DRIVE_LETTER_RES:
+        m = rx.search(text)
+        if m:
+            return m.group(1).upper()
+    return ""
+
+
+def _drive_answer(text: str, *, usage=None, letters=None) -> str:
+    usage = usage or _drive_usage
+    letter = _drive_letter_in(text)
+    wanted = [letter] if letter else list((letters or _fixed_drive_letters)())
+    if not wanted:
+        return "I'm not able to read the drives just now, sir."
+    bits, missing = [], []
+    for L in wanted:
+        u = usage(L)
+        if not u:
+            missing.append(L)
+            continue
+        free, total = u
+        bits.append(f"the {L} drive has {_speak_size(free)} free of "
+                    f"{_speak_size(total)}")
+    if not bits:
+        if letter:
+            return f"There's no {letter} drive on this PC that I can read, sir."
+        return "I'm not able to read the drives just now, sir."
+    line = "; ".join(bits)
+    line = line[0].upper() + line[1:] + ", sir."
+    if missing:
+        line += (" The " + ", ".join(f"{m}" for m in missing)
+                 + " drive was not readable.")
+    return line
+
+
+def _uptime_answer(uptime_s: float, now: float | None = None) -> str:
+    if not uptime_s or uptime_s <= 0:
+        return "I'm not able to read how long the PC has been on, sir."
+    import datetime as _dt
+    now = time.time() if now is None else now
+    boot = _dt.datetime.fromtimestamp(now - uptime_s)
+    today = _dt.datetime.fromtimestamp(now).date()
+    clock = boot.strftime("%I:%M %p").lstrip("0")
+    if boot.date() == today:
+        since = f"since {clock} today"
+    elif (today - boot.date()).days == 1:
+        since = f"since yesterday at {clock}"
+    elif (today - boot.date()).days < 7:
+        since = f"since {boot.strftime('%A')} at {clock}"
+    else:
+        since = f"since {boot.strftime('%B')} {boot.day}"
+    return f"The PC has been on for {_fmt_uptime(uptime_s)}, sir - {since}."
+
+
+def _temp_answer(text: str, pulse: dict) -> str:
+    want_cpu = bool(_CPU_WORD_RE.search(text))
+    want_gpu = bool(_GPU_WORD_RE.search(text))
+    if not (want_cpu or want_gpu):
+        want_cpu = want_gpu = True
+    bits = []
+    if want_cpu:
+        t = spoken_temp_f(pulse.get("cpu_temp_c"))
+        bits.append(f"the CPU is at {t}" if t
+                    else "the CPU temperature is not readable right now")
+    if want_gpu:
+        t = spoken_temp_f(pulse.get("gpu_temp_c"))
+        bits.append(f"the GPU is at {t}" if t
+                    else "the GPU temperature is not readable right now")
+    line = " and ".join(bits)
+    return line[0].upper() + line[1:] + ", sir."
+
+
+def _focused_answer(said: str, pulse_fn=None, *, usage=None, letters=None,
+                    now: float | None = None) -> str:
+    """The answer to the one thing a PC question asked - a drive's free
+    space, how long the PC has been on, the CPU/GPU temperature - or "" when
+    it asked for the general state (the full report answers that).
+    `pulse_fn` returns the pulse dict (read only when a temperature or the
+    uptime is asked). Never raises ("" on any error)."""
+    try:
+        text = " ".join(str(said or "").lower().replace("'", "").split())
+        if not text:
+            return ""
+        pulse_fn = pulse_fn or _current_pulse
+        if _DRIVE_Q_RE.search(text) or _drive_letter_in(text):
+            return _drive_answer(text, usage=usage, letters=letters)
+        if _UPTIME_Q_RE.search(text):
+            up = (pulse_fn() or {}).get("uptime_seconds") or 0.0
+            return _uptime_answer(up, now=now)
+        if _TEMP_WORD_RE.search(text) and (
+                _CPU_WORD_RE.search(text) or _GPU_WORD_RE.search(text)
+                or _PC_WORD_RE.search(text)):
+            return _temp_answer(text, pulse_fn() or {})
+    except Exception:
+        return ""
+    return ""
+
+
 # ─── action registration ─────────────────────────────────────────────────
 
 def register(actions):
@@ -2018,6 +2196,11 @@ def register(actions):
             # Not _format_report(pulse): that opened "All systems nominal"
             # at 92 % memory (live 2026-10-28 15:59:28, see _on_demand_report).
             said = f"{_turn_words()} {arg if isinstance(arg, str) else ''}"
+            # v3.0.36: a drive / uptime / temperature question gets that
+            # answer, not the whole readout.
+            focused = _focused_answer(said, lambda: pulse)
+            if focused:
+                return focused
             return _on_demand_report(pulse, said)
         except Exception as e:
             return f"system pulse failed: {e}"
