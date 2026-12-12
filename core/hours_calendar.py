@@ -133,6 +133,29 @@ def latest_hours_day(day, anchor) -> date:
     return nxt if nxt == d else nxt - timedelta(days=14)
 
 
+def submitted_hours_day(day, anchor, already=None) -> date:
+    """The hours day whose hours "my hours are in" on ``day`` turns in.
+    In an hours week: that week's Monday. In the other week (the second
+    week of the period being worked): the period ending this Sunday when
+    it is Friday to Sunday (turned in early), or when the one before is
+    already marked in (``already``: a date or its ISO text); else the
+    period due most recently, turned in late."""
+    d = _as_date(day)
+    monday = hours_week_monday(d, anchor)
+    if monday is not None:
+        return monday
+    latest = latest_hours_day(d, anchor)
+    prev = _as_date(already)
+    if prev is None and already:
+        try:
+            prev = datetime.strptime(str(already)[:10], "%Y-%m-%d").date()
+        except Exception:
+            prev = None
+    if d.weekday() >= 4 or prev == latest:
+        return next_hours_day(d, anchor, include_today=False)
+    return latest
+
+
 def status_line(today, anchor, submitted=None) -> str:
     """The spoken answer to "is it hours week?" / "when do I put in my
     hours" as of ``today``. ``submitted``: the hours day (a date or its ISO
@@ -157,6 +180,12 @@ def status_line(today, anchor, submitted=None) -> str:
         return (f"Yes, sir, it's hours week. Your hours for {due} are due "
                 f"now.")
     nxt = next_hours_day(t, anchor, include_today=False)
+    if sub == nxt:
+        # Turned in early (Friday to Sunday before the hours day).
+        after = nxt + timedelta(days=14)
+        return (f"Your hours for {span_words(period_due(nxt))} are in, "
+                f"sir. Your next hours day is {date_words(after)}, for "
+                f"{span_words(period_due(after))}.")
     return (f"Not this week, sir. Your next hours day is "
             f"{date_words(nxt)}, for {span_words(period_due(nxt))}.")
 

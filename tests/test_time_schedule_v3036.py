@@ -177,6 +177,27 @@ class HoursSubmittedTests(unittest.TestCase):
         self.assertIn("are due now", hours_calendar.status_line(
             today, _ANCHOR, "2026-11-23"))
 
+    def test_which_period_my_hours_are_in_means(self):
+        f = hours_calendar.submitted_hours_day
+        # Hours week (live 12-11, a Friday): the period due this week.
+        self.assertEqual(f(date(2026, 12, 11), _ANCHOR), date(2026, 12, 7))
+        # The other week, midweek: the one due most recently, turned in
+        # late - unless that one is already in.
+        self.assertEqual(f(date(2026, 12, 16), _ANCHOR), date(2026, 12, 7))
+        self.assertEqual(f(date(2026, 12, 16), _ANCHOR, "2026-12-07"),
+                         date(2026, 12, 21))
+        # Friday to Sunday before an hours day: the period ending now.
+        for d in (18, 19, 20):
+            with self.subTest(d=d):
+                self.assertEqual(f(date(2026, 12, d), _ANCHOR),
+                                 date(2026, 12, 21))
+        line = hours_calendar.status_line(date(2026, 12, 20), _ANCHOR,
+                                          "2026-12-21")
+        self.assertTrue(line.startswith(
+            "Your hours for Monday, December 7 to Sunday, December 20 are "
+            "in, sir."), line)
+        self.assertIn("next hours day is Monday, January 4", line)
+
     def test_latest_hours_day(self):
         self.assertEqual(hours_calendar.latest_hours_day(
             date(2026, 12, 11), _ANCHOR), date(2026, 12, 7))

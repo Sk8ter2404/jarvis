@@ -89,6 +89,22 @@ class BareHourCancelTests(_Case):
         self.assertEqual(out, "There is no alarm #7, sir.")
         self.assertEqual(len(self._ids()), 1)
 
+    def test_a_spoken_three_digit_clock_is_a_time_not_an_id(self):
+        # Review 2026-12-11: "730" fits the id pattern too, and was answered
+        # "There is no alarm #730" with both alarms left set. set_alarm
+        # reads "422" as 4:22, so the brain sends that form to cancel too.
+        for arg, hour, minute, said in (("730", 7, 30, "7:30 AM"),
+                                        ("422", 16, 22, "4:22 PM")):
+            with self.subTest(arg=arg):
+                hit = self._add(hour, minute=minute)
+                other = self._add(21)
+                out = self._quiet(self.actions["cancel_alarm"], arg)
+                self.assertIn(f"Cancelled the {said}", out)
+                self.assertNotIn(hit, self._ids())
+                self.assertIn(other, self._ids())
+                self._quiet(self.actions["cancel_alarm"], str(other))
+                self.assertEqual(self._ids(), [])
+
     def test_an_hour_with_no_alarm_on_the_hour_takes_the_one_in_it(self):
         self._add(6, minute=15)
         out = self._quiet(self.actions["cancel_alarm"], "at 6")

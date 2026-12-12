@@ -298,9 +298,10 @@ def register(actions: dict) -> None:
         if hit:
             return hit
         # "Remind me to buy X" filed X on the SHOPPING list (live
-        # 2026-12-11: "take zip ties off my reminders" found nothing).
+        # 2026-12-11: "take zip ties off my reminders" found nothing). Only
+        # items a remind-me filed there: milk he added himself stays put.
         try:
-            removed, candidates = _ur.remove_matching(what)
+            removed, candidates = _ur.remove_matching(what, via="reminder")
         except Exception:
             removed, candidates = None, []
         if removed:

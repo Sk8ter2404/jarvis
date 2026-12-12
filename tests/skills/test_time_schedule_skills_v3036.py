@@ -76,6 +76,14 @@ class RemindersListTests(_DataDir):
         self.assertIn("I don't see 'gravel'",
                       self.actions["remove_reminder_item"]("gravel"))
 
+    def test_a_plain_shopping_item_is_not_a_reminder_to_remove(self):
+        # Review 2026-12-11: "take milk off my reminders" must not take the
+        # milk he put on the shopping list himself.
+        self.actions["add_shopping_item"]("milk")
+        out = self.actions["remove_reminder_item"]("milk")
+        self.assertIn("I don't see 'milk'", out)
+        self.assertIn("milk", self.actions["show_shopping_list"](""))
+
     def test_list_reminders_reads_every_store(self):
         self.assertIn("You have no reminders",
                       self.actions["list_reminders"](""))
@@ -133,6 +141,22 @@ class HoursSubmittedTests(_DataDir):
                           self.actions["hours_reminder_fire"](""))
         self.assertEqual(self.mod._submitted(), "2026-12-07")
 
+    def test_turned_in_on_the_sunday_before_the_hours_day(self):
+        # Review 2026-12-11: on the period's last day, "my hours are in"
+        # is the period ending today, and the next day's reminder is not
+        # said.
+        with mock.patch.object(self.mod, "_now",
+                               lambda: datetime(2026, 12, 20, 18, 0)):
+            out = self.actions["hours_submitted"]("")
+            self.assertIn("December 7 to Sunday, December 20 are in", out)
+            self.assertIn("Monday, January 4", out)
+        self.assertEqual(self.mod._submitted(), "2026-12-21")
+        with mock.patch.object(self.mod, "_now",
+                               lambda: datetime(2026, 12, 21, 9, 30)):
+            self.assertEqual(self.actions["hours_reminder_fire"](""), "")
+            self.assertIn("are in", self.actions["hours_status"](""))
+        self.assertEqual(self.said, [])
+
 
 class TimerCancelLabelTests(_DataDir):
     def test_an_unlabelled_timer_is_not_read_as_your_timer_is_up(self):
@@ -186,6 +210,15 @@ class RainLaterTests(_wx._Base):
             with self.subTest(t=t):
                 self.assertEqual(mod._resolve_when(t, _wx._TODAY),
                                  ("later", None))
+
+    def test_later_this_week_is_not_later_today(self):
+        mod, _ = self._load()
+        for t in ("is it gonna rain later this week",
+                  "what's the weather later in the week",
+                  "later next week"):
+            with self.subTest(t=t):
+                self.assertNotEqual(mod._resolve_when(t, _wx._TODAY),
+                                    ("later", None))
 
     def test_live_is_it_gonna_rain_later_answers_yes_or_no(self):
         out = self._ask("is it gonna rain later")

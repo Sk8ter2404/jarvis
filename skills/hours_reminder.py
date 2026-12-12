@@ -258,11 +258,14 @@ def register(actions: dict) -> None:
         until the next period (owner 2026-12-11 16:52). Saved in
         data/hours_reminder.json; a failed save says so."""
         today = _now().date()
-        monday = _cal.latest_hours_day(today, _anchor())
+        # Friday to Sunday before an hours day: the period ending now,
+        # turned in early - not the one before it (review 2026-12-11).
+        monday = _cal.submitted_hours_day(today, _anchor(), _submitted())
         if not _save_state(submitted=monday.isoformat()):
             return ("I couldn't save that, sir - I may still remind you "
                     "about these hours.")
-        nxt = _cal.next_hours_day(today, _anchor(), include_today=False)
+        nxt = _cal.next_hours_day(max(today, monday), _anchor(),
+                                  include_today=False)
         return (f"Noted, sir: your hours for "
                 f"{_cal.span_words(_cal.period_due(monday))} are in. Your "
                 f"next hours day is {_cal.date_words(nxt)}.")

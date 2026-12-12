@@ -1530,9 +1530,10 @@ def cancel_alarm(args: str = "") -> str:
         want_all = False
         low = ""                           # the one ringing
     by_id = None if want_all else _CANCEL_ID_RE.fullmatch(norm)
-    # A bare number is an id first; the id branch below falls back to the
-    # alarm AT that hour.
-    targets = None if (want_all or by_id) else _clock_targets(low)
+    # A live id is an id first (below). A spoken clock the id pattern also
+    # fits ("730", "422" - set_alarm reads those as 7:30 / 4:22) keeps its
+    # time, and a bare hour ("9") falls back to the alarm AT that hour.
+    targets = None if want_all else _clock_targets(low)
     plain = bool(_CANCEL_NEXT_RE.fullmatch(low))
     with _lock:
         me = _ringing[0]

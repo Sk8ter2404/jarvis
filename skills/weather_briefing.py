@@ -631,8 +631,11 @@ def _resolve_when(text: str, today: date):
     if re.search(r"\b(?:tonight|this evening|overnight)\b", t):
         return ("tonight", None)
     # v3.0.36, live 2026-12-11: "is it gonna rain later" read the current
-    # conditions. Later today is the hours left today.
-    if re.search(r"\b(?:later(?: on| today)?|this afternoon|"
+    # conditions. Later today is the hours left today - not "later this
+    # week / in the month", which is not today at all.
+    if re.search(r"\b(?:later(?!\s+(?:this|next|in\s+the)\s+"
+                 r"(?:week|weekend|month|year)\b)(?: on| today)?|"
+                 r"this afternoon|"
                  r"(?:the )?rest of (?:the day|today)|"
                  r"in a (?:bit|while|few hours)|this arvo)\b", t):
         return ("later", None)
