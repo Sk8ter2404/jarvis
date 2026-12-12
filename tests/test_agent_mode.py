@@ -1558,7 +1558,10 @@ class FileDenyPathFormTests(unittest.TestCase):
 
     # Drive letters only exist on Windows (the only place a job runs): off
     # Windows os.path.abspath("C:/...") is a relative path under the checkout.
-    @unittest.skipUnless(sys.platform == "win32", "drive-letter paths are Windows-only")
+    # These two guard on os.name, not sys.platform: the path flavour comes from
+    # os.path (ntpath vs posixpath), which os.name decides. ci-sim fakes only
+    # sys.platform, so os.path stays ntpath there and these must still pick nt.
+    @unittest.skipUnless(os.name == "nt", "drive-letter paths are Windows-only")
     def test_both_spellings(self):
         rules = A.deny_rules("C:/JARVIS-agent/conf/x")
         self.assertIn("Read(//c/JARVIS-agent/conf/**)", rules)
@@ -1569,7 +1572,7 @@ class FileDenyPathFormTests(unittest.TestCase):
             if m:
                 self.assertIn(f"Read(//{m.group(1).lower()}/", "\n".join(rules))
 
-    @unittest.skipIf(sys.platform == "win32", "the POSIX counterpart of test_both_spellings")
+    @unittest.skipIf(os.name == "nt", "the POSIX counterpart of test_both_spellings")
     def test_posix_roots_have_one_spelling(self):
         # No drive letter, so no second "//c/..." spelling: one rule per tool.
         self.assertEqual(A._rule_paths("/srv/JARVIS-agent/conf"), ["srv/JARVIS-agent/conf"])
