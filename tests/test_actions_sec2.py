@@ -112,6 +112,27 @@ class _BaseActTest(unittest.TestCase):
         # path re-pin it via pin_smtc_transport / pin_smtc_snapshot.
         self.pin_smtc_transport(None)
         self.pin_smtc_snapshot(None)
+        # The live Apple Music web-player window scan (the monolith's
+        # _apple_music_web_player_titles, an EnumWindows title read) is the
+        # window boundary of "open Apple Music" / music_status: no web player
+        # is open unless a test says so.
+        self.bc._apple_music_web_player_titles.return_value = []
+        # The videos JARVIS started (core.state._jarvis_started_media_titles,
+        # 2026-12-11) are process-wide state stamped with the real clock: one
+        # left by an earlier test counted as "the music" here for half an
+        # hour (16 failures in the v3.0.35 full gate). Every test starts with
+        # none; a test that needs one sets it (SmtcTransportTests._started).
+        self.pin_started_media()
+
+    def pin_started_media(self, *pairs):
+        """Pin core.state._jarvis_started_media_titles (in place: core.state
+        and the monolith share the one list) to ``pairs`` of (title, epoch
+        seconds) for this test, restored after it."""
+        from core import state as _state
+        lst = _state._jarvis_started_media_titles
+        saved = list(lst)
+        lst[:] = list(pairs)
+        self.addCleanup(lst.__setitem__, slice(None), saved)
 
     def pin_smtc_transport(self, result):
         """Pin core.media_now_playing.transport. ``result`` is its return
@@ -338,6 +359,24 @@ class LaunchAppTests(_BaseActTest):
         out = A._act_launch_app("apple music")
         self.assertIn("could not open Apple Music", out)
         self.assertIn("no browser", out)
+
+    def test_apple_music_already_open_is_not_opened_again(self):
+        # The live web-player scan (faked) finds the player: no second tab.
+        self.bc._apple_music_web_player_titles.return_value = [
+            "Apple Music - Web Player - Google Chrome"]
+        out = A._act_launch_app("Apple Music")
+        self.bc._open_url_in_browser.assert_not_called()
+        self.assertEqual(out, "Apple Music is already open in the browser, sir.")
+
+    def test_a_youtube_video_jarvis_started_does_not_read_as_open(self):
+        # v3.0.35 gate (2026-12-11): a video JARVIS started is "the music"
+        # for next / previous only, never an open Apple Music.
+        import time as _t
+        self.pin_started_media(("Loud Song (Official Video)", _t.time() - 60))
+        self.bc._open_url_in_browser.return_value = "chrome"
+        out = A._act_launch_app("apple music")
+        self.bc._open_url_in_browser.assert_called_once()
+        self.assertIn("opened Apple Music in the browser", out)
 
     def test_known_app_launches(self):
         self.bc._resolve_known_app.return_value = r"C:\Apps\bambu.exe"
@@ -663,12 +702,7 @@ class SmtcTransportTests(_BaseActTest):
             "artist": "bandVEVO"}
 
     def _started(self, *pairs):
-        from core import state as _state
-        saved = list(_state._jarvis_started_media_titles)
-        _state._jarvis_started_media_titles[:] = list(pairs)
-        self.addCleanup(
-            lambda: _state._jarvis_started_media_titles.__setitem__(
-                slice(None), saved))
+        self.pin_started_media(*pairs)
 
     def test_next_song_skips_a_vevo_music_video(self):
         self.sessions(dict(self.VEVO))
@@ -883,6 +917,29 @@ class OpenAppleMusicTests(_BaseActTest):
         self.bc._open_url_in_browser.assert_not_called()
         self.assertIn("already open in the browser", out)
 
+    def test_a_youtube_video_jarvis_started_is_not_an_open_apple_music(self):
+        # v3.0.35 gate (2026-12-11): the videos JARVIS started count as "the
+        # music" for next / previous only. Mixed into the Apple Music read,
+        # "open Apple Music" answered "already open in the browser" for half
+        # an hour after any YouTube song, and opened nothing.
+        import time as _t
+        self.pin_started_media(("Loud Song (Official Video)", _t.time() - 60))
+        self.bc._apple_music_web_player_titles.return_value = []
+        self.bc._open_url_in_browser.return_value = "chrome"
+        out = A._act_open_apple_music("")
+        self.bc._open_url_in_browser.assert_called_once()
+        self.assertNotIn("already open", out)
+        self.assertEqual(out, "opened Apple Music in the browser, sir")
+
+    def test_the_web_player_is_still_found_with_a_started_video(self):
+        import time as _t
+        self.pin_started_media(("Loud Song (Official Video)", _t.time() - 60))
+        self.bc._apple_music_web_player_titles.return_value = [
+            "Apple Music - Web Player - Google Chrome"]
+        out = A._act_open_apple_music("")
+        self.bc._open_url_in_browser.assert_not_called()
+        self.assertEqual(out, "Apple Music is already open in the browser, sir.")
+
 
 # B089: music_status reports the owner's real player first — the Windows
 # media session, then the browser web player — and only then the Store app.
@@ -1000,6 +1057,24 @@ class MusicStatusTests(_BaseActTest):
         self.patch_apple_music_app_none()
         out = A._act_music_status("")
         self.assertIn("isn't open", out)
+
+    def test_a_youtube_video_jarvis_started_is_not_apple_music(self):
+        # v3.0.35 gate (2026-12-11): a video JARVIS started is "the music"
+        # for next / previous, never "Apple Music is open in the browser" or
+        # "that looks like the Apple Music web player".
+        import time as _t
+        self.pin_started_media(("Loud Song live in the garage", _t.time() - 60))
+        self.patch_apple_music_app(running=False, installed=True)
+        self.pin_smtc_snapshot({"app": "Chrome",
+                                "title": "Loud Song live in the garage",
+                                "artist": "Some Channel", "status": "playing",
+                                "playing": True})
+        out = A._act_music_status("")
+        self.assertNotIn("open in the browser", out)
+        self.assertNotIn("Apple Music web player", out)
+        self.assertIn("isn't open", out)
+        self.assertIn("Loud Song live in the garage by Some Channel is "
+                      "playing in Chrome", out)
 
 
 # ── _act_queue_task ──────────────────────────────────────────────────────────

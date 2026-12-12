@@ -156,39 +156,151 @@ def find_direct_url(query: str) -> str | None:
     return None
 
 
-def _close_prior_youtube_windows() -> None:
-    """Best-effort: close a prior YouTube TAB so a new video REUSES one tab
-    instead of piling up. No-op without pygetwindow, and never raises.
+_BROWSER_MARKERS = ("chrome", "edge", "firefox", "brave", "opera")
+# The monolith's media services whose dedicated window holds a YouTube video
+# (bobert_companion._JARVIS_MEDIA_WINDOW_HWND keys).
+_YOUTUBE_SERVICE_KEYS = ("youtube", "youtube_music")
+_WM_CLOSE = 0x0010
+# How long a posted WM_CLOSE gets to take the window away before it is called
+# not closed, and how often that is checked.
+_CLOSE_VERIFY_S = 2.0
+_CLOSE_POLL_S = 0.1
 
-    PER-TAB, NOT PER-WINDOW (2026-07-14 audit — this destroyed user data).
-    A Windows browser window's TITLE is the title of its ACTIVE TAB, so the
-    old `w.close()` sent WM_CLOSE to the whole top-level window: an owner
-    sitting on a YouTube tab in a 12-tab Chrome window lost ALL TWELVE tabs
-    every time they said "play X on youtube". The intent was always a
-    per-tab operation. Activate the window and send Ctrl+W, which closes
-    exactly the YouTube tab that made the title match and leaves the rest of
-    the window (and every other window) alone. If we cannot activate it, we
-    close NOTHING — an extra tab is infinitely cheaper than lost tabs.
-    """
+
+# ── the real-window boundary (each one patched in tests) ───────────────────
+def _jarvis_youtube_hwnds() -> dict:
+    """{service key: window handle} of the YouTube windows JARVIS HIMSELF
+    opened and recorded (bobert_companion._JARVIS_MEDIA_WINDOW_HWND), or {}
+    when the monolith is not loaded. Never raises."""
     try:
-        import pygetwindow as gw
-        wins = gw.getAllWindows()
+        bc = sys.modules.get("bobert_companion")
+        reg = getattr(bc, "_JARVIS_MEDIA_WINDOW_HWND", None)
+        if not isinstance(reg, dict):
+            return {}
+        return {k: reg[k] for k in _YOUTUBE_SERVICE_KEYS
+                if isinstance(reg.get(k), int) and reg.get(k)}
     except Exception:
-        return
-    for w in wins:
-        t = (getattr(w, "title", "") or "").lower()
-        if "youtube" in t and any(b in t for b in
-                                  ("chrome", "edge", "firefox", "brave", "opera")):
-            try:
-                w.activate()
-                time.sleep(0.25)
-                import pyautogui
-                pyautogui.hotkey("ctrl", "w")
-                time.sleep(0.15)
-            except Exception:
-                # Could not focus / no pyautogui — leave the user's window
-                # completely untouched rather than closing it wholesale.
-                pass
+        return {}
+
+
+def _forget_jarvis_hwnd(key: str, hwnd: int) -> None:
+    """Drop ``key`` from the monolith's window record, only while it still
+    names ``hwnd`` (a later open may have replaced it). Never raises."""
+    try:
+        bc = sys.modules.get("bobert_companion")
+        reg = getattr(bc, "_JARVIS_MEDIA_WINDOW_HWND", None)
+        if isinstance(reg, dict) and reg.get(key) == hwnd:
+            reg.pop(key, None)
+    except Exception:
+        pass
+
+
+def _user32():
+    """The real user32 - the one handle on the owner's windows below (tests
+    patch this with a fake). Raises where there is none (not Windows)."""
+    import ctypes
+    return ctypes.WinDLL("user32")
+
+
+def _hwnd_arg(hwnd: int):
+    """``hwnd`` as a pointer-sized HWND (wintypes.HWND is a c_void_p): a bare
+    Python int is passed to a foreign function as a 32-bit C int."""
+    import ctypes
+    return ctypes.c_void_p(int(hwnd))
+
+
+def _window_title(hwnd: int) -> str:
+    """The window's title ("" when unreadable / gone). Reads only."""
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(512)
+        _user32().GetWindowTextW(_hwnd_arg(hwnd), buf, 512)
+        return buf.value or ""
+    except Exception:
+        return ""
+
+
+def _window_exists(hwnd: int) -> bool:
+    """True while ``hwnd`` is still a window. Reads only."""
+    try:
+        return bool(_user32().IsWindow(_hwnd_arg(hwnd)))
+    except Exception:
+        return False
+
+
+def _post_wm_close(hwnd: int) -> bool:
+    """Post WM_CLOSE to exactly ``hwnd`` - the window's X button, never a
+    kill. PostMessage does not activate, raise or focus the window, and no
+    key or mouse input is sent. True when the message was queued."""
+    try:
+        import ctypes
+        # UINT msg, WPARAM (pointer-sized unsigned), LPARAM (pointer-sized
+        # signed) - the ctypes.wintypes shapes, without importing wintypes.
+        return bool(_user32().PostMessageW(
+            _hwnd_arg(hwnd), ctypes.c_uint(_WM_CLOSE), ctypes.c_size_t(0),
+            ctypes.c_ssize_t(0)))
+    except Exception:
+        return False
+
+
+def _close_prior_youtube_windows() -> int:
+    """Best-effort: close the YouTube window JARVIS HIMSELF opened for the
+    last video, so a new one does not play over it. Returns how many windows
+    were closed AND confirmed gone. Never raises.
+
+    NO FOCUS, NO KEYS, NOTHING OF HIS (2026-12-11, the owner's rule: JARVIS
+    never steals focus or drives the mouse / keyboard to manage windows).
+    This used to activate() every browser window whose title said YouTube
+    (SetForegroundWindow) and press Ctrl+W into it - the input guard caught
+    it in the v3.0.35 gate, aimed at a real Chrome window on the desk.
+
+    Never a window merely titled YouTube (2026-07-14 audit, user data lost):
+    a browser window's TITLE is its ACTIVE TAB's, so WM_CLOSE to "a YouTube
+    window" closed the owner's whole 12-tab Chrome window. Only the handle
+    the monolith recorded for the window IT opened (_JARVIS_MEDIA_WINDOW_HWND,
+    the same rule _close_browser_windows_matching's safe mode keeps) is
+    closed, and only while that window is still a browser window showing
+    YouTube (a reused handle, or a window he took over and navigated away,
+    is left alone). WM_CLOSE is posted to that handle - nothing is brought to
+    the front - and it counts only once the window is gone; one still there
+    after _CLOSE_VERIFY_S is reported and left. With no recorded window,
+    nothing is closed: the video opens beside the old one, which is far
+    cheaper than his tabs or his focus."""
+    closed = 0
+    try:
+        targets = _jarvis_youtube_hwnds()
+    except Exception:
+        return 0
+    for key, hwnd in targets.items():
+        try:
+            if not _window_exists(hwnd):
+                _forget_jarvis_hwnd(key, hwnd)
+                continue
+            t = (_window_title(hwnd) or "").lower()
+            if "youtube" not in t or not any(b in t for b in _BROWSER_MARKERS):
+                continue
+            if not _post_wm_close(hwnd):
+                print(f"  [youtube-direct] could not ask JARVIS's {key} "
+                      f"window to close; left it open", flush=True)
+                continue
+            gone = not _window_exists(hwnd)
+            for _ in range(max(1, int(round(_CLOSE_VERIFY_S / _CLOSE_POLL_S)))):
+                if gone:
+                    break
+                time.sleep(_CLOSE_POLL_S)
+                gone = not _window_exists(hwnd)
+            if gone:
+                _forget_jarvis_hwnd(key, hwnd)
+                closed += 1
+                print(f"  [youtube-direct] closed JARVIS's previous {key} "
+                      f"window (confirmed gone)", flush=True)
+            else:
+                print(f"  [youtube-direct] JARVIS's previous {key} window "
+                      f"is still open {_CLOSE_VERIFY_S:.0f}s after the "
+                      f"close request; left it", flush=True)
+        except Exception:
+            continue
+    return closed
 
 
 def youtube_search_direct(query: str) -> str:
@@ -203,8 +315,9 @@ def youtube_search_direct(query: str) -> str:
     if not query:
         return "no query given, sir"
 
-    # Reuse one video tab: close any prior YouTube window before opening this
-    # one so videos don't pile up (mirrors the music single-tab behaviour).
+    # Don't play over the last video: close the YouTube window JARVIS himself
+    # opened for it (by its recorded handle, never by title, never with focus
+    # or keys) before opening this one.
     _close_prior_youtube_windows()
 
     cmd = _probe_ytdlp()

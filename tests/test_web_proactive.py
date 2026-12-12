@@ -88,6 +88,12 @@ NOT_PROACTIVE = {
     "ACTION_FIT_ROBOT_SPEAK_ENFORCE": "a gate on the robot's speak action "
                                       "(only when sir makes the robot the "
                                       "speaker); starts nothing",
+    "ACTION_FIT_ROBOT_MOTION_ENFORCE": "a gate on the robot's move / explore "
+                                       "/ reset actions (core/action_fit "
+                                       "rule 9: refused when sir's words "
+                                       "name no robot); it only refuses an "
+                                       "action inside sir's own turn and "
+                                       "starts nothing",
     "AUDIO_AUTOSWITCH_DEFER_DURING_MEDIA": "a condition on audio auto-switch "
                                            "(its row): waits while media "
                                            "plays, starts nothing",

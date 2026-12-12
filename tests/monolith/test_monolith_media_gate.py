@@ -343,6 +343,30 @@ class ProbeTests(_Base):
             other = np.ones(16000, dtype=np.float32)
             self.assertAlmostEqual(bc._media_probe_result(other), 0.2)
 
+    def test_the_harness_default_never_opens_the_real_meter(self):
+        # 2026-12-11: every mic capture a monolith test drives starts this
+        # probe; unfaked, it opened the owner's real render-device sessions
+        # (core.media_gate._pycaw_sessions, pycaw GetSpeakers) 35-37 times a
+        # full run. load_monolith pins _media_probe_read to "nothing
+        # playing", so neither the meter nor the media session is read.
+        bc = self.bc
+        other = np.full(16000, 0.25, dtype=np.float32)
+        with mock.patch("core.media_gate._pycaw_sessions",
+                        side_effect=AssertionError("real meter read")) as sess, \
+                mock.patch.object(bc, "_smtc_media_playing",
+                                  side_effect=AssertionError("real SMTC read")):
+            self.assertEqual(bc._media_probe_result(other), 0.0)
+        sess.assert_not_called()
+
+    def test_the_real_probe_reads_the_meter_without_jarvis(self):
+        # The harness replaces the function, so pin the real one's source:
+        # the PC's playback meter, JARVIS's own process excluded.
+        with open(inspect.getsourcefile(self.bc), encoding="utf-8") as f:
+            src = f.read()
+        body = src[src.index("def _media_probe_read()"):]
+        body = body[:body.index("\ndef ")]
+        self.assertIn("_media_gate.pc_audio_peak((os.getpid(),))", body)
+
     def test_disabled_gate_never_reads_the_meter(self):
         bc = self.bc
         with mock.patch.object(bc, "MEDIA_VOICE_GATE_ENABLED", False), \

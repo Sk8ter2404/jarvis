@@ -101,6 +101,16 @@ def load_monolith():
     # plays music would see "music" and count / print for real. No music;
     # a test that needs music patches _music_meter (or _music_read_state).
     bc._music_meter = lambda: (0.0, False)
+    # The media gate's playback meter, the same kind of read (2026-12-11):
+    # every mic capture a test drives (record_speech, the standby / wake
+    # paths, the turn-timing and self-echo sequences) starts a "media-probe"
+    # thread whose _media_probe_read -> core.media_gate.pc_audio_peak opened
+    # the owner's REAL render-device sessions (pycaw GetSpeakers). The input
+    # guard refused 35-37 such reaches per full run (v3.0.33 - v3.0.35), each
+    # one a real COM read when the guard is off. Nothing playing here (0.0,
+    # so no media-session read follows either); a test that needs PC audio
+    # patches _media_probe_read (tests/monolith/test_monolith_media_gate.py).
+    bc._media_probe_read = lambda: 0.0
     _bc = bc
     return bc
 
@@ -181,6 +191,12 @@ _MONOLITH_RESTORE_NAMES = (
     "_daemons_paused", "_debug_mode", "_audio_master_enabled",
     "_audio_aec_enabled", "_audio_ns_enabled", "_audio_agc_enabled",
     "_jarvis_played_music_at", "_ambient_music_last_hit", "_ambient_music_hits",
+    # (2026-12-11) the videos JARVIS started (core.media_now_playing.
+    # note_started_media, stamped with the REAL clock by _streaming_auto_play):
+    # a leaked title counts as "the music" for half an hour, and leaked into
+    # core.actions' Apple Music reads it failed 16 tests/test_actions_sec2.py
+    # tests in the v3.0.35 full gate.
+    "_jarvis_started_media_titles",
     "_session_resume_done", "_main_loop_heartbeat",
     "_last_heartbeat_publish", "_main_loop_heartbeat_path_cache",
     "_bg_handoff_grace_s",

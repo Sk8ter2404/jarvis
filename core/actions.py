@@ -1951,17 +1951,31 @@ def _started_media_window_s(bc) -> float:
 
 def _web_player_titles(bc) -> tuple:
     """The live Apple Music web-player window titles (the monolith's
-    _apple_music_web_player_titles), plus the titles of the videos JARVIS
-    himself started within MUSIC_GRACE_PERIOD (2026-12-11, core.
-    media_now_playing.recent_started_titles: a session playing one of those
-    counts as the music), or () when none. Never raises."""
+    _apple_music_web_player_titles), or () when unreadable. Never raises.
+
+    ONLY Apple Music: "open Apple Music" (already open?) and music_status
+    ("Apple Music is open in the browser") read this. A YouTube video JARVIS
+    started is not Apple Music - see _music_session_titles for the transport
+    read that also counts those (2026-12-11 gate review: mixing them here
+    made "open Apple Music" answer "already open" for half an hour after any
+    YouTube song)."""
     try:
         titles = bc._apple_music_web_player_titles()
     except Exception:
-        titles = ()
+        return ()
     if not isinstance(titles, (list, tuple)):
-        titles = ()
-    out = tuple(t for t in titles if isinstance(t, str) and t)
+        return ()
+    return tuple(t for t in titles if isinstance(t, str) and t)
+
+
+def _music_session_titles(bc) -> tuple:
+    """The titles a browser media session may carry and still be THE MUSIC
+    for next / previous / pause / resume: the live Apple Music web-player
+    titles (_web_player_titles) plus the videos JARVIS himself started
+    within MUSIC_GRACE_PERIOD (2026-12-11, core.media_now_playing.
+    recent_started_titles). Transport only - never "is Apple Music open".
+    Never raises."""
+    out = _web_player_titles(bc)
     try:
         from core.media_now_playing import recent_started_titles
         out += tuple(recent_started_titles(_started_media_window_s(bc)))
@@ -1984,7 +1998,7 @@ def _smtc_transport_reply(op: str) -> "str | None":
     a window just to send a key."""
     try:
         from core.media_now_playing import transport as _smtc_transport
-        res = _smtc_transport(op, web_player_titles=_web_player_titles(_bc()))
+        res = _smtc_transport(op, web_player_titles=_music_session_titles(_bc()))
     except Exception:
         return None
     if res is None:

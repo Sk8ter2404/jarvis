@@ -329,48 +329,63 @@ class YoutubeSearchClosesTabNotWindowTests(unittest.TestCase):
     owner sitting on a YouTube tab in a 12-tab Chrome window lost ALL TWELVE
     tabs on every "play X on youtube"."""
 
+    # 2026-12-11: the 07-14 repair (activate the window, press Ctrl+W) stole
+    # the owner's focus and typed into his browser; it now closes ONLY the
+    # window JARVIS recorded opening, by a posted WM_CLOSE, with no focus and
+    # no keys (tests/skills/test_youtube_search.py CloseOwnYoutubeWindowTests).
+    # What this finding guards is unchanged: the owner's YouTube window is
+    # never closed - not wholesale, and not one tab of it either.
+
     def _load(self):
         mod, _actions = load_skill_isolated("youtube_search")
         return mod
+
+    def _run(self, mod, win, record, title):
+        fake_gw = mock.Mock()
+        fake_gw.getAllWindows.return_value = [win]
+        fake_pag = mock.Mock()
+        posted = []
+        with mock.patch.dict(sys.modules, {"pygetwindow": fake_gw,
+                                           "pyautogui": fake_pag}), \
+             mock.patch.object(mod, "_jarvis_youtube_hwnds",
+                               return_value=record), \
+             mock.patch.object(mod, "_window_exists", return_value=True), \
+             mock.patch.object(mod, "_window_title", return_value=title), \
+             mock.patch.object(mod, "_post_wm_close",
+                               side_effect=lambda h: posted.append(h) or False), \
+             mock.patch.object(mod.time, "sleep"), \
+             mock.patch("builtins.print"):
+            mod._close_prior_youtube_windows()
+        return fake_gw, fake_pag, posted
 
     def test_never_calls_window_close(self):
         mod = self._load()
         win = mock.Mock()
         win.title = "Take On Me - YouTube - Google Chrome"
-        fake_gw = mock.Mock()
-        fake_gw.getAllWindows.return_value = [win]
-        fake_pag = mock.Mock()
-        with mock.patch.dict(sys.modules, {"pygetwindow": fake_gw,
-                                           "pyautogui": fake_pag}), \
-             mock.patch.object(mod.time, "sleep"):
-            mod._close_prior_youtube_windows()
+        gw, pag, posted = self._run(mod, win, {}, win.title)
         win.close.assert_not_called()          # THE regression
-        win.activate.assert_called_once()
-        fake_pag.hotkey.assert_called_once_with("ctrl", "w")
+        win.activate.assert_not_called()       # and no focus steal
+        self.assertEqual(pag.mock_calls, [])   # and no Ctrl+W
+        self.assertEqual(posted, [])
 
-    def test_activation_failure_touches_nothing(self):
-        # If we cannot focus the window we must close NOTHING — an extra tab is
-        # infinitely cheaper than the owner's lost tabs.
+    def test_only_the_window_jarvis_opened_is_asked_to_close(self):
         mod = self._load()
         win = mock.Mock()
         win.title = "Take On Me - YouTube - Google Chrome"
-        win.activate.side_effect = RuntimeError("no focus")
-        fake_gw = mock.Mock()
-        fake_gw.getAllWindows.return_value = [win]
-        with mock.patch.dict(sys.modules, {"pygetwindow": fake_gw}):
-            mod._close_prior_youtube_windows()   # must not raise
+        gw, pag, posted = self._run(mod, win, {"youtube": 4242}, win.title)
+        self.assertEqual(posted, [4242])
         win.close.assert_not_called()
+        win.activate.assert_not_called()
+        self.assertEqual(pag.mock_calls, [])
 
     def test_non_youtube_window_untouched(self):
         mod = self._load()
         win = mock.Mock()
         win.title = "Billing - Google Chrome"
-        fake_gw = mock.Mock()
-        fake_gw.getAllWindows.return_value = [win]
-        with mock.patch.dict(sys.modules, {"pygetwindow": fake_gw}):
-            mod._close_prior_youtube_windows()
+        gw, pag, posted = self._run(mod, win, {"youtube": 4242}, win.title)
         win.close.assert_not_called()
         win.activate.assert_not_called()
+        self.assertEqual(posted, [])
 
 
 class AmbientListenClaimsBeforeOpenTests(unittest.TestCase):
