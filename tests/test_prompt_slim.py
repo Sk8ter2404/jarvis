@@ -137,6 +137,23 @@ class SkillExampleRoutingTests(unittest.TestCase):
                                         "gadget", self.parts)
         self.assertEqual(len(both), 2)
 
+    def test_right_now_is_not_a_direction(self):
+        # v3.0.36 round 3 (scorecard ms-28): "what's on my screen right now"
+        # routed a desk-robot block through its 'spin the robot right'
+        # example. "right" in a time / assent idiom routes no skill part; a
+        # real direction still does.
+        robot = ("DESK ROBOT (a small robot):\n"
+                 "  robot_move -- one move.\n"
+                 "    Example: 'spin the desk robot right' -> [ACTION: robot_move, spin right]\n")
+        parts = [("DESK ROBOT", robot)]
+        for said in ("what's on my screen right now", "do that right away",
+                     "all right, what song is this", "that's right, thanks"):
+            with self.subTest(said=said):
+                self.assertEqual(pr.select_skill_examples(said, parts), [])
+        self.assertEqual(pr.select_skill_examples("veer right", parts), [robot])
+        self.assertEqual(pr.select_skill_examples(
+            "spin the desk robot right now", parts), [robot])
+
     def test_a_follow_up_inherits_from_history(self):
         hist = [{"role": "user", "content": "launch the gadget"},
                 {"role": "assistant", "content": "Done, sir."}]

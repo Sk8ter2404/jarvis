@@ -782,6 +782,72 @@ class ExampleLinesBeforeSectionTests(unittest.TestCase):
         kept = [p.text for p in parts if p.label not in fit.dropped_parts][0]
         self.assertIn(kept, fit.messages[-1]["content"])
 
+    def test_each_sections_first_example_stays_when_that_is_enough(self):
+        # v3.0.36 round 3 (scorecard ms-28): a chained ask that routed two
+        # sections lost every example of one of them. When the slim fits
+        # with each section's FIRST example still in, that one stays.
+        timers = pb.TurnPart("TIMERS / REMINDERS", _TIMERS, pb.RANK_SECTION)
+        music = pb.TurnPart("MUSIC CONTROLS", _MUSIC, pb.RANK_SECTION)
+        t_groups = pb.example_groups(_TIMERS)
+        m_groups = pb.example_groups(_MUSIC)
+        t_rest = pb._without_groups(_TIMERS, t_groups[1:])
+        m_rest = pb._without_groups(_MUSIC, m_groups[1:])
+        fit = self._fit([timers, music], budget=self._tokens([t_rest, m_rest]))
+        self.assertTrue(fit.fits, fit)
+        self.assertEqual(fit.dropped_parts, ())
+        self.assertEqual(set(fit.slimmed_parts), {"TIMERS / REMINDERS", "MUSIC CONTROLS"})
+        sent = fit.messages[-1]["content"]
+        self.assertIn("'wake me up at 7'", sent)        # TIMERS' first
+        self.assertIn("'pause the music'", sent)        # MUSIC's first
+        self.assertIn("Examples:", sent)                # its example still under it
+        for gone in ("'wake me in an hour'", "[ACTION: cancel_timer, 3]",
+                     "'add eggs to my list'", "'resume'"):
+            self.assertNotIn(gone, sent)
+
+    def test_first_examples_go_only_when_nothing_else_fits(self):
+        # Every other example out is still over: the first ones may go too,
+        # still before any whole section (step 1b).
+        timers = pb.TurnPart("TIMERS / REMINDERS", _TIMERS, pb.RANK_SECTION)
+        music = pb.TurnPart("MUSIC CONTROLS", _MUSIC, pb.RANK_SECTION)
+        t_bare = pb._without_groups(_TIMERS, pb.example_groups(_TIMERS))
+        m_bare = pb._without_groups(_MUSIC, pb.example_groups(_MUSIC))
+        fit = self._fit([timers, music], budget=self._tokens([t_bare, m_bare]))
+        self.assertTrue(fit.fits, fit)
+        self.assertEqual(fit.dropped_parts, ())
+        self.assertEqual(set(fit.slimmed_parts), {"TIMERS / REMINDERS", "MUSIC CONTROLS"})
+        sent = fit.messages[-1]["content"]
+        self.assertNotIn("'wake me up at 7'", sent)
+        self.assertNotIn("'pause the music'", sent)
+        self.assertIn("set_alarm, <time>", sent)
+        self.assertIn("pause_music / resume_music", sent)
+
+    def test_a_section_with_one_example_keeps_it_when_others_can_pay(self):
+        # MUSIC's only remaining example is its first: the other section
+        # pays for the whole overflow.
+        one = ("\nMUSIC CONTROLS:\n"
+               "  now_playing — what is playing.\n"
+               "    'what song is on' → [ACTION: now_playing]")
+        music = pb.TurnPart("MUSIC CONTROLS", one, pb.RANK_SECTION)
+        timers = pb.TurnPart("TIMERS / REMINDERS", _TIMERS, pb.RANK_SECTION)
+        t1 = _TIMERS.replace(
+            "    'wake me in an hour'    → [ACTION: set_alarm, in an hour]\n", "")
+        fit = self._fit([timers, music], budget=self._tokens([t1, one]))
+        self.assertTrue(fit.fits, fit)
+        self.assertEqual(fit.slimmed_parts, ("TIMERS / REMINDERS",))
+        self.assertIn("'what song is on' → [ACTION: now_playing]",
+                      fit.messages[-1]["content"])
+
+    def test_next_example_never_picks_a_kept_first_example(self):
+        names = [["now_playing"], ["next_song"], ["play_music"]]
+        self.assertEqual(pb._next_example(names, set(), keep=1), 2)
+        self.assertEqual(pb._next_example(names, {2}, keep=1), 1)
+        self.assertEqual(pb._next_example(names, {1, 2}, keep=1), -1)
+        self.assertEqual(pb._next_example(names, {1, 2}), 0)
+        # The kept first one still counts as teaching its action: the
+        # later repeat of it goes before the other last-left example.
+        rep = [["now_playing"], ["next_song"], ["now_playing"], ["play_music"]]
+        self.assertEqual(pb._next_example(rep, set(), keep=1), 2)
+
     def test_only_section_parts_are_slimmed(self):
         # A directive (what the turn has to do) or an inherited section is
         # never slimmed: it goes whole in its own step, as before.

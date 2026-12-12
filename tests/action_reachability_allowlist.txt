@@ -125,6 +125,7 @@ kasa_smart_home_control :: skills/sh_kasa.py — Kasa-only handler kept under a 
 last_screen :: bobert_companion.py — no prompt coverage (2026-09-04 audit G2)
 learn_my_face :: skills/face_id.py — no prompt coverage (2026-09-04 audit G2)
 learn_their_face :: skills/face_id.py — no prompt coverage (2026-09-04 audit G2)
+list_reminders :: skills/shopping_list.py — code-only by design, as in v3.0.35: the fast path (core/fast_paths.is_reminder_list_request -> _run_reminder_list_shortcut) runs it for 'what reminders do I have' / 'what did I ask you to remind me about' BEFORE the brain. Taught as a token (v3.0.36 round 2) it pulled 'show my reminders' away from show_reminders_list (scorecard ms-14). The capability is reachable; this TOKEN is deliberately not taught (2026-12-12 v3.0.36)
 llm_costs :: bobert_companion.py — no prompt coverage (2026-09-04 audit G2)
 log_a_bug :: bobert_companion.py — no prompt coverage (2026-09-04 audit G2)
 low_power_mode :: skills/game_mode.py — no prompt coverage (2026-09-04 audit G2)

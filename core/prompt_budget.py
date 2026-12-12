@@ -70,7 +70,11 @@ that carries nothing after the tag and no attached note), but only when
 taking ALL of them out would bring the prompt in. Then it takes out as few
 as that needs: one per section per round, largest section first, each
 section's last example first. The action definitions, trigger phrases,
-rules and the header line always stay. When even every example is not
+rules and the header line always stay. Each section's FIRST example stays
+too whenever the slim fits without it (v3.0.36 round 3, scorecard ms-28: a
+chained "what's on my screen and what song is this" lost every MUSIC
+CONTROLS example, so only the screen half ran); only when that is not
+enough may the first examples go as well. When even every example is not
 enough, nothing is slimmed and step 1b runs as before. ``Fit.slimmed_parts``
 names the slimmed sections; ``describe`` says so before what was dropped.
 
@@ -671,8 +675,12 @@ def fit_chat(messages: Sequence, parts: Sequence[TurnPart] = (), *,
     #     (2026-12-11): only when that alone brings the prompt in.
     slimmed_parts: tuple = ()
     if now > budget:
-        slim = _slim_examples(kept, budget, measure, attach,
-                              head + pinned + [current])
+        # Each section's FIRST example stays when that is enough (round 3,
+        # 2026-12-12); only when it is not may the slim take those too.
+        slim = (_slim_examples(kept, budget, measure, attach,
+                               head + pinned + [current], keep_first=True)
+                or _slim_examples(kept, budget, measure, attach,
+                                  head + pinned + [current]))
         if slim is not None:
             kept, slimmed_parts, out, now = slim
     # 1b. One routed section instead of the history (2026-11-17): the
@@ -810,18 +818,21 @@ def _without_groups(text: str, groups) -> str:
 
 
 def _slim_examples(kept: List[TurnPart], budget: int, measure, attach,
-                   msgs: list):
+                   msgs: list, keep_first: bool = False):
     """Step 1a: ``(parts, slimmed labels, messages, tokens)`` with as few
     example groups taken out of the RANK_SECTION parts as bring the prompt
     within ``budget`` - one per section per round, the largest section
-    first, each section's last example first. None when no part has an
-    example group or taking every one out is still not enough (the caller
-    then trims as before)."""
+    first, each section's last example first. ``keep_first``: never take
+    out a section's FIRST example (a chained ask that routed two sections
+    keeps one anchor per half). None when no part has an example group
+    that may go, or taking every one that may go out is still not enough
+    (the caller then trims as before)."""
+    skip = 1 if keep_first else 0
     cands = []
     for i, p in enumerate(kept):
         if p.rank == RANK_SECTION:
             groups = example_groups(p.text)
-            if groups:
+            if len(groups) > skip:
                 cands.append((i, groups))
     if not cands:
         return None
@@ -836,7 +847,7 @@ def _slim_examples(kept: List[TurnPart], budget: int, measure, attach,
         labels = tuple(kept[i].label for i, _g in cands if gone.get(i))
         return parts, labels, trial, measure(trial)
 
-    every = render({i: set(range(len(g))) for i, g in cands})
+    every = render({i: set(range(skip, len(g))) for i, g in cands})
     if every[3] > budget:
         return None
     names = {i: [_ACTION_NAME_RE.findall("\n".join(
@@ -847,7 +858,7 @@ def _slim_examples(kept: List[TurnPart], budget: int, measure, attach,
     while True:
         moved = False
         for i, groups in order:
-            g = _next_example(names[i], gone[i])
+            g = _next_example(names[i], gone[i], keep=skip)
             if g >= 0:
                 gone[i].add(g)
                 moved = True
@@ -861,16 +872,18 @@ def _slim_examples(kept: List[TurnPart], budget: int, measure, attach,
 _ACTION_NAME_RE = re.compile(r"\[ACTION:\s*([a-z][a-z0-9_]*)")
 
 
-def _next_example(names: List[list], gone: set) -> int:
+def _next_example(names: List[list], gone: set, keep: int = 0) -> int:
     """The section's next example to take out: the last one whose actions
     all have another example still in (a repeat teaches least), else the
-    last one left. -1 when none is left."""
+    last one left. The first ``keep`` examples never go (they still count
+    as teaching their actions). -1 when none is left."""
     left = [g for g in range(len(names)) if g not in gone]
-    for g in reversed(left):
+    may_go = [g for g in left if g >= keep]
+    for g in reversed(may_go):
         others = [n for h in left if h != g for n in names[h]]
         if names[g] and all(n in others for n in names[g]):
             return g
-    return left[-1] if left else -1
+    return may_go[-1] if may_go else -1
 
 
 def _one_section_that_fits(kept: List[TurnPart], budget: int, measure,

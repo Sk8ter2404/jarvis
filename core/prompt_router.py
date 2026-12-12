@@ -2185,6 +2185,16 @@ def _stem_match(a: set, b: set) -> bool:
     return bool(sa & {_stem(y) for y in b})
 
 
+# v3.0.36 round 3 (scorecard ms-28): a screen + song question said "right
+# now" and routed a private desk-robot skill's whole block (~1k tokens)
+# through its "spin ... right" example; that block - not a parseable header
+# - rode in the last routed section's budget part. "right" in these idioms
+# is time or assent, never a direction, so it routes no skill part.
+_TIME_IDIOM_RE = re.compile(
+    r"\b(?:right (?:now|away|here|there|then)|all right|"
+    r"(?:that'?s|you'?re|thats|youre) right)\b", re.IGNORECASE)
+
+
 def select_skill_examples(user_text: str, parts: List[Tuple[str, str]],
                           history=None, also=None) -> List[str]:
     """The skill-example texts (from split_skill_examples) this turn
@@ -2194,9 +2204,9 @@ def select_skill_examples(user_text: str, parts: List[Tuple[str, str]],
     never route a part that documents a self-terminating action. Never
     raises; [] on a fault."""
     try:
-        own = _content_words(user_text)
+        own = _content_words(_TIME_IDIOM_RE.sub(" ", user_text or ""))
         extra = _routing_parts(user_text, history)[1:] + _also_parts(also)
-        hist = _content_words(" ".join(extra))
+        hist = _content_words(_TIME_IDIOM_RE.sub(" ", " ".join(extra)))
         out: List[str] = []
         for name, text in parts:
             first = text.split("\n", 1)[0]
