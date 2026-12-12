@@ -1558,6 +1558,9 @@ class FileDenyPathFormTests(unittest.TestCase):
 
     # Drive letters only exist on Windows (the only place a job runs): off
     # Windows os.path.abspath("C:/...") is a relative path under the checkout.
+    # These two guard on os.name, not sys.platform: the path flavour comes from
+    # os.path (ntpath vs posixpath), which os.name decides. ci-sim fakes only
+    # sys.platform, so os.path stays ntpath there and these must still pick nt.
     @unittest.skipUnless(os.name == "nt", "drive-letter paths are Windows-only")
     def test_both_spellings(self):
         rules = A.deny_rules("C:/JARVIS-agent/conf/x")
@@ -1693,7 +1696,7 @@ class FastAbortTests(unittest.TestCase):
         self.assertIn(("tree", 4242, True), order)
 
 
-@unittest.skipUnless(os.name == "nt", "Windows Job Objects")
+@unittest.skipUnless(sys.platform == "win32", "Windows Job Objects")
 class KillOnCloseJobTests(unittest.TestCase):
     """R3-18: a job's tree dies when JARVIS's Job Object handle closes - which
     Windows does on ANY JARVIS exit, TerminateProcess included."""
@@ -1942,7 +1945,7 @@ class _RecordingKill:
         return True
 
 
-@unittest.skipUnless(os.name == "nt", "Windows Job Objects")
+@unittest.skipUnless(sys.platform == "win32", "Windows Job Objects")
 class JobObjectOnTheRealPathTests(_Base):
     """R4-10 / R4-11 / R4-12: a job started by JobManager (which never passes
     job_object) is in a Job Object; stop_all and _hard_exit's stop_all_now

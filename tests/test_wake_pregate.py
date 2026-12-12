@@ -136,8 +136,9 @@ class WorkerTests(unittest.TestCase):
 
 
 @unittest.skipIf(importlib.util.find_spec("openwakeword") is None
-                 or importlib.util.find_spec("onnxruntime") is None,
-                 "openwakeword / onnxruntime not installed")
+                 or importlib.util.find_spec("onnxruntime") is None
+                 or wpg.model_dir() is None,
+                 "openwakeword / onnxruntime / bundled models not installed")
 class RealModelTests(unittest.TestCase):
     """Installed is not importable: under tools/run_tests_ci_sim.py (the
     Linux runner faked on Windows) onnxruntime's import fails with "DLL

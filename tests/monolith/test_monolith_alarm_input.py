@@ -26,7 +26,9 @@ import time
 import unittest
 from unittest import mock
 
-from tests._monolith_harness import MonolithGlobalsTestCase, requires_monolith
+from tests._monolith_harness import (
+    MonolithGlobalsTestCase, requires_monolith, shift_monotonic,
+)
 from tests._skill_harness import load_skill_isolated
 
 
@@ -34,6 +36,7 @@ from tests._skill_harness import load_skill_isolated
 class AlarmInputWitnessTests(MonolithGlobalsTestCase):
     def setUp(self):
         super().setUp()
+        shift_monotonic(self)   # 'N s ago' stays > 0 right after a boot
         bc = self.bc
         with contextlib.redirect_stdout(io.StringIO()):
             self.alarm, _acts = load_skill_isolated("alarm", register=False)
