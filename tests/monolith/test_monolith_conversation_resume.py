@@ -32,7 +32,7 @@ if _PROJECT not in sys.path:
     sys.path.insert(0, _PROJECT)
 
 from tests._monolith_harness import (  # noqa: E402
-    MonolithGlobalsTestCase, requires_monolith,
+    MonolithGlobalsTestCase, requires_monolith, shift_monotonic,
 )
 
 
@@ -50,6 +50,7 @@ class ConversationResumeTests(MonolithGlobalsTestCase):
 
     def setUp(self):
         super().setUp()
+        shift_monotonic(self)   # 'N s ago' stays > 0 right after a boot
         bc = self.bc
         self.assertIsNotNone(bc._bgm)
         self.d = tempfile.mkdtemp(prefix="conv_resume_")

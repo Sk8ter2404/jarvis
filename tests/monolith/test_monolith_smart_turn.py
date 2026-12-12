@@ -49,7 +49,9 @@ import time
 import unittest
 from unittest import mock
 
-from tests._monolith_harness import MonolithGlobalsTestCase, requires_monolith
+from tests._monolith_harness import (
+    MonolithGlobalsTestCase, requires_monolith, shift_monotonic,
+)
 # Modules, not names: discovery must not collect their TestCases again here.
 from tests import test_endpointing as _ept
 from tests import test_speculative_stt as _spec
@@ -1081,6 +1083,7 @@ class ShadowBootGraceTests(_Base):
 
     def setUp(self):
         super().setUp()
+        shift_monotonic(self)   # 'N s ago' stays > 0 right after a boot
         import time as _time
         bc = self.bc
         self._time = _time

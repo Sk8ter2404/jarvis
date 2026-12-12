@@ -1558,7 +1558,7 @@ class FileDenyPathFormTests(unittest.TestCase):
 
     # Drive letters only exist on Windows (the only place a job runs): off
     # Windows os.path.abspath("C:/...") is a relative path under the checkout.
-    @unittest.skipUnless(os.name == "nt", "drive-letter paths are Windows-only")
+    @unittest.skipUnless(sys.platform == "win32", "drive-letter paths are Windows-only")
     def test_both_spellings(self):
         rules = A.deny_rules("C:/JARVIS-agent/conf/x")
         self.assertIn("Read(//c/JARVIS-agent/conf/**)", rules)
@@ -1569,7 +1569,7 @@ class FileDenyPathFormTests(unittest.TestCase):
             if m:
                 self.assertIn(f"Read(//{m.group(1).lower()}/", "\n".join(rules))
 
-    @unittest.skipIf(os.name == "nt", "the POSIX counterpart of test_both_spellings")
+    @unittest.skipIf(sys.platform == "win32", "the POSIX counterpart of test_both_spellings")
     def test_posix_roots_have_one_spelling(self):
         # No drive letter, so no second "//c/..." spelling: one rule per tool.
         self.assertEqual(A._rule_paths("/srv/JARVIS-agent/conf"), ["srv/JARVIS-agent/conf"])
@@ -1693,7 +1693,7 @@ class FastAbortTests(unittest.TestCase):
         self.assertIn(("tree", 4242, True), order)
 
 
-@unittest.skipUnless(os.name == "nt", "Windows Job Objects")
+@unittest.skipUnless(sys.platform == "win32", "Windows Job Objects")
 class KillOnCloseJobTests(unittest.TestCase):
     """R3-18: a job's tree dies when JARVIS's Job Object handle closes - which
     Windows does on ANY JARVIS exit, TerminateProcess included."""
@@ -1942,7 +1942,7 @@ class _RecordingKill:
         return True
 
 
-@unittest.skipUnless(os.name == "nt", "Windows Job Objects")
+@unittest.skipUnless(sys.platform == "win32", "Windows Job Objects")
 class JobObjectOnTheRealPathTests(_Base):
     """R4-10 / R4-11 / R4-12: a job started by JobManager (which never passes
     job_object) is in a Job Object; stop_all and _hard_exit's stop_all_now

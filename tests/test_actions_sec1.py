@@ -1099,6 +1099,7 @@ class RestartTests(unittest.TestCase):
         fake._hard_exit.side_effect = SystemExit
         with _no_sleep(), \
                 mock.patch("threading.Timer"), \
+                mock.patch.object(A, "_release_native_resources"), \
                 mock.patch.object(A.subprocess, "Popen",
                                   side_effect=OSError("spawn fail")), \
                 mock.patch("builtins.print") as mprint:

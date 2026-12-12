@@ -1147,7 +1147,7 @@ def _set_unified_hud_hidden(hidden: bool) -> bool:
             raise
         return True
     except Exception as e:
-        print(f"  [hud] couldn't write the ✕ hide latch "
+        print(f"  [hud] couldn't write the close-button hide latch "
               f"(unified_hud_state.json): {type(e).__name__}: {e}")
         return False
 
