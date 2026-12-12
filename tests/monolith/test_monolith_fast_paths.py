@@ -615,3 +615,53 @@ class SessionOpeningHandoffTests(_Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FastPathVoiceStyleTests(_Base):
+    """LIVE 72 (2026-12-11): a fast-path reply ("No timers are running",
+    a date readout) played in the PREVIOUS brain reply's preset (amused /
+    rushed), because a fast path never classified the new utterance's mood:
+    the turn context it stamped was fresh, the mood cells were stale. Every
+    fast path now stamps this turn's words AND mood, as a routed turn does."""
+
+    def setUp(self):
+        super().setUp()
+        bc = self.bc
+        # The previous (brain) turn left an excited mood -> 'amused'.
+        bc._last_emotion[0] = types.SimpleNamespace(
+            label="excited", tts_preset="amused", addendum="", reason="old")
+        bc._last_user_tone[0] = "excited"
+        bc._last_user_text[0] = "that is hilarious, tell me another one"
+        bc._last_turn_ctx_at[0] = bc.time.monotonic()
+        self.heard = []
+
+        def _speak(line, *a, **k):
+            chosen, _p = bc._resolve_tts_preset(line, bc._last_user_tone[0])
+            self.heard.append((line, chosen, bc._last_user_text[0]))
+        self._speak.side_effect = _speak
+
+    def test_a_date_fast_path_does_not_reuse_the_last_turns_preset(self):
+        handled, _log = self._turn("what's the date tomorrow")
+        self.assertTrue(handled)
+        self.assertEqual(len(self.heard), 1)
+        line, chosen, said = self.heard[0]
+        self.assertNotEqual(chosen, "amused", line)
+        self.assertEqual(said, "what's the date tomorrow")
+        self.assertIsNot(self.bc._last_user_tone[0], "excited")
+
+    def test_a_readout_fast_path_does_not_reuse_it_either(self):
+        with mock.patch.dict(self.bc.ACTIONS, {
+                "list_timers": lambda _a: "No timers are running, sir."}):
+            handled, log = self._turn("what timers do I have")
+        self.assertTrue(handled, log)
+        self.assertIn("[fast-path] timers", log)
+        line, chosen, said = self.heard[-1]
+        self.assertEqual(line, "No timers are running, sir.")
+        self.assertNotEqual(chosen, "amused")
+        self.assertEqual(said, "what timers do I have")
+
+    def test_every_fast_path_stamps_the_turn_mood(self):
+        for fn in (self.bc._run_fast_paths, self.bc._run_action_shortcut,
+                   self.bc._run_alarm_set_shortcut):
+            src = inspect.getsource(fn)
+            self.assertIn("_stamp_shortcut_turn(text)", src, fn.__name__)

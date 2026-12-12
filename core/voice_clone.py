@@ -494,19 +494,32 @@ def is_available() -> bool:
 # read correctly there. Chatterbox (the clone engine) reads raw tokens — the
 # owner heard "20.07" spoken as "two thousand seven" and clock times mangled
 # (reported 2026-07-10). Convert times/decimals/versions/percents into
-# unambiguous spoken words BEFORE the clone renders. Integers are left alone
-# (chatterbox reads plain integers acceptably); only the ambiguous shapes are
-# rewritten. Pure + unit-testable.
+# unambiguous spoken words BEFORE the clone renders.
+#
+# Big integers too (2026-12-11): 2^32 = "4,294,967,296" was read as "four
+# thousand two hundred ninety-four thousand nine hundred sixty-seven three
+# hundred ninety-six" -- chatterbox reads each comma group on its own. Every
+# comma-grouped integer and every plain integer of five digits or more is
+# spelled out (thousand / million / billion / trillion), as are ordinals
+# ("21st", "1,000,000th"), a leading minus sign and "2^32". Plain integers
+# up to four digits stay digits: "2026" is read as a year and "42" reads
+# fine. Pure + unit-testable.
 
 _ONES = ("zero one two three four five six seven eight nine ten eleven twelve "
          "thirteen fourteen fifteen sixteen seventeen eighteen nineteen").split()
 _TENS = ("", "", "twenty", "thirty", "forty", "fifty",
          "sixty", "seventy", "eighty", "ninety")
+# (value, name), largest first. Past the last scale numbers are read digit
+# by digit (nothing JARVIS says is that big; a long id reads better so).
+_SCALES = ((10 ** 15, "quadrillion"), (10 ** 12, "trillion"),
+           (10 ** 9, "billion"), (10 ** 6, "million"), (10 ** 3, "thousand"))
+_WORDS_MAX = 10 ** 18
 
 
 def _int_to_words(n: int) -> str:
-    """0..999_999 → English words (enough for hours/minutes/decimal wholes;
-    larger values fall back to digit-by-digit which chatterbox reads fine)."""
+    """An integer -> English words, through the quadrillions ('4294967296' ->
+    'four billion two hundred ninety four million ...'); 10**18 and up is
+    read digit by digit."""
     if n < 0:
         return "minus " + _int_to_words(-n)
     if n < 20:
@@ -517,10 +530,32 @@ def _int_to_words(n: int) -> str:
     if n < 1000:
         h, r = divmod(n, 100)
         return f"{_ONES[h]} hundred" + (f" {_int_to_words(r)}" if r else "")
-    if n < 1_000_000:
-        th, r = divmod(n, 1000)
-        return f"{_int_to_words(th)} thousand" + (f" {_int_to_words(r)}" if r else "")
-    return " ".join(_ONES[int(d)] for d in str(n))
+    if n >= _WORDS_MAX:
+        return " ".join(_ONES[int(d)] for d in str(n))
+    for value, name in _SCALES:
+        if n >= value:
+            q, r = divmod(n, value)
+            return (f"{_int_to_words(q)} {name}"
+                    + (f" {_int_to_words(r)}" if r else ""))
+    return str(n)  # pragma: no cover - every n >= 1000 matches a scale
+
+
+_ORDINAL_WORDS = {"one": "first", "two": "second", "three": "third",
+                  "five": "fifth", "eight": "eighth", "nine": "ninth",
+                  "twelve": "twelfth"}
+
+
+def _ordinal_words(n: int) -> str:
+    """21 -> 'twenty first', 1_000_000 -> 'one millionth'."""
+    words = _int_to_words(n)
+    head, _sp, last = words.rpartition(" ")
+    if last in _ORDINAL_WORDS:
+        last = _ORDINAL_WORDS[last]
+    elif last.endswith("y"):
+        last = last[:-1] + "ieth"
+    else:
+        last += "th"
+    return f"{head} {last}" if head else last
 
 
 def _digits_to_words(digits: str) -> str:
@@ -537,28 +572,52 @@ _TIME_RE = re.compile(
     re.IGNORECASE)
 _VERSION_RE = re.compile(r"\b(\d+)\.(\d+)\.(\d+)\b")
 _DECIMAL_RE = re.compile(r"\b(\d{1,6})\.(\d{1,4})\b")
-_PERCENT_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*%")
+# An integer written with thousands commas: "1,234", "4,294,967,296".
+_GROUPED = r"\d{1,3}(?:,\d{3})+"
+_PERCENT_RE = re.compile(r"(?<![\w.,])(" + _GROUPED + r"|\d+)(?:\.(\d+))?\s*%")
+# A minus sign that starts a number: after the start or a space / bracket,
+# straight before a digit ("-40", "(-3.5"), never inside "2026-12-11" or
+# "5-10" and never a dash with a space after it.
+_NEG_RE = re.compile(r"(^|[\s(\[])[-\u2212](?=\d)")
+_POWER_RE = re.compile(r"(?<![\w.,^])(\d+)\s*\^\s*(\d+)(?![\w.^])")
+# Not part of a longer token on either side: "RTX3090", "v3036", "26b" and
+# the groups of a date like "2026-12-11" never match.
+_GROUPED_RE = re.compile(r"(?<![\w.,])(" + _GROUPED + r")(?:\.(\d+))?"
+                         r"(?![\w]|[.,]\d)")
+_ORDINAL_RE = re.compile(r"(?<![\w.,])(" + _GROUPED + r"|\d+)(st|nd|rd|th)\b",
+                         re.IGNORECASE)
+# Five digits or more, no leading zero (a code like "00123" stays digits).
+_BIG_PLAIN_RE = re.compile(r"(?<![\w.,])([1-9]\d{4,})(?![\w]|[.,]\d)")
 
 
 def _normalize_numbers_for_speech(text: str) -> str:
-    """Times / decimals / versions / percents → spoken words for chatterbox.
+    """Times / decimals / versions / percents / big numbers → spoken words
+    for chatterbox (and Kokoro, which shares this pre-pass).
 
     '2:07 PM'  → 'two oh seven p m'      '14:07' → 'fourteen oh seven'
     '20.07'    → 'twenty point zero seven'
     '2.0.33'   → 'two point zero point thirty three'
     '87%'      → 'eighty seven percent'
+    '4,294,967,296' / '4294967296' → 'four billion two hundred ninety four
+                  million nine hundred sixty seven thousand two hundred
+                  ninety six'
+    '21st'     → 'twenty first'          '-1,500' → 'minus one thousand
+                  five hundred'          '2^32' → 'two to the power of
+                  thirty two'            '2026' / '42' → unchanged
     Never raises — on any surprise the original text is returned unchanged."""
     if not text:
         return text
     try:
         out = str(text)
 
+        out = _NEG_RE.sub(lambda m: f"{m.group(1)}minus ", out)
+
         def _pct(m):
-            num = m.group(1)
-            if "." in num:
-                w, f = num.split(".", 1)
-                return f"{_int_to_words(int(w))} point {_digits_to_words(f)} percent"
-            return f"{_int_to_words(int(num))} percent"
+            whole = int(m.group(1).replace(",", ""))
+            if m.group(2):
+                return (f"{_int_to_words(whole)} point "
+                        f"{_digits_to_words(m.group(2))} percent")
+            return f"{_int_to_words(whole)} percent"
         out = _PERCENT_RE.sub(_pct, out)
 
         def _time(m):
@@ -582,13 +641,58 @@ def _normalize_numbers_for_speech(text: str) -> str:
             return " point ".join(_int_to_words(int(g)) for g in m.groups())
         out = _VERSION_RE.sub(_ver, out)
 
+        def _pow(m):
+            return (f"{_int_to_words(int(m.group(1)))} to the power of "
+                    f"{_int_to_words(int(m.group(2)))}")
+        out = _POWER_RE.sub(_pow, out)
+
+        def _grouped(m):
+            spoken = _int_to_words(int(m.group(1).replace(",", "")))
+            if m.group(2):
+                spoken += f" point {_digits_to_words(m.group(2))}"
+            return spoken
+        out = _GROUPED_RE.sub(_grouped, out)
+
         def _dec(m):
             return f"{_int_to_words(int(m.group(1)))} point {_digits_to_words(m.group(2))}"
         out = _DECIMAL_RE.sub(_dec, out)
 
+        out = _ORDINAL_RE.sub(
+            lambda m: _ordinal_words(int(m.group(1).replace(",", ""))), out)
+        out = _BIG_PLAIN_RE.sub(lambda m: _int_to_words(int(m.group(1))), out)
+
         return out
     except Exception:
         return text
+
+
+_ANY_INT_RE = re.compile(r"\d+")
+
+
+def spoken_length_text(text) -> str:
+    """The text as it will be HEARD, for measuring a take's length against
+    it (core.clone_render_cache's take gate): the speech pre-pass above, then
+    every digit run still left ('2026', '42') as the words it is read as -- a
+    four-digit run the year way ('twenty twenty six'). Not sent to any
+    engine. Never raises ('' for no text)."""
+    try:
+        if not text:
+            return ""
+        out = _normalize_numbers_for_speech(str(text))
+
+        def _words(m):
+            d = m.group(0)
+            if len(d) == 4 and d[0] != "0":
+                hi, lo = divmod(int(d), 100)
+                if lo == 0:
+                    return f"{_int_to_words(hi)} hundred"
+                return f"{_int_to_words(hi)} {_int_to_words(lo)}"
+            if d[0] == "0" and len(d) > 1:
+                return _digits_to_words(d)
+            return _int_to_words(int(d))
+        return _ANY_INT_RE.sub(_words, out)
+    except Exception:
+        return str(text or "")
 
 
 def synthesize(text: str, profile: Optional[dict] = None) -> Optional[Tuple["np.ndarray", int]]:

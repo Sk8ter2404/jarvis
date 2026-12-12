@@ -56235,6 +56235,22 @@ def _fast_path_facts():
         return None
 
 
+def _stamp_shortcut_turn(text: str) -> None:
+    """A shortcut that answers without the brain records the owner's words
+    AND this utterance's mood in the cells TTS reads, as a routed turn does
+    (_call_llm never runs). LIVE 72, 2026-12-11: fast paths stamped a fresh
+    turn time but never re-classified the mood, so "No timers are running"
+    and date readouts played in the previous brain reply's amused / rushed
+    preset. Call it before _append_turn (the classifiers read the owner's
+    previous sentence from the history). Never raises."""
+    try:
+        _last_user_text[0] = text
+        _last_turn_ctx_at[0] = time.monotonic()   # TTS_TURN_CONTEXT_TTL_S
+        _classify_turn_mood(text)
+    except Exception as _e:
+        print(f"  [fast-path] turn mood not stamped ({type(_e).__name__})")
+
+
 def _run_fast_paths(text: str) -> bool:
     """Deterministic answers with no LLM (core/fast_paths.py, 2026-09-29):
     relative-date math ("what's the date tomorrow", "how many days until
@@ -56273,6 +56289,8 @@ def _run_fast_paths(text: str) -> bool:
     if hit is None:
         return False
     print(f"  [fast-path] {hit.kind}")
+    # This turn's words and mood voice the reply, not the last brain turn's.
+    _stamp_shortcut_turn(text)
     # The same "JARVIS:" transcript line every other reply prints, so the
     # session log (and anything reading it: the HUD, the run-jarvis driver,
     # quality sweeps) shows what was said. Live 2026-09-29 it was missing.
@@ -56496,9 +56514,9 @@ def _run_alarm_set_shortcut(text: str) -> bool:
     except Exception as _e:
         print(f"  [fast-path] alarm-set check failed: {type(_e).__name__}")
         return False
-    # The owner's words for this turn, as a routed turn records them.
-    _last_user_text[0] = text
-    _last_turn_ctx_at[0] = time.monotonic()   # TTS_TURN_CONTEXT_TTL_S
+    # The owner's words AND mood for this turn, as a routed turn records
+    # them (LIVE 72: not the previous brain reply's preset).
+    _stamp_shortcut_turn(text)
     def _ledger(reply: str) -> None:
         # What the brain path records for an action that ran: "do that
         # again", "what did you just do" and pattern learning read these.
@@ -56894,6 +56912,8 @@ def _run_action_shortcut(text: str, kind: str, recognise, action_names,
     if fn is None:
         return False
     print(f"  [fast-path] {kind}")
+    # This turn's words and mood voice the readout (LIVE 72).
+    _stamp_shortcut_turn(text)
     if ack:
         try:
             _speak(ack)
@@ -59894,6 +59914,34 @@ def _announce_upgrade_summary() -> None:
             pass
 
 
+def _raise_cpu_priority_at_boot(pp=None, client=None) -> str:
+    """JARVIS to ABOVE NORMAL CPU priority, and the clone client told to
+    raise its voice server the same way when it spawns or reuses one
+    (core/process_priority.py, PROCESS_ABOVE_NORMAL; 2026-12-11: after a
+    restart both ran at NORMAL and a busy CPU made the clone miss its
+    deadline three times -> five minutes of Kokoro). By PID only, upward
+    only. Returns raise_self's outcome; ONE log line unless it is 'off' or
+    'unsupported'. Never raises."""
+    try:
+        if pp is None:
+            from core import process_priority as pp
+        res = pp.raise_self()
+        if res == "raised":
+            print("  [priority] JARVIS at above-normal CPU priority")
+        elif res == "already":
+            print("  [priority] JARVIS already at above-normal CPU priority "
+                  "or higher")
+        elif res == "failed":
+            print("  [priority] could not raise JARVIS's CPU priority: a busy "
+                  "PC can delay replies and push the clone voice to Kokoro")
+        if res != "off":
+            (client or _cvc.CLIENT).set_prioritizer(pp.raise_clone_server)
+        return res
+    except Exception as _e:
+        print(f"  [priority] skipped ({type(_e).__name__}: {_e})")
+        return "failed"
+
+
 def main():  # pragma: no cover - boot entrypoint + infinite main event loop (singleton, device/boot bring-up, while-True turn loop)
     global _system_prompt, last_speech_time, _last_recording_peak
 
@@ -59979,6 +60027,12 @@ def main():  # pragma: no cover - boot entrypoint + infinite main event loop (si
         except Exception:
             pass
         sys.exit(1)
+
+    # ABOVE NORMAL CPU priority for JARVIS and (when it starts) the clone
+    # voice server, so a build or a test run cannot starve the voice. Not in
+    # staging: a smoke instance must not compete with the live one.
+    if not _is_staging():
+        _raise_cpu_priority_at_boot()
 
     # Don't move the console in staging — it would yank the operator's
     # window for the smoke test. Also, the prod console is what the user

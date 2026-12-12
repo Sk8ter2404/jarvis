@@ -1078,6 +1078,14 @@ VOICE_CLONE_CACHE      = "on"    # 'off' | 'shadow' | 'on'
 VOICE_CLONE_CACHE_MB   = 64
 VOICE_CLONE_SEED_GPU_S = 60.0
 
+# CPU priority (core/process_priority.py, 2026-12-11). JARVIS raises itself
+# to ABOVE NORMAL at boot, and the clone voice server (plus its venv
+# launcher) when it is spawned or reused, so a build or a test run cannot
+# starve the voice past its deadline (live: three missed clone deadlines, then
+# five minutes of Kokoro). Only by PID, only upward. False = leave both at
+# whatever Windows gave them.
+PROCESS_ABOVE_NORMAL = True
+
 
 # ─── Voice pipeline selector ───────────────────────────────────────────
 # Picks which speech loop drives the main UX.

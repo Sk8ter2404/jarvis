@@ -582,9 +582,16 @@ class CloneVoiceClient:
     def __init__(self, *, log: Optional[Callable[[str], None]] = None,
                  clock: Callable[[], float] = time.monotonic,
                  popen=None, sleep: Optional[Callable[[float], None]] = None,
-                 boot_wait_s: float = BOOT_WAIT_S):
+                 boot_wait_s: float = BOOT_WAIT_S,
+                 prioritize: Optional[Callable[[int], dict]] = None):
         self._mu = threading.Lock()
         self._log_fn = log
+        # CPU priority (core/process_priority.raise_clone_server, 2026-12-11):
+        # called with the server's pid each time a new one is in use. None
+        # (the default, and every unit test's) = left alone; the monolith
+        # sets the real one at boot (set_prioritizer).
+        self._prioritize = prioritize
+        self._prio_pid = None
         self._clock = clock
         self._popen = popen
         self._sleep = sleep or time.sleep
@@ -673,6 +680,50 @@ class CloneVoiceClient:
     def server_pid(self):
         with self._mu:
             return self._server_pid
+
+    def set_prioritizer(self, fn: Optional[Callable[[int], dict]]) -> None:
+        """The CPU-priority hook (core.process_priority.raise_clone_server)
+        the monolith sets at boot; None turns it off. A server already in
+        use is raised at once. Never raises."""
+        try:
+            with self._mu:
+                self._prioritize = fn
+                self._prio_pid = None
+                pid = self._server_pid if self._status == "ready" else None
+            if pid is not None:
+                self._raise_priority(pid)
+        except Exception:
+            pass
+
+    def _raise_priority(self, pid) -> None:
+        """The server at `pid` (and its venv launcher) to ABOVE NORMAL, once
+        per server pid, through the hook. Live 2026-12-11 the server ran at
+        NORMAL after a restart and a busy CPU made it miss its deadline
+        three times (five minutes of Kokoro). ONE log line when anything was
+        raised or could not be. Never raises, never blocks on the server."""
+        try:
+            with self._mu:
+                fn = self._prioritize
+                if fn is None or pid is None or pid == self._prio_pid:
+                    return
+                self._prio_pid = pid
+            res = fn(pid) or {}
+
+            def _who(p) -> str:
+                return (f"server pid {p}" if str(p) == str(pid)
+                        else f"launcher pid {p}")
+            raised = [_who(p) for p, o in res.items() if o == "raised"]
+            failed = [_who(p) for p, o in res.items() if o == "failed"]
+            if raised and not failed:
+                self._log(f"  [clone-voice] voice server at above-normal CPU "
+                          f"priority ({', '.join(raised)})")
+            elif failed:
+                done = f"; raised {', '.join(raised)}" if raised else ""
+                self._log(f"  [clone-voice] could not raise the CPU priority "
+                          f"of the voice server ({', '.join(failed)}){done}: "
+                          f"a busy PC can make the clone miss its deadline")
+        except Exception:
+            pass
 
     def failures(self) -> int:
         with self._mu:
@@ -894,6 +945,7 @@ class CloneVoiceClient:
                           f"{h.get('pid')}); replies use the clone voice "
                           f"again and the render cache follows it")
             self._note_decode(h.get("t3_decode"), "its /health")
+            self._raise_priority(h.get("pid"))
             self.purge_unconsented()
             return True
         except Exception:
@@ -1183,6 +1235,7 @@ class CloneVoiceClient:
                   f"server pid {h.get('pid')}): replies use the clone voice; "
                   f"Kokoro covers any line it misses")
         self._note_decode(h.get("t3_decode"), "its /health")
+        self._raise_priority(h.get("pid"))
         self.purge_unconsented()
         if on_ready is not None:
             try:
@@ -1328,7 +1381,9 @@ class CloneVoiceClient:
         if take is not None:
             source = "mem"
         elif key and mode == "on" and self._serve_ok(sha):
-            take = self._disk_take(key, prefix, facts, len(spoken))
+            # The take gate measures the SPOKEN length (numbers as words).
+            take = self._disk_take(key, prefix, facts,
+                                   _crc.spoken_chars(spoken))
             if take is not None:
                 source = "disk"
         if take is not None and opener:
@@ -1440,7 +1495,7 @@ class CloneVoiceClient:
             self.store.mem_put(key, audio, sr, prefix)
             if mode in ("shadow", "on"):
                 self._persist_take(key, prefix, pcm16, sr, audio_ms,
-                                   len(spoken), facts,
+                                   _crc.spoken_chars(spoken), facts,
                                    _identity(pid, sha, facts), now)
         if count:
             self._remember_line(key, prefix, t)
@@ -1622,7 +1677,7 @@ class CloneVoiceClient:
                     r = "?" if ratio is None else f"{ratio:.2f}"
                     self._log(f"  [clone-cache] take not kept on disk: its "
                               f"length is {r}x the usual for {n_chars} "
-                              f"characters (kept range {band[0]:.2f}-"
+                              f"spoken characters (kept range {band[0]:.2f}-"
                               f"{band[1]:.2f}); it plays this time and is "
                               f"rendered again next time")
                 return ok
@@ -1756,6 +1811,7 @@ class CloneVoiceClient:
                 self._health_at = self._clock()
             self._mark_verified(sent_at, h)
             self._note_decode(h.get("t3_decode"), "its /health")
+            self._raise_priority(h.get("pid"))
             return True
         except Exception:
             return False

@@ -139,6 +139,44 @@ class KeyTests(unittest.TestCase):
         self.assertEqual(crc.DEFAULT_MODE, cfg.VOICE_CLONE_CACHE)
 
 
+class SpokenLengthTests(unittest.TestCase):
+    """The take gate measures a take against the SPOKEN words of its line,
+    not the raw characters (2026-12-11, LIVE 57): '4,294,967,296' is 13
+    characters but about 90 spoken ones, so a correct readout looked like
+    runaway babble."""
+
+    def test_spoken_chars_counts_numbers_as_their_words(self):
+        line = "It is 4,294,967,296, sir."
+        self.assertGreater(crc.spoken_chars(line), 3 * len(line))
+        self.assertEqual(crc.spoken_chars("In 2026, sir."),
+                         len("In twenty twenty six, sir."))
+        self.assertEqual(crc.spoken_chars("Certainly, sir."),
+                         len("Certainly, sir."))
+        self.assertEqual(crc.spoken_chars("  Two   spaces. "),
+                         len("Two spaces."))
+        self.assertEqual(crc.spoken_chars(""), 0)
+        self.assertEqual(crc.spoken_chars(None), 0)
+
+    def test_a_correct_long_number_take_is_admitted(self):
+        line = "That is 4,294,967,296, sir."
+        words = vc.spoken_length_text(line)
+        audio_ms = crc.GATE_FIXED_MS + crc.GATE_MS_PER_CHAR * len(words)
+        g = crc.TakeGate()
+        # Measured per raw character it is ~2.6x: "runaway".
+        self.assertFalse(crc.TakeGate().admit("a" * 16, audio_ms,
+                                              len(line))[0])
+        ok, r, _ = g.admit("a" * 16, audio_ms, crc.spoken_chars(line))
+        self.assertTrue(ok, r)
+        self.assertAlmostEqual(r, 1.0, places=2)
+
+    def test_a_runaway_number_take_is_still_refused(self):
+        line = "That is 4,294,967,296, sir."
+        audio_ms = 3.0 * (crc.GATE_FIXED_MS
+                          + crc.GATE_MS_PER_CHAR * crc.spoken_chars(line))
+        self.assertFalse(crc.TakeGate().admit("a" * 16, audio_ms,
+                                              crc.spoken_chars(line))[0])
+
+
 class TakeGateTests(unittest.TestCase):
     def test_default_band_until_enough_samples_then_own_range(self):
         g = crc.TakeGate()
@@ -722,6 +760,27 @@ class OnModeTests(_ClientBase):
         self.assertTrue(any("take not kept on disk" in m for m in self.logs))
         # Memory still has it for this run (as before the disk tier).
         self.assertEqual(c.render(runaway, 2.5).cache, "mem")
+
+    def test_a_correct_number_readout_is_kept_on_disk(self):
+        # LIVE 57 (2026-12-11): a line with a number is measured on what is
+        # HEARD. A year stays digits in the text sent ("2026") but is spoken
+        # "twenty twenty six"; a take of the right length must be kept, and
+        # served from disk on the next run.
+        for raw in ("Back in 2026, sir, it was 4,294,967,296.",
+                    "That was in 1999 and 2026, sir."):
+            with self.subTest(raw=raw):
+                sent = crc.normalise_text(cvc._normalize_text(raw))
+                srv = self.server(wav_for={
+                    sent: fit_wav(vc.spoken_length_text(sent))})
+                c = self.client(srv)
+                self.assertTrue(c.render(raw, 2.5).ok)
+                self.assertTrue(c.store.flush(5.0))
+                self.assertEqual(c.cache_stats().get("rejected", 0), 0,
+                                 self.logs)
+                self.assertFalse(any("take not kept" in m
+                                     for m in self.logs), self.logs)
+                c2 = self.client(srv)
+                self.assertEqual(c2.render(raw, 2.5).cache, "disk")
 
     def test_a_take_at_another_sample_rate_is_not_persisted(self):
         srv = self.server(wav_for={self.TEXT: fit_wav(self.TEXT)},

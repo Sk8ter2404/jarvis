@@ -49,7 +49,11 @@ THE TAKE GATE
 -------------
 Sampling is random, so a cached take freezes one performance. Only takes
 whose length fits the text are kept on disk: the ratio of the audio length
-to the length expected for that many characters must lie within the p1-p99
+to the length expected for that many SPOKEN characters (spoken_chars: the
+line as it is heard, every number counted as its words -- "4,294,967,296"
+is 13 characters of text but about 90 spoken ones, and a correct readout of
+it measured per raw character looked like a 2.6x runaway, 2026-12-11) must
+lie within the p1-p99
 range of this voice's own recent renders (a fixed band until 50 have been
 seen), and the voice's own range can only be TIGHTER than the fixed band,
 never wider: every measured take joins the history (keeping only admitted
@@ -82,7 +86,8 @@ except Exception:  # pragma: no cover - numpy is present wherever audio is
 
 __all__ = ["MODES", "DEFAULT_MODE", "DEFAULT_DISK_MB", "SUBDIR", "KEY_VERSION",
            "mode", "disk_cap_bytes", "normalise_text", "voice_prefix",
-           "make_key", "take_ratio", "TakeGate", "CloneRenderCache"]
+           "make_key", "spoken_chars", "take_ratio", "TakeGate",
+           "CloneRenderCache"]
 
 MODES = ("off", "shadow", "on")
 # The owner said yes to a persistent cache (2026-10-04); the serve rules are
@@ -181,9 +186,27 @@ def make_key(ref_sha, model, t3_dtype, sample_rate, text) -> Optional[str]:
         return None
 
 
+def spoken_chars(text) -> int:
+    """How many characters `text` has as it is HEARD: whitespace collapsed
+    (normalise_text) and every number counted as the words it is read as
+    (core.voice_clone.spoken_length_text: '4,294,967,296' -> 'four billion
+    ...', '2026' -> 'twenty twenty six'). What the take gate measures a take
+    against (2026-12-11). Falls back to the plain length if that helper is
+    missing. Never raises."""
+    t = normalise_text(text)
+    if not t:
+        return 0
+    try:
+        from core.voice_clone import spoken_length_text
+        return len(normalise_text(spoken_length_text(t))) or len(t)
+    except Exception:
+        return len(t)
+
+
 def take_ratio(audio_ms, chars) -> Optional[float]:
-    """Audio length over the length expected for `chars` characters; None
-    when either is unusable."""
+    """Audio length over the length expected for `chars` characters (pass
+    spoken_chars(text), never the raw length: digits are few characters for
+    a long spoken stretch); None when either is unusable."""
     try:
         a = float(audio_ms)
         n = int(chars)
