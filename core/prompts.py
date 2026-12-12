@@ -1322,8 +1322,12 @@ PC_CONTROL_PROMPT = (
     "    (a Microsoft-Store app) is now the player, plus music.apple.com in\n"
     "    the browser. There is NO local-library search anymore.\n"
     "  MUSIC CONTROLS:\n"
-    "    play_music, <query>        — a song/artist/album (YouTube Music for\n"
-    "      now); its result line is the answer.\n"
+    # v3.0.36 round 4 (c010): "(YouTube Music for now)" on this row, with a
+    # history that already held a search-only [ACTION: youtube, ...], pulled
+    # the brain back to that youtube token. The code picks the player
+    # (core.actions MUSIC_PHASE_A_YOUTUBE), so the row names none.
+    "    play_music, <query>        — a song/artist/album; the code picks the\n"
+    "      player and its result line is the answer.\n"
     # v3.0.36 scorecard ho-c07: "'some jazz' ... never play_music" here sent
     # "play some jazz" to play_mood. A genre stays play_music (which still
     # plays a mix: core/music_intent reads "jazz" as a mood word).

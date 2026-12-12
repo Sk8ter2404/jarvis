@@ -206,7 +206,13 @@ PROMPT_EXAMPLES = (
     "                         now on. Fire on 'treat this as a game', 'add this\n"
     "                         to my games', 'this is a game'.\n"
     "    Example: 'divert power' -> [ACTION: game_mode_on]\n"
-    "    Example: 'normal power' -> [ACTION: game_mode_off]"
+    "    Example: 'normal power' -> [ACTION: game_mode_off]\n"
+    # v3.0.36 round 4 (scorecard n17_029): starting his game routed no part
+    # of this block (core/prompts.py teaches the pair under launch_app, in
+    # the cached head only). The quoted game name routes it
+    # (prompt_router.select_skill_examples); no apostrophe inside quotes.
+    # One short line: a turn routing this block sits ~30 tokens under budget.
+    "    Starting 'Fortnite' -> [ACTION: game_mode_on] [ACTION: launch_app, Fortnite]"
 )
 
 _LOG = "  [game-mode]"
