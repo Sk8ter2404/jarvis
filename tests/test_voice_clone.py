@@ -485,6 +485,107 @@ class NormalizeNumbersForSpeechTests(unittest.TestCase):
         self.assertEqual(self._n(""), "")
         self.assertIsNone(vc._normalize_numbers_for_speech(None))
 
+
+class BigNumbersForSpeechTests(unittest.TestCase):
+    """Big integers are spelled out before the clone (and Kokoro) render
+    (2026-12-11: 2^32 = 4,294,967,296 was read as 'four thousand two hundred
+    ninety-four thousand nine hundred sixty-seven three hundred ninety-six':
+    chatterbox reads each comma group on its own, and _int_to_words stopped
+    at 999,999 and fell back to digit-by-digit)."""
+
+    def _n(self, s):
+        return vc._normalize_numbers_for_speech(s)
+
+    def test_two_to_the_thirty_second_with_commas(self):
+        self.assertEqual(
+            self._n("That is 4,294,967,296, sir."),
+            "That is four billion two hundred ninety four million nine "
+            "hundred sixty seven thousand two hundred ninety six, sir.")
+
+    def test_the_same_number_without_commas(self):
+        self.assertEqual(
+            self._n("That is 4294967296."),
+            "That is four billion two hundred ninety four million nine "
+            "hundred sixty seven thousand two hundred ninety six.")
+
+    def test_caret_power_is_read_as_a_power(self):
+        self.assertEqual(self._n("2^32 is a big one"),
+                         "two to the power of thirty two is a big one")
+
+    def test_one_million(self):
+        self.assertEqual(self._n("About 1,000,000 people."),
+                         "About one million people.")
+        self.assertEqual(self._n("About 1000000 people."),
+                         "About one million people.")
+
+    def test_comma_grouped_thousands(self):
+        self.assertEqual(self._n("It costs 1,234 dollars."),
+                         "It costs one thousand two hundred thirty four "
+                         "dollars.")
+        self.assertEqual(self._n("10,000 steps"), "ten thousand steps")
+
+    def test_a_year_stays_a_year(self):
+        self.assertEqual(self._n("Back in 2026, sir."), "Back in 2026, sir.")
+        self.assertEqual(self._n("Since 1999."), "Since 1999.")
+
+    def test_trillions_and_five_digit_plain(self):
+        self.assertEqual(self._n("3,000,000,000,000"), "three trillion")
+        self.assertEqual(self._n("12345 files"),
+                         "twelve thousand three hundred forty five files")
+
+    def test_negatives(self):
+        self.assertEqual(self._n("It is -40 outside."),
+                         "It is minus 40 outside.")
+        self.assertEqual(self._n("Balance: -1,500."),
+                         "Balance: minus one thousand five hundred.")
+        self.assertEqual(self._n("Down to -3.5%"),
+                         "Down to minus three point five percent")
+
+    def test_ordinals(self):
+        self.assertEqual(self._n("the 21st of December"),
+                         "the twenty first of December")
+        self.assertEqual(self._n("your 3rd and 12th tries"),
+                         "your third and twelfth tries")
+        self.assertEqual(self._n("the 1,000,000th visitor"),
+                         "the one millionth visitor")
+        self.assertEqual(self._n("the 100th day, the 2nd time"),
+                         "the one hundredth day, the second time")
+
+    def test_comma_grouped_decimal(self):
+        self.assertEqual(self._n("1,234.56 miles"),
+                         "one thousand two hundred thirty four point five six "
+                         "miles")
+
+    def test_percent_with_commas(self):
+        self.assertEqual(self._n("up 1,200%"),
+                         "up one thousand two hundred percent")
+
+    def test_shapes_that_are_not_amounts_are_left_alone(self):
+        for s in ("on 2026-12-11", "call 555-1234", "an RTX3090 card",
+                  "build v3036", "code 00123", "the gemma4:26b model",
+                  "ratio 3:2", "items 1, 2, 3", "range 5-10"):
+            self.assertEqual(self._n(s), s)
+
+    def test_int_to_words_covers_the_scales(self):
+        self.assertEqual(vc._int_to_words(1_000_000), "one million")
+        self.assertEqual(vc._int_to_words(2_000_000_001),
+                         "two billion one")
+        self.assertEqual(vc._int_to_words(999_999_999_999_999),
+                         "nine hundred ninety nine trillion nine hundred "
+                         "ninety nine billion nine hundred ninety nine "
+                         "million nine hundred ninety nine thousand nine "
+                         "hundred ninety nine")
+
+    def test_spoken_length_text_counts_every_digit_as_words(self):
+        # The take gate measures this text: no digits may be left in it.
+        out = vc.spoken_length_text("In 2026, bay 42 had 4,294,967,296.")
+        self.assertNotRegex(out, r"\d")
+        self.assertIn("twenty twenty six", out)
+        self.assertIn("forty two", out)
+        self.assertIn("four billion", out)
+        self.assertEqual(vc.spoken_length_text(""), "")
+        self.assertEqual(vc.spoken_length_text(None), "")
+
     def test_synthesize_feeds_normalized_text_to_engine(self):
         # End-to-end through synthesize(): the engine must receive the
         # SPOKEN form, not the raw digits.

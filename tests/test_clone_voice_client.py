@@ -1678,3 +1678,90 @@ class SelfHealTests(unittest.TestCase):
         self.assertEqual(e.code, 500)
         self.assertIn(b"cuda error", e.body.lower())
         self.assertEqual(self.cvc._HttpStatus(503).body, b"")
+
+
+class CpuPriorityTests(_Base):
+    """The voice server is raised to ABOVE NORMAL by pid when it is spawned
+    or reused (2026-12-11: at NORMAL a busy CPU made it miss its deadline
+    three times, then Kokoro spoke for five minutes). The hook is a fake
+    here; with none (every other test, the default) nothing is touched."""
+
+    def test_a_reused_server_is_raised_once_with_one_log_line(self):
+        srv = self.server()
+        calls = []
+
+        def prio(pid):
+            calls.append(pid)
+            return {pid: "raised", 1001: "raised"}
+        c = self.client(prioritize=prio)
+        self.assertEqual(c.start(url=srv.url, cmd="", profile="butler"),
+                         "ready")
+        self.assertEqual(calls, [4242])
+        self.assertEqual(len(self.logs), 2, self.logs)
+        self.assertIn("above-normal CPU priority", self.logs[1])
+        self.assertIn("server pid 4242", self.logs[1])
+        self.assertIn("launcher pid 1001", self.logs[1])
+        # The same server again (a re-check, a rearm): not again.
+        c._raise_priority(4242)
+        self.assertEqual(calls, [4242])
+
+    def test_a_spawned_server_is_raised(self):
+        port = free_port()
+        box = []
+        calls = []
+
+        def popen(argv, **kw):
+            def _up():
+                time.sleep(0.1)
+                s = FakeCloneServer(ref_sha=self.prof.sha)
+                box.append(s)
+                s.start(port=port)
+            threading.Thread(target=_up, daemon=True).start()
+            return _FakeProc(None)
+
+        self.addCleanup(lambda: [s.stop() for s in box])
+        c = self.client(popen=popen,
+                        prioritize=lambda pid: calls.append(pid) or {})
+        self.assertEqual(c.start(url=f"http://127.0.0.1:{port}",
+                                 cmd='["srv", "{ref}", "{port}"]',
+                                 profile="butler"), "ready", self.logs)
+        self.assertEqual(calls, [4242])
+
+    def test_a_restarted_server_is_raised_again(self):
+        srv = self.server()
+        calls = []
+        c = self.client(prioritize=lambda pid: calls.append(pid) or {})
+        self.assertEqual(c.start(url=srv.url, cmd="", profile="butler"),
+                         "ready")
+        h = {"ok": True, "ref_sha256": self.prof.sha, "pid": 5151}
+        self.assertTrue(c._adopt(h, time.monotonic()))
+        self.assertEqual(calls, [4242, 5151])
+
+    def test_a_failed_raise_is_said_in_the_log(self):
+        srv = self.server()
+        c = self.client(prioritize=lambda pid: {pid: "failed"})
+        self.assertEqual(c.start(url=srv.url, cmd="", profile="butler"),
+                         "ready")
+        self.assertTrue(any("could not raise the CPU priority" in m
+                            for m in self.logs), self.logs)
+
+    def test_set_prioritizer_raises_a_server_already_in_use(self):
+        c, _srv = self.ready_client()
+        calls = []
+        c.set_prioritizer(lambda pid: calls.append(pid) or {})
+        self.assertEqual(calls, [4242])
+        c.set_prioritizer(None)
+        c._prio_pid = None
+        c._raise_priority(4242)
+        self.assertEqual(calls, [4242])
+
+    def test_a_raising_hook_never_breaks_the_start(self):
+        srv = self.server()
+        c = self.client(prioritize=mock.Mock(side_effect=OSError("boom")))
+        self.assertEqual(c.start(url=srv.url, cmd="", profile="butler"),
+                         "ready")
+
+    def test_no_hook_by_default(self):
+        c, _srv = self.ready_client()
+        self.assertIsNone(c._prioritize)
+        self.assertIsNone(cvc.CloneVoiceClient()._prioritize)

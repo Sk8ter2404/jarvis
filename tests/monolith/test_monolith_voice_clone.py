@@ -170,5 +170,48 @@ class SynthesiseVoiceCloneTests(MonolithGlobalsTestCase):
         self.assertLess(elapsed, 1.5)              # did NOT wait out the 2s hang
 
 
+@requires_monolith
+class BootCpuPriorityTests(MonolithGlobalsTestCase):
+    """_raise_cpu_priority_at_boot (2026-12-11): JARVIS raises itself to
+    ABOVE NORMAL and hands the clone client the server raiser. A fake
+    process_priority module and a fake client: no real process is touched."""
+
+    def _run(self, outcome):
+        import contextlib
+        import io
+        pp = mock.Mock()
+        pp.raise_self.return_value = outcome
+        client = mock.Mock()
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            res = self.bc._raise_cpu_priority_at_boot(pp=pp, client=client)
+        return res, pp, client, buf.getvalue()
+
+    def test_raised_and_the_clone_server_hook_is_set(self):
+        res, pp, client, log = self._run("raised")
+        self.assertEqual(res, "raised")
+        pp.raise_self.assert_called_once_with()
+        client.set_prioritizer.assert_called_once_with(pp.raise_clone_server)
+        self.assertIn("[priority] JARVIS at above-normal CPU priority", log)
+
+    def test_a_failure_is_said_not_hidden(self):
+        res, _pp, client, log = self._run("failed")
+        self.assertEqual(res, "failed")
+        self.assertIn("could not raise JARVIS's CPU priority", log)
+        client.set_prioritizer.assert_called_once()
+
+    def test_off_sets_no_hook_and_says_nothing(self):
+        res, _pp, client, log = self._run("off")
+        self.assertEqual(res, "off")
+        client.set_prioritizer.assert_not_called()
+        self.assertEqual(log, "")
+
+    def test_main_runs_it_outside_staging(self):
+        import inspect
+        src = inspect.getsource(self.bc.main)
+        i = src.index("_raise_cpu_priority_at_boot()")
+        self.assertIn("if not _is_staging():", src[i - 200:i])
+
+
 if __name__ == "__main__":
     unittest.main()
