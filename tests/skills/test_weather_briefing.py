@@ -118,8 +118,30 @@ def _frozen_now(mod, when):
         yield
 
 
+def _offline_briefing_sources(**over):
+    """A stand-in skills/briefing_sources with no location and no data, so
+    the paths the 2026-12-11 changes added (the NWS reading, today's high /
+    low) can never reach the network from a test that does not mock them."""
+    bs = types.ModuleType("briefing_sources")
+    bs._resolve_location = lambda: None
+    bs.nws_hourly = lambda loc=None: []
+    bs.nws_daily = lambda loc=None: {}
+    bs.get_weather_data = lambda: None
+    for k, v in over.items():
+        setattr(bs, k, v)
+    return bs
+
+
+def _offline(test, **over):
+    """Install _offline_briefing_sources() for the whole test."""
+    cm = inject_modules(briefing_sources=_offline_briefing_sources(**over))
+    cm.__enter__()
+    test.addCleanup(cm.__exit__, None, None, None)
+
+
 class WeatherBriefingTests(unittest.TestCase):
     def setUp(self):
+        _offline(self)
         self.mod, _ = load_skill_isolated("weather_briefing")
 
     # ── _weather_category (pure) ─────────────────────────────────────────
@@ -554,6 +576,7 @@ class ResolveLocationTests(unittest.TestCase):
 # ─────────────────────────────────────────────────────────────────────────
 class FetchHourlyForecastTests(unittest.TestCase):
     def setUp(self):
+        _offline(self)
         self.mod, _ = load_skill_isolated("weather_briefing")
 
     def test_returns_empty_when_no_location(self):
@@ -1021,8 +1044,150 @@ class WeatherImportGuardTests(unittest.TestCase):
             sys.path[:] = saved
 
 
+class NwsFirstTests(unittest.TestCase):
+    """2026-12-11: forecasts and the current reading come from the US National
+    Weather Service first (via briefing_sources); Open-Meteo is the fallback."""
+
+    _NOW = datetime(2026, 12, 11, 14, 0, 0)
+
+    def _load(self, **bs):
+        _offline(self, **bs)
+        mod, actions = load_skill_isolated("weather_briefing")
+        return mod, actions
+
+    def test_hourly_uses_nws_when_it_has_data(self):
+        nws = [_hour(self._NOW, temp=11.0, prob=20)]
+        mod, _ = self._load(nws_hourly=lambda loc=None: nws)
+        with mock.patch.object(mod, "_resolve_location", return_value=(40.0, -75.0)), \
+             mock.patch.object(mod.urllib.request, "urlopen") as om:
+            self.assertEqual(mod._fetch_hourly_forecast(), nws)
+        om.assert_not_called()
+
+    def test_hourly_falls_back_to_open_meteo(self):
+        import json
+        payload = json.dumps({"hourly": {
+            "time": ["2026-12-11T14:00"], "temperature_2m": [10.0],
+            "precipitation_probability": [30], "precipitation": [0.0],
+            "weather_code": [3]}})
+        mod, _ = self._load()                       # nws_hourly -> []
+        with mock.patch.object(mod, "_resolve_location", return_value=(40.0, -75.0)), \
+             mock.patch.object(mod.urllib.request, "urlopen",
+                               _fake_urlopen_returning(payload)):
+            out = mod._fetch_hourly_forecast()
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["desc"], "overcast")
+
+    def test_daily_uses_nws_then_open_meteo(self):
+        day = {self._NOW.date(): {"date": self._NOW.date(), "hi_c": 14.0,
+                                  "lo_c": 5.0, "precip_prob": 20,
+                                  "category": "cloudy", "desc": "mostly cloudy"}}
+        mod, _ = self._load(nws_daily=lambda loc=None: day)
+        with mock.patch.object(mod, "_resolve_location", return_value=(40.0, -75.0)), \
+             mock.patch.object(mod, "_fetch_open_meteo_daily") as om:
+            self.assertEqual(mod._fetch_daily_forecast(), day)
+        om.assert_not_called()
+        mod, _ = self._load()
+        with mock.patch.object(mod, "_resolve_location", return_value=(40.0, -75.0)), \
+             mock.patch.object(mod, "_fetch_open_meteo_daily",
+                               return_value={"om": 1}) as om:
+            self.assertEqual(mod._fetch_daily_forecast(), {"om": 1})
+        om.assert_called_once()
+
+    def test_current_line_uses_the_observed_reading(self):
+        mod, _ = self._load(get_weather_data=lambda: {
+            "temp_c": 11.7, "temp_f": 53, "desc": "mostly clear", "source": "nws"})
+        with mock.patch.object(mod, "_fetch_hourly_forecast") as hourly:
+            self.assertEqual(mod._current_conditions_line(),
+                             "Currently 53 degrees and mostly clear, sir.")
+        hourly.assert_not_called()
+
+    def test_a_cached_reading_is_not_now(self):
+        mod, _ = self._load(get_weather_data=lambda: {
+            "temp_c": 30.0, "desc": "hot", "source": "cache"})
+        h = _hour(self._NOW, temp=20.0)
+        h["desc"] = "clear"
+        with _frozen_now(mod, self._NOW), \
+             mock.patch.object(mod, "_fetch_hourly_forecast", return_value=[h]):
+            self.assertEqual(mod._current_conditions_line(),
+                             "Currently 68 degrees and clear, sir.")
+
+
+class TodayLineTests(unittest.TestCase):
+    """2026-12-11: "what's the weather today" gave only the current
+    temperature and sky; it now adds today's high / low and rain chance."""
+
+    _NOW = datetime(2026, 12, 11, 14, 0, 0)
+
+    def setUp(self):
+        _offline(self)
+        self.mod, self.actions = load_skill_isolated("weather_briefing")
+
+    def _today(self, day, hourly=()):
+        daily = {self._NOW.date(): day} if day is not None else {}
+        with _frozen_now(self.mod, self._NOW), \
+             mock.patch.object(self.mod, "_fetch_daily_forecast", return_value=daily), \
+             mock.patch.object(self.mod, "_fetch_hourly_forecast",
+                               return_value=list(hourly)):
+            return self.mod._today_line()
+
+    def test_high_low_and_chance(self):
+        self.assertEqual(
+            self._today({"hi_c": 14.0, "lo_c": 5.0, "precip_prob": 20,
+                         "category": "cloudy"}),
+            "Today's high is 57 and the low 41, with a 20% chance of rain.")
+
+    def test_missing_high_gives_low_and_chance(self):
+        self.assertEqual(
+            self._today({"hi_c": None, "lo_c": 5.0, "precip_prob": 20}),
+            "Today's low is 41, with a 20% chance of rain.")
+
+    def test_after_dark_night_only(self):
+        self.assertEqual(
+            self._today({"hi_c": None, "lo_c": 5.0, "precip_prob": 5,
+                         "night_only": True}),
+            "Tonight's low is 41, with a 5% chance of rain.")
+
+    def test_chance_from_the_remaining_hours_when_the_day_has_none(self):
+        hours = [_hour(self._NOW + timedelta(hours=i), prob=p)
+                 for i, p in enumerate((10, 40, 30))]
+        for h in hours:
+            h["category"] = "rain"
+        self.assertEqual(
+            self._today({"hi_c": 14.0, "lo_c": 5.0, "precip_prob": None}, hours),
+            "Today's high is 57 and the low 41, with a 40% chance of rain.")
+
+    def test_nothing_for_today_is_blank(self):
+        self.assertEqual(self._today(None), "")
+
+    def _brief(self, today, alert=""):
+        with mock.patch.object(self.mod, "_current_conditions_line",
+                               return_value="Currently 53 degrees and clear, sir."), \
+             mock.patch.object(self.mod, "_today_line", return_value=today), \
+             mock.patch.object(self.mod, "get_umbrella_alert", return_value=alert), \
+             mock.patch.object(self.mod, "get_two_hour_alert", return_value=""):
+            return self.actions["weather_briefing"]("")
+
+    def test_briefing_is_current_then_today(self):
+        out = self._brief("Today's high is 57 and the low 41, with a 20% chance of rain.")
+        self.assertEqual(out, "Currently 53 degrees and clear, sir. Today's high is "
+                              "57 and the low 41, with a 20% chance of rain.")
+        self.assertEqual(out.lower().count("sir"), 1)
+
+    def test_briefing_without_today_is_unchanged(self):
+        self.assertEqual(self._brief(""), "Currently 53 degrees and clear, sir.")
+
+    def test_umbrella_alert_still_follows(self):
+        out = self._brief("Today's high is 57 and the low 41, with a 70% chance of rain.",
+                          alert="I'd suggest the umbrella today, sir — 70% chance "
+                                "of rain at 3 PM.")
+        self.assertTrue(out.endswith("I'd suggest the umbrella today — 70% chance "
+                                     "of rain at 3 PM."), out)
+        self.assertEqual(out.lower().count("sir"), 1)
+
+
 class RegisterTests(unittest.TestCase):
     def setUp(self):
+        _offline(self)
         self.mod, _ = load_skill_isolated("weather_briefing")
 
     def _cfg(self, **over):

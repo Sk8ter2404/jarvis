@@ -1066,12 +1066,12 @@ def _classify_with_llm(app: str, title: str, body: str) -> str | None:
 
 # ─── Speech queue + focus-mode integration ───────────────────────────────
 
-def _proactive_announce(message: str) -> None:
+def _proactive_announce(message: str, source: str = "notification_triage") -> None:
     try:
         bc = importlib.import_module("bobert_companion")
         announcer = getattr(bc, "proactive_announce", None)
         if callable(announcer):
-            announcer(message, source="notification_triage")
+            announcer(message, source=source)
             return
     except Exception:
         pass
@@ -1111,6 +1111,93 @@ def _format_for_speech(app: str, title: str, body: str) -> str:
     if head:
         return f"Sir, {head} notification: {payload}"
     return f"Sir, notification: {payload}"
+
+
+# NOTIFY_PLAIN_SERVER_SUMMARY (core/config, 2026-12-11): live 12-11 14:04:37 a
+# server's job-output mail toast was read aloud with its job number,
+# "Terminated", "bash" and a script path. The standard at/cron job-mail wording
+# becomes one plain sentence; any other toast that reads like shell output
+# says only who sent it. The record and the jsonl log keep the raw text.
+SERVER_JOB_SOURCE = "notification_triage:server"
+SERVER_JOB_LINE = "Sir, the server finished a job."
+# Review 2026-12-11: a killed or failed job (the live mail said
+# "Terminated") is not "finished" - it says there was a problem, under the
+# plain notification_triage source (not a status line the idle gate drops).
+SERVER_JOB_PROBLEM_LINE = ("Sir, a server job reported a problem; the "
+                           "details are in the log.")
+_SERVER_JOB_RE = re.compile(r"\bOutput from your job\b|^\s*Cron <",
+                            re.IGNORECASE | re.MULTILINE)
+_SERVER_JOB_FAILED_RE = re.compile(
+    r"\b(?:terminated|killed|errors?|fail(?:ed|ure|s)?|abort(?:ed)?|"
+    r"segmentation fault|exit (?:status|code)\s*[1-9]\d*|"
+    r"exited with (?:status|code)\s*[1-9]\d*)\b",
+    re.IGNORECASE)
+_SHELLISH_RE = re.compile(
+    r"(?:^|[\s\"'(=:])/(?:boot|mnt|usr|etc|var|root|tmp)/"
+    r"|[\w.-]+\.sh\b"
+    r"|^\s*(?:bash|sh)(?:\s|:)",
+    re.IGNORECASE | re.MULTILINE)
+
+
+def _plain_server_summary_on() -> bool:
+    """core.config.NOTIFY_PLAIN_SERVER_SUMMARY, read live (default True)."""
+    try:
+        from core import config as _cfg
+        return bool(getattr(_cfg, "NOTIFY_PLAIN_SERVER_SUMMARY", True))
+    except Exception:
+        return True
+
+
+def _server_job_failed(title: str, body: str) -> bool:
+    """True when a job-output mail's text says the job was killed or failed
+    (terminated, killed, error, failed, a non-zero exit status). Never
+    raises (True: an unreadable mail is not called a success)."""
+    try:
+        return any(isinstance(t, str) and _SERVER_JOB_FAILED_RE.search(t)
+                   for t in (title, body))
+    except Exception:
+        return True
+
+
+def _server_job_summary(app: str, title: str, body: str) -> str:
+    """SERVER_JOB_LINE when the toast is a server's at/cron job-output mail
+    that reports no failure, SERVER_JOB_PROBLEM_LINE when it does, else ''.
+    Pure; never raises."""
+    try:
+        for text in (title, body):
+            if isinstance(text, str) and _SERVER_JOB_RE.search(text):
+                if _server_job_failed(title, body):
+                    return SERVER_JOB_PROBLEM_LINE
+                return SERVER_JOB_LINE
+    except Exception:
+        pass
+    return ""
+
+
+def _looks_shellish(title: str, body: str) -> bool:
+    """True when the toast's text reads like shell output (an absolute Unix
+    path, a .sh script, a leading 'bash '). Never raises (False)."""
+    try:
+        return any(isinstance(t, str) and _SHELLISH_RE.search(t)
+                   for t in (title, body))
+    except Exception:
+        return False
+
+
+def _spoken_line(app: str, title: str, body: str) -> "tuple[str, str]":
+    """(the sentence to speak, the queue source) for a read_aloud toast. With
+    NOTIFY_PLAIN_SERVER_SUMMARY off: _format_for_speech, as before."""
+    if _plain_server_summary_on():
+        summary = _server_job_summary(app, title, body)
+        if summary == SERVER_JOB_PROBLEM_LINE:
+            return summary, "notification_triage"
+        if summary:
+            return summary, SERVER_JOB_SOURCE
+        if _looks_shellish(title, body):
+            who = (app or "").strip() or "the server"
+            return (f"Sir, a notification from {who}; the details are in "
+                    f"the log."), "notification_triage"
+    return _format_for_speech(app, title, body), "notification_triage"
 
 
 def _persist_to_log(record: dict) -> None:
@@ -1310,8 +1397,11 @@ def _handle_notification(notification) -> None:
                 return
             _announce_sha256_dedup[sha256_key] = now
         _save_announce_sha256_dedup()
-        message = _format_for_speech(app, title, body)
-        _proactive_announce(message)
+        message, source = _spoken_line(app, title, body)
+        if source == "notification_triage":
+            _proactive_announce(message)
+        else:
+            _proactive_announce(message, source=source)
 
 
 # ─── Background poll loop ────────────────────────────────────────────────

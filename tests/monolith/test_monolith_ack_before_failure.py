@@ -260,6 +260,34 @@ class HelperTests(_AckBase):
         self.assertEqual(d("[wry] On it. Battery is low.", bad),
                          ("[wry] Battery is low.", 2))
 
+    def test_nothing_matched_lines_drop_the_ack(self):
+        # Live 2026-12-11: "Done, sir." before "I don't see 'check the
+        # laundry' on your reminders list, sir." - nothing was removed.
+        bc = self.bc
+        self._p(bc, "SPEAK_RESULT_VERBATIM_ACTIONS",
+                set(bc.SPEAK_RESULT_VERBATIM_ACTIONS)
+                | {"remove_reminder_item", "cancel_timer"})
+        d = bc._drop_ack_before_failure
+        for name, result in (
+                ("remove_reminder_item",
+                 "I don't see 'check the laundry' on your reminders list, sir."),
+                ("cancel_timer", "no timer #3, sir."),
+                ("cancel_timer", "there are no timers running, sir."),
+                ("cancel_timer", "I don't see a timer matching 'pizza', sir "
+                                 "— say 'list timers' to hear them.")):
+            with self.subTest(result=result):
+                self.assertEqual(d("Done, sir.", [(name, result, False)]),
+                                 ("", 2))
+                self.assertEqual(d("On it.", [(name, result, False)]),
+                                 ("", 2))
+        for name, result in (
+                ("remove_reminder_item",
+                 "Took 'call the dentist' off your reminders list, sir."),
+                ("cancel_timer", "cancelled timer #2 ('tea'), sir.")):
+            with self.subTest(result=result):
+                self.assertEqual(d("Done, sir.", [(name, result, False)]),
+                                 ("Done, sir.", 0))
+
     def test_the_followup_failure_test_is_the_shared_one(self):
         # The loop's _is_failure and the acknowledgement drop must ask ONE
         # question (the stale-duplicate rule).

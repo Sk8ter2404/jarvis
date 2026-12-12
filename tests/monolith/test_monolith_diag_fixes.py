@@ -163,6 +163,29 @@ class TimerListShortcutTests(_ShortcutBase):
                     self.assertFalse(handled)
         self.lister.assert_not_called()
 
+    def test_time_left_on_that_after_a_timer_turn(self):
+        # Live 2026-12-11 13:40: the bare "on that" reached the model, which
+        # invented a time left and then apologised - two answers.
+        self.bc.conversation_history.extend([
+            {"role": "user", "content": "set a timer for 10 minutes"},
+            {"role": "assistant",
+             "content": "Right away, sir. [ACTION: set_timer, 10 minutes]"}])
+        handled, log = self._turn("how much time is left on that")
+        self.assertTrue(handled)
+        self.lister.assert_called_once()
+        self.assertEqual(self.spoken, [self.LINE])
+        self.assertIn("[fast-path] timers", log)
+        self.llm.assert_not_called()
+
+    def test_time_left_on_that_after_another_turn_is_not_taken(self):
+        self.bc.conversation_history.extend([
+            {"role": "user", "content": "how is the print doing"},
+            {"role": "assistant", "content": "It is 40 percent done, sir."}])
+        with mock.patch.object(self.bc, "_run_fast_paths", return_value=False):
+            handled, _ = self._turn("how much time is left on that")
+        self.assertFalse(handled)
+        self.lister.assert_not_called()
+
     def test_no_timer_skill_falls_through(self):
         with mock.patch.dict(self.bc.ACTIONS) as acts:
             acts.pop("list_timers", None)

@@ -262,6 +262,8 @@ class PulseAbnormalReasonTests(unittest.TestCase):
                                              "battery_plugged": False}), \
              mock.patch.object(self.mod, "_enqueue_speech", side_effect=said.append), \
              mock.patch.dict(self.mod._last_abnormal_alert, clear=True), \
+             mock.patch.object(self.mod, "_status_quiet_reason",
+                               return_value=""), \
              contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaises(_Stop):
                 self.mod._proactive_loop()
@@ -1108,12 +1110,42 @@ class _StopLoop(Exception):
     pass
 
 
+class PulseStatusQuietReasonTests(unittest.TestCase):
+    """PROACTIVE_STATUS_IDLE_S (2026-12-11): the loop asks an already-loaded
+    companion whether a status line may be said now; never imports it."""
+
+    def setUp(self):
+        self.mod, self.actions = load_skill_isolated("system_pulse")
+
+    def test_quiet_reason_asks_only_a_loaded_companion(self):
+        fake = types.SimpleNamespace(
+            status_speech_quiet_reason=lambda: "owner stressed")
+        with mock.patch.dict(sys.modules, {"bobert_companion": fake}):
+            self.assertEqual(self.mod._status_quiet_reason(), "owner stressed")
+        with mock.patch.dict(sys.modules):
+            sys.modules.pop("bobert_companion", None)
+            self.assertEqual(self.mod._status_quiet_reason(), "")
+
+        def boom():
+            raise RuntimeError("x")
+        with mock.patch.dict(sys.modules, {"bobert_companion":
+                             types.SimpleNamespace(
+                                 status_speech_quiet_reason=boom)}):
+            self.assertEqual(self.mod._status_quiet_reason(), "")
+
+
 class PulseLoopTests(unittest.TestCase):
     def setUp(self):
         self.mod, self.actions = load_skill_isolated("system_pulse")
         with self.mod._pulse_cache_lock:
             self.mod._pulse_cache = None
         self.mod._last_abnormal_alert.clear()
+        # The owner is idle unless a test says otherwise (a companion loaded
+        # by another test must not decide it).
+        quiet = mock.patch.object(self.mod, "_status_quiet_reason",
+                                  return_value="")
+        quiet.start()
+        self.addCleanup(quiet.stop)
 
     def test_hud_loop_one_iteration_caches_and_publishes(self):
         pulse = {"gpu_temp_c": 60.0}
@@ -1178,14 +1210,54 @@ class PulseLoopTests(unittest.TestCase):
                 raise _StopLoop
 
         said = []
+        self.urgent = []
+
+        def _enq(m, urgent=False):
+            said.append(m)
+            self.urgent.append(urgent)
         with mock.patch.object(self.mod, "_gather_pulse", return_value=pulse), \
              mock.patch.object(self.mod, "_enqueue_speech",
-                               side_effect=said.append), \
+                               side_effect=_enq), \
              mock.patch.object(self.mod.time, "sleep", side_effect=_sleep), \
              mock.patch.object(self.mod.time, "time", return_value=10_000.0):
             with self.assertRaises(_StopLoop):
                 self.mod._proactive_loop()
         return said
+
+    def test_proactive_loop_holds_while_the_owner_is_active(self):
+        # PROACTIVE_STATUS_IDLE_S (2026-12-11): mid-conversation the rundown
+        # is not queued and the cool-down is not spent.
+        buf = io.StringIO()
+        with mock.patch.object(self.mod, "_status_quiet_reason",
+                               return_value="owner active 10 s ago"), \
+             contextlib.redirect_stdout(buf):
+            said = self._one_proactive_pass({"cpu_pct": 99.0})
+        self.assertEqual(said, [])
+        self.assertEqual(self.mod._last_abnormal_alert, {})
+        self.assertIn("[pulse] proactive held: owner active", buf.getvalue())
+
+    def test_urgent_news_is_not_held_and_is_queued_urgent(self):
+        # Review 2026-12-11: a nearly full disk cannot wait 20 minutes.
+        buf = io.StringIO()
+        with mock.patch.object(self.mod, "_status_quiet_reason",
+                               return_value="owner active 10 s ago"), \
+             contextlib.redirect_stdout(buf):
+            said = self._one_proactive_pass({"cpu_pct": 99.0,
+                                             "disk_free_gb": 3.0})
+        self.assertEqual(len(said), 1)
+        self.assertIn("gigs free", said[0])
+        self.assertEqual(self.urgent, [True])
+        self.assertIn("disk", self.mod._last_abnormal_alert)
+        self.assertNotIn("cpu", self.mod._last_abnormal_alert)
+
+    def test_critical_ram_is_urgent_and_plain_high_ram_is_not(self):
+        import core.config as cfg
+        with mock.patch.object(cfg, "RAM_REALERT_CRITICAL_PCT", 98.0,
+                               create=True):
+            self.assertTrue(self.mod._urgent_reason("ram", {"ram_pct": 98.5}))
+            self.assertFalse(self.mod._urgent_reason("ram", {"ram_pct": 92.0}))
+            self.assertFalse(self.mod._urgent_reason("cpu", {"cpu_pct": 99}))
+            self.assertTrue(self.mod._urgent_reason("bambu_fail", {}))
 
     # The live pulse behind 2026-10-28 10:27:53 (memory's own alert had gone
     # out from system_monitor within the hour, so "ram" was cooling down).

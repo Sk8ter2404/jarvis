@@ -109,7 +109,7 @@ _DENYLIST_NAMES = {
     "is_there_an_update", "stop_pipeline", "queue_task", "create_skill",
     "reload_skills", "run_smoke_test", "run_diagnostic",
     # opens real windows / apps / long media flows on the dev box
-    "open_url", "youtube", "youtube_play", "netflix", "prime_video",
+    "open_url", "youtube", "youtube_play", "youtube_music", "netflix", "prime_video",
     "disney_plus", "hulu", "max", "spotify", "play_streaming", "apple_music",
     "open_apple_music", "play_music", "play_vibe", "play_unheard",
     "web_search", "search",

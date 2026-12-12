@@ -27,10 +27,12 @@ from __future__ import annotations
 
 import contextlib
 import datetime
+import io
 import json
 import os
 import sys
 import tempfile
+import time
 import types
 import unittest
 from unittest import mock
@@ -225,7 +227,11 @@ class BriefingSourcesTests(unittest.TestCase):
 
     # ── get_weather_data chain ───────────────────────────────────────────
     def test_weather_chain_returns_first_success_and_stamps_source(self):
-        with mock.patch.object(self.mod, "_weather_from_wttr",
+        # 2026-12-11: NWS + Open-Meteo come first now; wttr is the last live
+        # layer (without a configured home it is the IP guess).
+        with mock.patch.object(self.mod, "_weather_from_nws", return_value=None), \
+             mock.patch.object(self.mod, "_weather_from_open_meteo", return_value=None), \
+             mock.patch.object(self.mod, "_weather_from_wttr",
                                return_value={"temp_c": 20, "desc": "clear"}), \
              mock.patch.object(self.mod, "_save_weather_cache") as save:
             out = self.mod.get_weather_data()
@@ -233,7 +239,8 @@ class BriefingSourcesTests(unittest.TestCase):
         save.assert_called_once()   # success writes the cache
 
     def test_weather_chain_falls_through_to_open_meteo(self):
-        with mock.patch.object(self.mod, "_weather_from_wttr",
+        with mock.patch.object(self.mod, "_weather_from_nws", return_value=None), \
+             mock.patch.object(self.mod, "_weather_from_wttr",
                                side_effect=RuntimeError("wttr down")), \
              mock.patch.object(self.mod, "_weather_from_open_meteo",
                                return_value={"temp_c": 9, "desc": "rain"}), \
@@ -243,7 +250,8 @@ class BriefingSourcesTests(unittest.TestCase):
         self.assertEqual(out["temp_c"], 9)
 
     def test_weather_chain_uses_cache_when_all_live_fail(self):
-        with mock.patch.object(self.mod, "_weather_from_wttr", return_value=None), \
+        with mock.patch.object(self.mod, "_weather_from_nws", return_value=None), \
+             mock.patch.object(self.mod, "_weather_from_wttr", return_value=None), \
              mock.patch.object(self.mod, "_weather_from_open_meteo", return_value=None), \
              mock.patch.object(self.mod, "_weather_from_cache",
                                return_value={"temp_c": 5, "desc": "fog", "stale": True}):
@@ -252,7 +260,8 @@ class BriefingSourcesTests(unittest.TestCase):
         self.assertTrue(out["stale"])
 
     def test_weather_chain_returns_none_when_everything_dead(self):
-        with mock.patch.object(self.mod, "_weather_from_wttr", return_value=None), \
+        with mock.patch.object(self.mod, "_weather_from_nws", return_value=None), \
+             mock.patch.object(self.mod, "_weather_from_wttr", return_value=None), \
              mock.patch.object(self.mod, "_weather_from_open_meteo", return_value=None), \
              mock.patch.object(self.mod, "_weather_from_cache", return_value=None):
             self.assertIsNone(self.mod.get_weather_data())
@@ -890,6 +899,371 @@ class GoogleIcsTests(unittest.TestCase):
              mock.patch("urllib.request.urlopen", return_value=self._resp(text)), \
              _frozen_now(self.mod):
             self.assertIsNone(self.mod._meeting_from_google_ics("today"))
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 2026-12-11: a permanent home location (HOME_LAT / HOME_LON) and _config
+# never importing the monolith. Fake coordinates only.
+# ─────────────────────────────────────────────────────────────────────────
+def _cfg_getter(**vals):
+    return lambda name, default=None: vals.get(name, default)
+
+
+class HomeLocationTests(unittest.TestCase):
+    def setUp(self):
+        self.mod, _ = load_skill_isolated("briefing_sources")
+
+    def test_home_wins_over_a_fresh_geo_cache_and_never_touches_it(self):
+        fresh_other = {"lat": 12.0, "lon": 34.0, "ts": 1000.0}
+        with mock.patch.object(self.mod, "_config",
+                               side_effect=_cfg_getter(HOME_LAT=40.0, HOME_LON=-75.0)), \
+             mock.patch.object(self.mod, "_safe_load_json",
+                               return_value=fresh_other) as load, \
+             mock.patch.object(self.mod.time, "time", return_value=1000.0), \
+             mock.patch("urllib.request.urlopen") as net, \
+             mock.patch.object(self.mod, "_atomic_write_json") as wrote:
+            self.assertEqual(self.mod._resolve_location(), (40.0, -75.0))
+        net.assert_not_called()          # no ipapi lookup
+        wrote.assert_not_called()        # the geo cache is never rewritten
+        for call in load.call_args_list:
+            self.assertNotEqual(call.args[0], self.mod._GEO_CACHE_FILE)
+
+    def test_home_beats_the_legacy_keys(self):
+        with mock.patch.object(self.mod, "_config", side_effect=_cfg_getter(
+                HOME_LAT=40.0, HOME_LON=-75.0,
+                OPEN_METEO_LAT=1.0, OPEN_METEO_LON=2.0)):
+            self.assertEqual(self.mod._resolve_location(), (40.0, -75.0))
+
+    def test_legacy_keys_still_apply(self):
+        with mock.patch.object(self.mod, "_config", side_effect=_cfg_getter(
+                OPEN_METEO_LAT="40.5", OPEN_METEO_LON="-75.5")):
+            self.assertEqual(self.mod._resolve_location(), (40.5, -75.5))
+
+    def test_out_of_range_or_half_set_home_is_ignored(self):
+        for vals in ({"HOME_LAT": 95.0, "HOME_LON": -75.0},
+                     {"HOME_LAT": 40.0},
+                     {"HOME_LAT": True, "HOME_LON": -75.0}):
+            with mock.patch.object(self.mod, "_config",
+                                   side_effect=_cfg_getter(**vals)):
+                self.assertIsNone(self.mod._configured_home(), vals)
+
+    def test_wttr_url_is_pinned_to_home(self):
+        with mock.patch.object(self.mod, "_config",
+                               side_effect=_cfg_getter(HOME_LAT=40.0, HOME_LON=-75.0)):
+            url = self.mod.wttr_url()
+        self.assertEqual(url, "https://wttr.in/40.00,-75.00?format=j1")
+        self.assertNotIn("/?format=j1", url)
+
+    def test_wttr_url_without_home_is_the_ip_one(self):
+        with mock.patch.object(self.mod, "_config", side_effect=_cfg_getter()):
+            self.assertEqual(self.mod.wttr_url(), "https://wttr.in/?format=j1")
+
+    def test_config_reads_core_config_and_never_imports_the_monolith(self):
+        """In the HUD subprocess the monolith is not loaded; importing it there
+        runs its boot (singleton lock -> SystemExit, a BaseException)."""
+        with inject_modules(bobert_companion=None):
+            from core import config as core_config
+            with mock.patch.object(core_config, "HOME_LAT", 40.0, create=True):
+                self.assertEqual(self.mod._config("HOME_LAT", None), 40.0)
+            self.assertNotIn("bobert_companion", sys.modules)
+
+    def test_config_prefers_the_loaded_monolith(self):
+        fake_bc = types.ModuleType("bobert_companion")
+        fake_bc.HOME_LAT = 41.0
+        with inject_modules(bobert_companion=fake_bc):
+            self.assertEqual(self.mod._config("HOME_LAT", None), 41.0)
+
+
+# ─────────────────────────────────────────────────────────────────────────
+# 2026-12-11: the US National Weather Service source (api.weather.gov).
+# A fake urlopen dispatches on the URL; nothing reaches the network and the
+# points cache is written through a patched _atomic_write_json only.
+# ─────────────────────────────────────────────────────────────────────────
+_NWS = "https://api.weather.gov"
+_PTS_URL = f"{_NWS}/points/40.00,-75.00"
+
+
+def _iso_ago(minutes):
+    return (datetime.datetime.now(datetime.timezone.utc)
+            - datetime.timedelta(minutes=minutes)).isoformat()
+
+
+def _obs(temp_c, minutes_ago=20, desc="Mostly Clear", unit="wmoUnit:degC"):
+    return {"properties": {"timestamp": _iso_ago(minutes_ago),
+                           "textDescription": desc,
+                           "temperature": {"unitCode": unit, "value": temp_c}}}
+
+
+def _period(start, temp_f, short, pop=None, daytime=True):
+    return {"startTime": start, "isDaytime": daytime, "temperature": temp_f,
+            "temperatureUnit": "F", "shortForecast": short,
+            "probabilityOfPrecipitation": {"unitCode": "wmoUnit:percent",
+                                           "value": pop}}
+
+
+class _FakeNws:
+    """urlopen stand-in: canned api.weather.gov bodies by URL, a call log, and
+    the requests it saw (to check the User-Agent)."""
+
+    def __init__(self, routes):
+        self.routes = routes
+        self.urls = []
+        self.requests = []
+        self.timeouts = []
+
+    def __call__(self, req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        self.urls.append(url)
+        self.requests.append(req)
+        self.timeouts.append(timeout)
+        if url not in self.routes:
+            raise OSError(f"unexpected url {url}")
+        body = self.routes[url]
+        if isinstance(body, BaseException):
+            raise body
+        return _fake_response(body)
+
+
+def _nws_routes(**over):
+    routes = {
+        _PTS_URL: {"properties": {
+            "forecast": f"{_NWS}/gridpoints/XXX/1,1/forecast",
+            "forecastHourly": f"{_NWS}/gridpoints/XXX/1,1/forecast/hourly",
+            "observationStations": f"{_NWS}/gridpoints/XXX/1,1/stations"}},
+        f"{_NWS}/gridpoints/XXX/1,1/stations": {"features": [
+            {"properties": {"stationIdentifier": "KAAA"}},
+            {"properties": {"stationIdentifier": "KBBB"}},
+            {"properties": {"stationIdentifier": "KCCC"}},
+            {"properties": {"stationIdentifier": "KDDD"}}]},
+        f"{_NWS}/stations/KAAA/observations/latest": _obs(11.7),
+    }
+    routes.update(over)
+    return routes
+
+
+class NwsTests(unittest.TestCase):
+    def setUp(self):
+        self.mod, _ = load_skill_isolated("briefing_sources")
+        self.disk = {}
+        writes = self.writes = []
+
+        def _write(path, data):
+            writes.append(path)
+            self.disk[path] = json.loads(json.dumps(data))
+
+        real_load = self.mod._safe_load_json
+
+        def _load(path):
+            if path == self.mod._NWS_POINTS_CACHE_FILE:
+                return self.disk.get(path)
+            return real_load(path)
+
+        for p in (mock.patch.object(self.mod, "_atomic_write_json", side_effect=_write),
+                  mock.patch.object(self.mod, "_safe_load_json", side_effect=_load),
+                  mock.patch.object(self.mod, "_resolve_location",
+                                    return_value=(40.0, -75.0))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def _net(self, routes):
+        fake = _FakeNws(routes)
+        p = mock.patch("urllib.request.urlopen", side_effect=fake)
+        p.start()
+        self.addCleanup(p.stop)
+        return fake
+
+    def test_user_agent_is_the_app_name_only(self):
+        fake = self._net(_nws_routes())
+        self.mod._weather_from_nws()
+        self.assertTrue(fake.requests)
+        for req in fake.requests:
+            ua = req.get_header("User-agent")
+            self.assertEqual(ua, "JARVIS-weather/1.0")
+            self.assertNotIn("@", ua)
+
+    def test_observation_parsed_to_c_and_f_with_lowercase_desc(self):
+        self._net(_nws_routes())
+        out = self.mod._weather_from_nws()
+        self.assertEqual(out, {"temp_c": 11.7, "temp_f": 53,
+                               "desc": "mostly clear"})
+
+    def test_null_or_stale_station_is_skipped_for_the_next(self):
+        self._net(_nws_routes(**{
+            f"{_NWS}/stations/KAAA/observations/latest": _obs(None),
+            f"{_NWS}/stations/KBBB/observations/latest": _obs(9.0, minutes_ago=300),
+            f"{_NWS}/stations/KCCC/observations/latest": _obs(5.0, desc="Light Rain"),
+        }))
+        out = self.mod._weather_from_nws()
+        self.assertEqual(out["temp_c"], 5.0)
+        self.assertEqual(out["temp_f"], 41)
+        self.assertEqual(out["desc"], "light rain")
+
+    def test_only_the_three_nearest_stations_are_tried(self):
+        fake = self._net(_nws_routes(**{
+            f"{_NWS}/stations/KAAA/observations/latest": _obs(None),
+            f"{_NWS}/stations/KBBB/observations/latest": _obs(None),
+            f"{_NWS}/stations/KCCC/observations/latest": _obs(None),
+            f"{_NWS}/stations/KDDD/observations/latest": _obs(3.0),
+        }))
+        self.assertIsNone(self.mod._weather_from_nws())
+        self.assertFalse(any("KDDD" in u for u in fake.urls))
+
+    def test_points_404_gives_none_and_the_chain_falls_to_open_meteo(self):
+        import urllib.error
+        err = urllib.error.HTTPError(_PTS_URL, 404, "Not Found", {}, None)
+        self._net({_PTS_URL: err})
+        self.assertIsNone(self.mod._weather_from_nws())
+        with mock.patch.object(self.mod, "_weather_from_open_meteo",
+                               return_value={"temp_c": 9, "desc": "rain"}), \
+             mock.patch.object(self.mod, "_save_weather_cache"):
+            out = self.mod.get_weather_data()
+        self.assertEqual(out["source"], "open-meteo")
+        self.assertEqual(self.mod.nws_hourly(), [])
+        self.assertEqual(self.mod.nws_daily(), {})
+
+    def test_points_are_cached_on_disk_and_not_refetched(self):
+        routes = _nws_routes(**{
+            f"{_NWS}/gridpoints/XXX/1,1/forecast/hourly": {"properties": {"periods": []}},
+            f"{_NWS}/gridpoints/XXX/1,1/forecast": {"properties": {"periods": []}},
+        })
+        fake = self._net(routes)
+        self.mod._weather_from_nws()
+        self.mod.nws_hourly()
+        self.mod.nws_daily()
+        self.assertEqual(fake.urls.count(_PTS_URL), 1)
+        self.assertEqual(self.writes, [self.mod._NWS_POINTS_CACHE_FILE])
+        cached = self.disk[self.mod._NWS_POINTS_CACHE_FILE]["40.00,-75.00"]
+        self.assertTrue(cached["forecastHourly"].endswith("/forecast/hourly"))
+
+    # Review 2026-12-11: the outbound point is rounded (about 1 km).
+    def test_a_precise_home_is_rounded_before_it_leaves(self):
+        self.assertEqual(self.mod._nws_key(40.12345, -75.98765),
+                         "40.12,-75.99")
+        with mock.patch.object(self.mod, "_config",
+                               side_effect=_cfg_getter(HOME_LAT=40.12345,
+                                                       HOME_LON=-75.98765)):
+            self.assertEqual(self.mod.wttr_url(),
+                             "https://wttr.in/40.12,-75.99?format=j1")
+
+    # Review 2026-12-11: a failure is remembered, so a hung NWS is paid once.
+    def test_a_points_failure_is_not_retried_inside_the_window(self):
+        import urllib.error
+        err = urllib.error.HTTPError(_PTS_URL, 503, "Unavailable", {}, None)
+        fake = self._net({_PTS_URL: err})
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(self.mod._weather_from_nws())
+            self.assertEqual(self.mod.nws_hourly(), [])
+            self.assertEqual(self.mod.nws_daily(), {})
+            self.assertIsNone(self.mod._weather_from_nws())
+        self.assertEqual(fake.urls.count(_PTS_URL), 1)
+        # Past the window it is tried again.
+        with self.mod._nws_mem_lock:
+            for k in list(self.mod._nws_failed):
+                self.mod._nws_failed[k] -= self.mod._NWS_FAIL_TTL_SECONDS + 1
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.mod._weather_from_nws()
+        self.assertEqual(fake.urls.count(_PTS_URL), 2)
+
+    def test_the_observation_budget_stops_trying_stations(self):
+        fake = self._net(_nws_routes(**{
+            f"{_NWS}/stations/KAAA/observations/latest": _obs(None),
+            f"{_NWS}/stations/KBBB/observations/latest": _obs(None),
+            f"{_NWS}/stations/KCCC/observations/latest": _obs(3.0),
+        }))
+        clock = iter([0.0, 1.0, 2.0, 3.0, 9.0, 9.5, 10.0, 11.0, 12.0])
+        real_mono = time.monotonic
+        with mock.patch.object(self.mod.time, "monotonic",
+                               side_effect=lambda: next(clock, real_mono())), \
+             contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(self.mod._nws_observation(40.0, -75.0))
+        self.assertFalse(any("KCCC" in u for u in fake.urls))
+        for t in fake.timeouts:
+            self.assertLessEqual(t, self.mod._NWS_TIMEOUT)
+
+    def test_hourly_times_become_naive_local_and_null_pop_is_zero(self):
+        start = "2026-12-11T15:00:00-06:00"
+        self._net(_nws_routes(**{
+            f"{_NWS}/gridpoints/XXX/1,1/forecast/hourly": {"properties": {"periods": [
+                _period(start, 50, "Chance Rain Showers", pop=48),
+                _period("2026-12-11T16:00:00-06:00", 48, "Mostly Cloudy", pop=None),
+            ]}}}))
+        hours = self.mod.nws_hourly()
+        self.assertEqual(len(hours), 2)
+        want = datetime.datetime.fromisoformat(start).astimezone().replace(tzinfo=None)
+        self.assertEqual(hours[0]["dt"], want)
+        self.assertIsNone(hours[0]["dt"].tzinfo)
+        self.assertEqual(hours[0]["hour_local"], want.hour)
+        self.assertAlmostEqual(hours[0]["temp_c"], 10.0)
+        self.assertEqual(hours[0]["precip_prob"], 48)
+        self.assertEqual(hours[0]["category"], "rain")
+        self.assertEqual(hours[1]["precip_prob"], 0)
+        self.assertEqual(hours[1]["category"], "cloudy")
+
+    def test_daily_pairs_day_and_night_and_keeps_null_pop_none(self):
+        self._net(_nws_routes(**{
+            f"{_NWS}/gridpoints/XXX/1,1/forecast": {"properties": {"periods": [
+                _period("2026-12-12T06:00:00-06:00", 58, "Partly Sunny then Chance Rain",
+                        pop=20, daytime=True),
+                _period("2026-12-12T18:00:00-06:00", 41, "Rain Likely", pop=70,
+                        daytime=False),
+                _period("2026-12-13T06:00:00-06:00", 50, "Sunny", pop=None,
+                        daytime=True),
+                _period("2026-12-13T18:00:00-06:00", 32, "Clear", pop=None,
+                        daytime=False),
+            ]}}}))
+        daily = self.mod.nws_daily()
+        d1 = datetime.datetime.fromisoformat(
+            "2026-12-12T06:00:00-06:00").astimezone().date()
+        d2 = datetime.datetime.fromisoformat(
+            "2026-12-13T06:00:00-06:00").astimezone().date()
+        self.assertAlmostEqual(daily[d1]["hi_c"], (58 - 32) * 5 / 9)
+        self.assertAlmostEqual(daily[d1]["lo_c"], (41 - 32) * 5 / 9)
+        self.assertEqual(daily[d1]["precip_prob"], 70)     # the max of the pair
+        self.assertEqual(daily[d1]["category"], "rain")
+        self.assertEqual(daily[d1]["desc"], "partly sunny then chance rain")
+        self.assertIsNone(daily[d2]["precip_prob"])         # never invented as 0
+        self.assertFalse(daily[d2]["night_only"])
+
+    def test_leading_tonight_is_a_night_only_day(self):
+        self._net(_nws_routes(**{
+            f"{_NWS}/gridpoints/XXX/1,1/forecast": {"properties": {"periods": [
+                _period("2026-12-11T18:00:00-06:00", 41, "Clear", pop=5,
+                        daytime=False),
+            ]}}}))
+        daily = self.mod.nws_daily()
+        (day,) = daily.values()
+        self.assertIsNone(day["hi_c"])
+        self.assertTrue(day["night_only"])
+        self.assertEqual(day["precip_prob"], 5)
+
+    def test_chain_puts_nws_first(self):
+        self._net(_nws_routes())
+        with mock.patch.object(self.mod, "_weather_from_open_meteo") as om, \
+             mock.patch.object(self.mod, "_weather_from_wttr") as wttr, \
+             mock.patch.object(self.mod, "_save_weather_cache"):
+            out = self.mod.get_weather_data()
+        self.assertEqual(out["source"], "nws")
+        self.assertEqual(out["temp_f"], 53)
+        om.assert_not_called()
+        wttr.assert_not_called()
+
+    def test_observation_is_kept_in_memory(self):
+        fake = self._net(_nws_routes())
+        self.mod._weather_from_nws()
+        n = len(fake.urls)
+        self.mod._weather_from_nws()
+        self.assertEqual(len(fake.urls), n)
+
+    def test_category_rules(self):
+        c = self.mod.nws_category
+        self.assertEqual(c("Slight Chance Thunderstorms"), "thunderstorm")
+        self.assertEqual(c("Chance Snow Showers"), "snow")
+        self.assertEqual(c("Patchy Drizzle"), "rain")
+        self.assertEqual(c("Areas Of Fog"), "fog")
+        self.assertEqual(c("Mostly Cloudy"), "cloudy")
+        self.assertEqual(c("Cloudy"), "overcast")
+        self.assertEqual(c("Sunny"), "clear")
+        self.assertEqual(c(""), "unknown")
 
 
 def _rmtree(path):

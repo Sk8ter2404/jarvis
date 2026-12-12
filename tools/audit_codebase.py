@@ -182,6 +182,7 @@ _NO_SMOKE_TEST: set[str] = {
     "max",
     "spotify",
     "youtube_play",
+    "youtube_music",
     "session_memory_recall",
     "session_resume",
     "click",
@@ -2736,6 +2737,7 @@ _STATE_FILES_TO_VALIDATE = [
     (".last_upgrade_summary.json",  "json", None),
     ("weather_cache.json",          "json", None),
     ("geo_cache.json",              "json", None),
+    ("nws_points_cache.json",       "json", None),
     ("pending_speech.json",         "json", None),
     ("jarvis_todo.md",              "md",   r"^- \[[ x]\]"),
 ]

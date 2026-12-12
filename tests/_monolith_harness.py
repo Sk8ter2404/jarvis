@@ -490,6 +490,9 @@ _MONOLITH_RESTORE_NAMES = (
     "_offthread_capture", "_capture_yield_reason",
     "_standby_greet_admit_until",
     "_hud_state_cache", "_focused_window_state", "CAMERAS",
+    # (2026-12-11) the HUD camera heartbeat's throttle/edge box: a leaked
+    # live=True would turn a later test's first "off" call into a write.
+    "_hud_cam_heartbeat_state",
     "last_speech_time", "last_face_seen", "_apple_music_last_seen",
     # ── STT / whisper model handles ────────────────────────────────────────
     "_stt", "_stt_device", "_stt_model_name", "_stt_engine",

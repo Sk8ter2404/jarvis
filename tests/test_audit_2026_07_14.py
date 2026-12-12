@@ -1592,7 +1592,10 @@ class HudCardTemperatureIsFahrenheitTests(unittest.TestCase):
         import hud_card
         fake = {"current_condition": [
             {"temp_C": "21", "weatherDesc": [{"value": "Sunny"}]}]}
-        with mock.patch.object(hud_card, "_fetch_wttr", return_value=fake):
+        # 2026-12-11: briefing_sources (NWS first) is tried before wttr; None
+        # here so the wttr fallback is what this test pins.
+        with mock.patch.object(hud_card, "_weather_now_from_sources", return_value=None), \
+             mock.patch.object(hud_card, "_fetch_wttr", return_value=fake):
             w = hud_card._gather_weather_now()
         self.assertIsNotNone(w)
         self.assertEqual(w["temp_f"], round(21 * 9 / 5 + 32))   # 70
@@ -1603,7 +1606,8 @@ class HudCardTemperatureIsFahrenheitTests(unittest.TestCase):
         fake = {"weather": [
             {"maxtempC": "25", "mintempC": "10", "date": "2026-07-14",
              "hourly": [{"time": "1200", "weatherDesc": [{"value": "Clear"}]}]}]}
-        with mock.patch.object(hud_card, "_fetch_wttr", return_value=fake):
+        with mock.patch.object(hud_card, "_forecast_from_sources", return_value=[]), \
+             mock.patch.object(hud_card, "_fetch_wttr", return_value=fake):
             days = hud_card._gather_forecast()
         self.assertTrue(days)
         self.assertEqual(days[0]["high_f"], 77)   # 25C

@@ -109,6 +109,17 @@ class PlayMusicTransportRepeatTests(_TransportFitBase):
         self.assertIn("canonical pair failed", printed)
 
     def test_a_real_resume_after_a_pause_still_runs(self):
+        # 2026-12-11 (MEDIA_RESUME_ROUTE): a bare "Resume." right after a
+        # pause is claimed before the brain and runs resume_music itself.
+        self.turn("Jarvis Pause movie.")
+        self.turn("Resume.", ["Resuming, sir. [ACTION: play_music, resume]"])
+        self.assertEqual(self.calls["resume_music"], [""])
+        self.assertEqual(self.calls["play_music"], [])
+
+    def test_a_real_resume_through_the_brain_still_runs(self):
+        # The route off: rule 7 must still let the brain's real resume run.
+        self._p(cfg, "MEDIA_RESUME_ROUTE", False, create=True)
+        self._p(self.bc, "MEDIA_RESUME_ROUTE", False, create=True)
         self.turn("Jarvis Pause movie.")
         self.turn("Resume.", ["Resuming, sir. [ACTION: play_music, resume]"])
         self.assertEqual(self.calls["play_music"], ["resume"])

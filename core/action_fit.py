@@ -74,6 +74,22 @@ the action fits, else a short reason. Seven rules only:
      holding?] twice: the monitors cannot show what is in his hand. "What is
      this" may be the screen, so it never counts; "what's on my screen" is
      not a physical ask.
+  9. The owner's robot (or rover) made to move, explore or reset (a
+     "<...>bot_move" / "rover_reset" ... action, by name shape) when his
+     words name no robot (2026-12-11, ACTION_FIT_ROBOT_MOTION_ENFORCE).
+     Live 13:56:14 a bare "stop", meant to cut JARVIS off, ran the robot's
+     stop action and latched it (the bare-stop shortcut now keeps a plain
+     stop away from the brain). A stop / e-stop / halt action ALWAYS fits
+     (a refused emergency stop is worse than a spurious latch), and so does
+     any robot action on the turn after a robot action ran ("go forward",
+     "reset it"). "Move the robot" fits; explore fits "explore".
+ 10. session_memory_recall when neither the owner's words nor its argument
+     name a time (yesterday, this morning, earlier, ago, a weekday ...) or a
+     recall / recap ask (remember, recap, summarize, talked about, worked
+     on, did we, where we left off ...) (2026-12-11, ACTION_FIT_RECALL_
+     ANCHOR_ENFORCE). Live 14:02:40 "the other one i mean", a follow-up to
+     the reply just given, was recalled literally: the 7-day fallback read
+     out an unrelated session. The follow-up round answers from history.
 
 ``check_rule`` returns (rule number, reason) - (0, None) when the action
 fits - so the monolith can enforce rules 6 and 7 while the rest stay in
@@ -112,6 +128,8 @@ RULE_REMARK_RERUN = 5
 RULE_ROBOT_SPEECH = 6
 RULE_ACK_REPEAT = 7
 RULE_CAMERA_ASK = 8
+RULE_ROBOT_MOTION = 9
+RULE_RECALL_NO_ANCHOR = 10
 
 # ── Rule 1 / 3: what counts as a list / status (read-only) action ──────────
 # A name pattern, plus a few read-only names the pattern misses. Every name
@@ -391,6 +409,121 @@ _RERUN_RE = re.compile(
     r"\bagain\b|\bone more time\b|\bonce more\b|\bre-?run\b"
     r"|\b(?:try|do)\s+(?:it|that|this)\b|\brepeat\b|\bsame\s+thing\b",
     re.I)
+
+
+# ── Rule 9: the robot made to move / stop when nobody named it ─────────────
+# By NAME SHAPE, like rule 6 (the private skill needs no edit): an action
+# "<...>bot_<verb>" or "<...>rover_<verb>" whose verb moves, stops or resets
+# the device. Its speak / banter / report actions never match.
+_ROBOT_MOTION_ACTION_RE = re.compile(
+    r"^[a-z0-9_]*(?:bott?|rover)_(?:stop|estop|e_stop|halt|move|"
+    r"explore|explore_stop|stop_exploring|reset|drive|turn|spin|forward|"
+    r"backward)$", re.I)
+# Review 2026-12-11: the STOP side is never refused under rule 9 - a
+# spurious stop latch is far less harmful than a refused emergency stop
+# ("emergency stop", "e-stop", "halt" reach the brain). Only the verbs that
+# start motion or change state need the robot named.
+_ROBOT_STOP_ACTION_RE = re.compile(
+    r"^[a-z0-9_]*(?:bott?|rover)_(?:stop|estop|e_stop|halt|explore_stop|"
+    r"stop_exploring)$", re.I)
+_ROVER_NAMED_RE = re.compile(r"\brovers?\b", re.I)
+_EXPLORE_WORD_RE = re.compile(r"\bexplor\w*", re.I)
+
+
+def is_robot_motion_action(name) -> bool:
+    """True for a motion / stop / reset action of the owner's robot or rover
+    (rule 9), by name shape. Never raises."""
+    try:
+        return (_ROBOT_MOTION_ACTION_RE.match(str(name or "").strip())
+                is not None)
+    except Exception:
+        return False
+
+
+_ROBOT_PREFIX_RE = re.compile(r"^([a-z0-9_]*(?:bott?|rover))_(\w+)$", re.I)
+
+
+def robot_stop_names(name) -> list:
+    """The stop action names to try, best first, for the robot / rover whose
+    MOTION action ``name`` is ("deskbot_move" -> ["deskbot_stop",
+    "deskbot_halt", "deskbot_estop"]; an explore action puts its explore-stop
+    names first). [] for a stop action or anything that is not a robot
+    motion action. Pure; the caller checks which are registered. Never
+    raises."""
+    try:
+        nm = str(name or "").strip().lower()
+        if not is_robot_motion_action(nm) or is_robot_stop_action(nm):
+            return []
+        m = _ROBOT_PREFIX_RE.match(nm)
+        if not m:
+            return []
+        pre = m.group(1)
+        out = [f"{pre}_stop", f"{pre}_halt", f"{pre}_estop"]
+        if "explore" in m.group(2):
+            out = [f"{pre}_explore_stop", f"{pre}_stop_exploring"] + out
+        return out
+    except Exception:
+        return []
+
+
+def is_robot_stop_action(name) -> bool:
+    """True for a stop / e-stop / halt / stop-exploring action of the owner's
+    robot or rover, by name shape - never refused under rule 9. Never
+    raises."""
+    try:
+        return (_ROBOT_STOP_ACTION_RE.match(str(name or "").strip())
+                is not None)
+    except Exception:
+        return False
+
+
+def names_robot(user_text) -> bool:
+    """True when the owner's words name a robot or a rover (a robot word,
+    core/robot_words, or "rover"). Never raises."""
+    try:
+        text = _norm(user_text)
+        return bool(text) and (_ROBOT_NAMED_RE.search(text) is not None
+                               or _ROVER_NAMED_RE.search(text) is not None)
+    except Exception:
+        return False
+
+
+# ── Rule 10: a session recall with nothing to recall ───────────────────────
+# A time reference (fast_paths._PAST_SESSION_RE's set plus today / tonight /
+# earlier / before / ago) or a recall / recap word. Deliberately wide: a
+# recall that names either always runs.
+_RECALL_TIME_RE = re.compile(
+    r"\b(?:yesterday|today|tonight|earlier|before|ago|recently|"
+    r"last (?:night|week|month|year|time|session)|"
+    r"this (?:morning|afternoon|evening|week|month)|"
+    r"(?:the )?other (?:day|night|week|morning|evening)|"
+    r"a while (?:ago|back)|(?:days?|weeks?) back|"
+    r"monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", re.I)
+_RECALL_ASK_RE = re.compile(
+    r"\b(?:remember\w*|recall\w*|recap\w*|summar\w*|discuss\w*|"
+    r"remind\w*|sum(?:\s+it)?\s+up|go\s+over|"
+    r"talk(?:ed|ing)? about|work(?:ed|ing)? on|did we|have we|we did|"
+    r"did i|what i|(?:first|last|previous) (?:thing|question|request)|"
+    r"told|said|asked|mention\w*|sessions?|conversations?|chat\w*|"
+    r"did you (?:say|tell|mention)|you (?:said|told|mentioned)|"
+    r"tell me about what|"
+    r"(?:left|leave) off|where were we|what (?:was i|were we)|pick up|"
+    r"catch me up|history)\b",
+    re.I)
+RECALL_ACTIONS = frozenset({"session_memory_recall"})
+
+
+def has_recall_anchor(*texts) -> bool:
+    """True when any of ``texts`` names a time or asks for a recall / recap
+    (rule 10). Never raises."""
+    try:
+        for t in texts:
+            s = _norm(t)
+            if s and (_RECALL_TIME_RE.search(s) or _RECALL_ASK_RE.search(s)):
+                return True
+        return False
+    except Exception:
+        return True
 
 
 def asks_robot_speaker(user_text) -> bool:
@@ -709,7 +842,9 @@ def check_rule(user_text, name, arg="",
                accepted_offer: bool = False,
                offer_open: bool = False,
                offer_text: str = "",
-               camera_ask: bool = False) -> tuple:
+               camera_ask: bool = False,
+               robot_motion: bool = True,
+               recall_anchor: bool = False) -> tuple:
     """(rule number, reason) when ``name(arg)`` misfits the owner's words,
     (0, None) when it fits - see the module docstring for the rules and
     check for ``prior_actions`` / ``reply_actions``.
@@ -724,12 +859,32 @@ def check_rule(user_text, name, arg="",
     an affirmative acknowledgement while it was open), else "" - with
     ``robot_speaker`` on, an offer that makes the robot the speaker ("Shall
     I have the robot say it?") lets rule 6 fit. ``camera_ask``: rule 8 is on;
-    False = no rule 8. Never raises."""
+    False = no rule 8. ``robot_motion``: rule 9 is on; False = no rule 9.
+    ``recall_anchor``: rule 10 is on; False = no rule 10. Never raises."""
     try:
         text = _norm(user_text)
         nm = str(name or "").strip().lower()
         if not text or not nm:
             return 0, None
+        # Rule 9: the robot moved / reset with no robot named. Its stop
+        # side always fits, and a follow-on inside a robot exchange (a
+        # robot action ran on the previous turn) fits too.
+        if (robot_motion and is_robot_motion_action(nm)
+                and not is_robot_stop_action(nm)
+                and not names_robot(text)
+                and not ("explore" in nm and _EXPLORE_WORD_RE.search(text))
+                and not any(is_robot_motion_action(p)
+                            for p, _g in _pairs(prior_actions))):
+            return RULE_ROBOT_MOTION, (
+                f"not run: {nm} moves or resets the desk robot, and sir "
+                f"named no robot - ask which device he means")
+        # Rule 10: a session recall with no time and no recall ask.
+        if (recall_anchor and nm in RECALL_ACTIONS
+                and not has_recall_anchor(text, arg)):
+            return RULE_RECALL_NO_ANCHOR, (
+                f"not run: {nm} needs a time or a recap ask; sir's line "
+                f"follows up your last reply - answer it from the "
+                f"conversation above")
         # Rule 8: the monitors for what is in front of the camera.
         if (camera_ask and nm in _camera_ask.SCREEN_LOOK_ACTIONS
                 and (_camera_ask.is_strict_ask(text)

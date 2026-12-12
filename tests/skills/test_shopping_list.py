@@ -194,5 +194,133 @@ class RemindersListTests(_Base):
             os.path.join(self._dir, "reminders_list.json.bak")))
 
 
+class _WithTimers(_Base):
+    """Both skills in ONE actions dict, as the live loader registers them."""
+
+    def setUp(self):
+        super().setUp()
+        from tests._skill_harness import no_background_threads
+        self._no_threads = no_background_threads
+        self.timer_mod, _ = load_skill_isolated("timer", actions=self.actions)
+        self.timer_mod._timers.clear()
+        self.timer_mod._next_id[0] = 1
+
+    def _turn(self, said):
+        bc = mock.MagicMock()
+        bc._turn_in_progress = [True]
+        bc._last_user_text = [said]
+        return mock.patch.dict("sys.modules", {"bobert_companion": bc})
+
+    def _reminders(self):
+        from core import untimed_reminders as ur
+        return [i["text"] for i in ur.load_items(ur.REMINDERS_LIST)]
+
+    def _call(self, name, arg, said=""):
+        import contextlib
+        import io
+        with self._turn(said), self._no_threads(), \
+                contextlib.redirect_stdout(io.StringIO()):
+            return self.actions[name](arg)
+
+
+class RemoveReminderTriesTimersTests(_WithTimers):
+    """Live 2026-12-11: "cancel the laundry reminder" reached
+    remove_reminder_item while the laundry reminder was a TIMER; nothing was
+    cancelled and JARVIS said "Done, sir"."""
+
+    def test_a_running_labelled_timer_is_cancelled_first(self):
+        self._call("set_timer", "20 minutes | check the laundry",
+                   "remind me in 20 minutes to check the laundry")
+        out = self._call("remove_reminder_item", "check the laundry",
+                         "cancel the laundry reminder")
+        self.assertIn("cancelled timer #1", out)
+        self.assertEqual(self.timer_mod._timers, {})
+
+    def test_no_matching_timer_falls_through_to_the_list(self):
+        self._call("set_timer", "10 minutes | tea", "tea timer ten minutes")
+        self.actions["add_reminder"]("call the dentist")
+        out = self._call("remove_reminder_item", "call the dentist")
+        self.assertIn("off your reminders list", out)
+        self.assertEqual(list(self.timer_mod._timers), [1])
+
+    def test_neither_says_nothing_matched(self):
+        out = self._call("remove_reminder_item", "check the laundry")
+        self.assertIn("I don't see", out)
+
+    def test_without_the_timer_skill_it_is_the_list_only(self):
+        del self.actions["cancel_timer"]
+        self.actions["add_reminder"]("check the laundry")
+        out = self.actions["remove_reminder_item"]("check the laundry")
+        self.assertIn("off your reminders list", out)
+
+    def test_a_cancel_timer_without_by_label_is_a_no_op(self):
+        self.actions["cancel_timer"] = lambda a="": "cancelled timer #1"
+        out = self.actions["remove_reminder_item"]("check the laundry")
+        self.assertIn("I don't see", out)
+
+    def test_both_match_the_list_item_goes_first(self):
+        # Review 2026-12-11: a list item and a timer sharing words - the
+        # list item is what "take it off my reminders" means.
+        self._call("set_timer", "30 minutes | call mom back",
+                   "remind me in 30 minutes to call mom back")
+        self.actions["add_reminder"]("call mom")
+        out = self._call("remove_reminder_item", "call mom",
+                         "take call mom off my reminders")
+        self.assertIn("off your reminders list", out)
+        self.assertEqual(list(self.timer_mod._timers), [1])
+        self.assertEqual(self._reminders(), [])
+
+    def test_both_match_and_he_says_timer_the_timer_goes(self):
+        self._call("set_timer", "30 minutes | call mom back",
+                   "remind me in 30 minutes to call mom back")
+        self.actions["add_reminder"]("call mom back")
+        out = self._call("remove_reminder_item", "call mom back",
+                         "cancel the call mom back timer")
+        self.assertIn("cancelled timer #1", out)
+        self.assertEqual(self._reminders(), ["call mom back"])
+
+
+class TimedReminderStaysATimerTests(_WithTimers):
+    """Owner decision 2026-12-11: timed reminders stay as timers. Live 13:43
+    "remind me in 20 minutes to check the laundry" became an untimed list
+    item (the model dropped the time from add_reminder)."""
+
+    def test_a_time_he_said_makes_a_labelled_timer(self):
+        out = self._call("add_reminder", "check the laundry",
+                         "remind me in 20 minutes to check the laundry")
+        self.assertEqual(
+            out, "Timer 1 set, sir - I'll remind you in 20 minutes: "
+                 "check the laundry.")
+        self.assertEqual(self._reminders(), [])
+        (_t, msg, fire_at), = self.timer_mod._timers.values()
+        self.assertEqual(msg, "check the laundry")
+
+    def test_no_time_still_goes_on_the_list(self):
+        self._call("add_reminder", "call the dentist",
+                   "remind me to call the dentist")
+        self.assertEqual(self._reminders(), ["call the dentist"])
+        self.assertEqual(self.timer_mod._timers, {})
+
+    def test_a_time_the_timer_cannot_take_stays_on_the_list(self):
+        self._call("add_reminder", "renew the registration",
+                   "remind me next month to renew the registration")
+        self.assertEqual(self._reminders(), ["renew the registration"])
+        self.assertEqual(self.timer_mod._timers, {})
+
+    def test_no_owner_turn_changes_nothing(self):
+        self.actions["add_reminder"]("check the laundry")
+        self.assertEqual(self._reminders(), ["check the laundry"])
+        self.assertEqual(self.timer_mod._timers, {})
+
+    def test_set_timer_and_add_reminder_never_loop(self):
+        # set_timer with no duration hands the task to add_reminder, which
+        # sees the time he said and hands it back once - never again.
+        out = self._call("set_timer", "later | check the laundry",
+                         "remind me in 20 minutes to check the laundry")
+        self.assertIn("Timer 1 set", out)
+        self.assertEqual(len(self.timer_mod._timers), 1)
+        self.assertEqual(self._reminders(), [])
+
+
 if __name__ == "__main__":
     unittest.main()

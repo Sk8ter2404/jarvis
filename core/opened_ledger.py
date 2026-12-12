@@ -199,6 +199,7 @@ def is_close_then_open(text) -> bool:
 # Action names that OPEN something the owner will look at.
 OPEN_ACTIONS = frozenset({
     "open_url", "open_on_monitor", "web_search", "youtube", "youtube_play",
+    "youtube_music",
     "youtube_search_direct", "play_streaming", "streaming_search", "netflix",
     "max", "hulu", "disney_plus", "prime_video", "apple_music", "spotify",
     "launch_app", "browser_open", "play_music", "play_playlist",

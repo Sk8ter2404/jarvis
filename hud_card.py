@@ -211,12 +211,41 @@ _wttr_cache = {"ts": 0.0, "data": None}
 _WTTR_CACHE_TTL_SECONDS = 600.0
 
 
+def _briefing_sources():
+    """Lazy-load skills/briefing_sources.py - the SAME weather source and home
+    location the spoken weather uses (NWS station + forecast, Open-Meteo,
+    home-pinned wttr). 2026-12-11: the HUD read wttr.in by internet address,
+    about 20 miles from home, so its "55 sunny" could disagree with what
+    JARVIS said aloud. briefing_sources never imports the monolith, so this is
+    safe in the unified-HUD subprocess. None when it cannot be imported."""
+    if _PROJECT_DIR not in sys.path:
+        sys.path.insert(0, _PROJECT_DIR)
+    try:
+        from skills import briefing_sources   # type: ignore
+        return briefing_sources
+    except Exception as e:
+        print(f"  [hud_card] briefing_sources unavailable: {e}")
+        return None
+
+
+def _wttr_url() -> str:
+    """wttr.in for the configured home (briefing_sources.wttr_url), else the
+    IP-located WTTR_URL."""
+    bs = _briefing_sources()
+    if bs is not None:
+        try:
+            return bs.wttr_url()
+        except Exception:
+            pass
+    return WTTR_URL
+
+
 def _fetch_wttr() -> Optional[dict]:
     now = time.time()
     if _wttr_cache["data"] and (now - _wttr_cache["ts"]) < _WTTR_CACHE_TTL_SECONDS:
         return _wttr_cache["data"]
     try:
-        req = urllib.request.Request(WTTR_URL, headers={"User-Agent": "curl/8.0"})
+        req = urllib.request.Request(_wttr_url(), headers={"User-Agent": "curl/8.0"})
         with urllib.request.urlopen(req, timeout=WTTR_TIMEOUT) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         _wttr_cache["data"] = data
@@ -227,13 +256,81 @@ def _fetch_wttr() -> Optional[dict]:
         return None
 
 
+def _weather_now_from_sources() -> Optional[dict]:
+    """The spoken weather's current reading (briefing_sources.get_weather_data)
+    in the HUD shape, or None (unavailable, or only a stale cached value)."""
+    bs = _briefing_sources()
+    if bs is None:
+        return None
+    try:
+        data = bs.get_weather_data()
+    except Exception as e:
+        print(f"  [hud_card] weather sources failed: {e}")
+        return None
+    if not data or data.get("stale") or data.get("temp_c") is None:
+        return None
+    try:
+        temp_c = float(data["temp_c"])
+    except (TypeError, ValueError):
+        return None
+    temp_f = data.get("temp_f")
+    if not isinstance(temp_f, int) or isinstance(temp_f, bool):
+        temp_f = int(round(temp_c * 9 / 5 + 32))
+    desc = (data.get("desc") or "").strip()
+    return {"temp_c": temp_c, "temp_f": temp_f, "desc": desc,
+            "emoji": _emoji_for_desc(desc)}
+
+
+def _forecast_from_sources() -> list:
+    """The first 3 days of the NWS forecast the spoken weather uses
+    (briefing_sources.nws_daily), in the HUD shape. [] when unavailable."""
+    import datetime as _dt
+
+    bs = _briefing_sources()
+    if bs is None:
+        return []
+    try:
+        daily = bs.nws_daily() or {}
+    except Exception as e:
+        print(f"  [hud_card] nws forecast failed: {e}")
+        return []
+    today = _dt.date.today()
+    out = []
+    for d in sorted(k for k in daily if isinstance(k, _dt.date) and k >= today)[:3]:
+        day = daily[d] or {}
+        hi, lo = day.get("hi_c"), day.get("lo_c")
+        if d == today:
+            label = "Tonight" if day.get("night_only") else "Today"
+        elif d == today + _dt.timedelta(days=1):
+            label = "Tomorrow"
+        else:
+            label = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
+                     "Saturday", "Sunday")[d.weekday()]
+        desc = (day.get("desc") or "").strip()
+        desc = desc[:1].upper() + desc[1:]
+        out.append({
+            "label":  label,
+            "high_c": hi,
+            "low_c":  lo,
+            "high_f": None if hi is None else int(round(hi * 9 / 5 + 32)),
+            "low_f":  None if lo is None else int(round(lo * 9 / 5 + 32)),
+            "desc":   desc,
+            "emoji":  _emoji_for_desc(desc),
+        })
+    return out
+
+
 def _gather_weather_now() -> Optional[dict]:
+    w = _weather_now_from_sources()
+    if w is not None:
+        return w
     data = _fetch_wttr()
     if not data:
         return None
     try:
         current = data["current_condition"][0]
-        temp_c = int(float(current.get("temp_C", "0")))
+        # Rounded, not truncated: int(float("11.7")) read 11 (52 F, not 53).
+        temp_c = round(float(current.get("temp_C", "0")))
         desc = (current.get("weatherDesc", [{}])[0].get("value", "") or "").strip()
         return {
             "temp_c": temp_c,
@@ -251,6 +348,9 @@ def _gather_weather_now() -> Optional[dict]:
 
 
 def _gather_forecast() -> list:
+    out = _forecast_from_sources()
+    if out:
+        return out
     data = _fetch_wttr()
     if not data:
         return []
@@ -596,7 +696,9 @@ def _renderer_main(parent_pid: int) -> int:
                 width=10, anchor="w",
             ).pack(side="left")
             tk.Label(
-                row, text=f"{f.get('high_f', '?')}° / {f.get('low_f', '?')}°",
+                # A None (NWS after dark: tonight has no high) reads "?".
+                row, text=(f"{'?' if f.get('high_f') is None else f.get('high_f')}° / "
+                           f"{'?' if f.get('low_f') is None else f.get('low_f')}°"),
                 font=("Segoe UI", 14), fg=TEXT_FG, bg=BG, width=10, anchor="w",
             ).pack(side="left")
             tk.Label(

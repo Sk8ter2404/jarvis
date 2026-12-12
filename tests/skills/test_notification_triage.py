@@ -2359,5 +2359,116 @@ class NotificationTriageImportGuardTests(unittest.TestCase):
             sys.path[:] = saved
 
 
+# ─────────────────────────────────────────────────────────────────────────
+# NOTIFY_PLAIN_SERVER_SUMMARY (2026-12-11): live 12-11 14:04:37 a server's
+# job-output mail toast was read aloud with its job number, "Terminated",
+# "bash" and a script path. Synthetic text.
+# ─────────────────────────────────────────────────────────────────────────
+JOB_BODY = ("Output from your job 14 Terminated bash "
+            "/boot/config/scripts/nightly.sh")
+JOB_OK_BODY = ("Output from your job 15 bash "
+               "/boot/config/scripts/nightly.sh all done")
+PROBLEM = "Sir, a server job reported a problem; the details are in the log."
+
+
+class ServerSummaryTests(_IsolatedTriageBase):
+    def test_job_output_mail_is_one_plain_sentence(self):
+        self.assertEqual(
+            self.mod._server_job_summary("", "Any Sender", JOB_OK_BODY),
+            "Sir, the server finished a job.")
+        self.assertEqual(
+            self.mod._server_job_summary("", "Cron <someone@box> run.sh", ""),
+            "Sir, the server finished a job.")
+        self.assertEqual(
+            self.mod._spoken_line("", "Any Sender", JOB_OK_BODY),
+            ("Sir, the server finished a job.",
+             "notification_triage:server"))
+
+    def test_a_failed_job_is_a_problem_not_a_finish(self):
+        # Review 2026-12-11: the live mail said "Terminated" and was
+        # announced as finished, as a status line the idle gate can drop.
+        for body in (JOB_BODY,
+                     "Output from your job 3 rsync error: some files failed",
+                     "Output from your job 4 exit status 2",
+                     "Output from your job 5 Killed"):
+            with self.subTest(body=body):
+                self.assertEqual(self.mod._spoken_line("", "Any", body),
+                                 (PROBLEM, "notification_triage"))
+        self.assertEqual(self.mod._server_job_summary(
+            "", "Cron <someone@box> mover", "mover failed"), PROBLEM)
+        self.assertEqual(self.mod._server_job_summary(
+            "", "Any", "Output from your job 6 exit status 0"),
+            "Sir, the server finished a job.")
+
+    def test_other_shell_text_says_only_who_sent_it(self):
+        msg, src = self.mod._spoken_line("", "Disk report",
+                                         "usage of /mnt/user/x is 81%")
+        self.assertEqual(msg, "Sir, a notification from the server; the "
+                              "details are in the log.")
+        self.assertEqual(src, "notification_triage")
+        self.assertNotIn("/", msg)
+        msg, _ = self.mod._spoken_line("Mail", "bash: line 3", "")
+        self.assertEqual(msg, "Sir, a notification from Mail; the details "
+                              "are in the log.")
+
+    def test_ordinary_toast_is_unchanged(self):
+        self.assertEqual(
+            self.mod._spoken_line("Microsoft Teams", "Sam", "are you around"),
+            (self.mod._format_for_speech("Microsoft Teams", "Sam",
+                                         "are you around"),
+             "notification_triage"))
+        self.assertEqual(self.mod._server_job_summary(
+            "Outlook", "Boss", "call me about the job offer"), "")
+
+    def _urgent_job_toast(self, body=JOB_BODY, nid=41):
+        self.mod._rules = []
+        calls = []
+        with mock.patch.object(self.mod, "_classify_with_llm",
+                               return_value="urgent"), \
+             mock.patch.object(self.mod, "_focus_mode_active",
+                               return_value=False), \
+             mock.patch.object(self.mod, "_proactive_announce",
+                               side_effect=lambda m, **k: calls.append(
+                                   (m, k))):
+            self.mod._handle_notification(
+                _make_notification(nid=nid, app="",
+                                   texts=("Any Sender", body)))
+        return calls
+
+    def test_handle_notification_speaks_the_summary(self):
+        calls = self._urgent_job_toast(JOB_OK_BODY, nid=42)
+        self.assertEqual(len(calls), 1)
+        msg, kw = calls[0]
+        self.assertEqual(kw.get("source"), "notification_triage:server")
+        for bad in ("/", "bash", "15"):
+            self.assertNotIn(bad, msg)
+        # The record keeps the raw text.
+        self.assertEqual(self.mod._recent[-1]["body"], JOB_OK_BODY)
+
+    def test_handle_notification_a_failed_job_is_a_plain_problem_line(self):
+        calls = self._urgent_job_toast()
+        self.assertEqual(len(calls), 1)
+        msg, kw = calls[0]
+        self.assertEqual(msg, PROBLEM)
+        self.assertEqual(kw, {})          # plain source: never a status line
+        for bad in ("/", "bash", "14", "Terminated"):
+            self.assertNotIn(bad, msg)
+        self.assertEqual(self.mod._recent[-1]["body"], JOB_BODY)
+
+    def test_flag_off_reads_the_toast_as_before(self):
+        import core.config as cfg
+        with mock.patch.object(cfg, "NOTIFY_PLAIN_SERVER_SUMMARY", False,
+                               create=True):
+            calls = self._urgent_job_toast()
+        self.assertEqual(len(calls), 1)
+        msg, kw = calls[0]
+        self.assertEqual(kw, {})
+        self.assertIn("/boot/", msg)
+
+    def test_config_default(self):
+        import core.config as cfg
+        self.assertIs(cfg.NOTIFY_PLAIN_SERVER_SUMMARY, True)
+
+
 if __name__ == "__main__":
     unittest.main()

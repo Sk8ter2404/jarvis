@@ -319,6 +319,40 @@ class GreetingFirstTests(unittest.TestCase):
                          [g1, g2, self.RECAP])
 
 
+class StatusLineTests(unittest.TestCase):
+    """PROACTIVE_STATUS_IDLE_S (2026-12-11): which queued lines are the
+    unprompted status lines the drain holds back while he is talking or
+    stressed. Synthetic lines."""
+
+    def test_status_lines(self):
+        for msg, src in (
+            ("GPU pinned at 100 percent, sir. CPU 12 percent.", "pulse"),
+            ("Sir, memory usage is at 91 percent.", "system_monitor"),
+            ("Sir, the cache drive on the server is at 56 degrees Celsius.",
+             "server_watch"),
+            ("The server is back online, sir.", "server_watch"),
+            ("Sir, the server finished a job.",
+             "notification_triage:server")):
+            with self.subTest(msg=msg):
+                self.assertTrue(pp.is_status_line(_e(msg, src)))
+
+    def test_not_status_lines(self):
+        for entry in (
+            _e("Sir, the server just went offline.", "server_watch"),
+            _e("Sir, the server is running on battery.", "server_watch"),
+            _e("Sir, disk 3 on the server logged 2 new errors.",
+               "server_watch"),
+            _e("Sir, the server reports 1 disabled disk.", "server_watch"),
+            _e("Sir, Teams notification: are you around?",
+               "notification_triage"),
+            _e("Reminder, sir — tea", "timer"),
+            _e("Rain by 4 PM, sir.", "weather"),
+            _e("GPU pinned at 100 percent, sir.", "pulse", urgent=True),
+            {"message": "no source"}, None, "text"):
+            with self.subTest(entry=entry):
+                self.assertFalse(pp.is_status_line(entry))
+
+
 class BrainWarmupTests(unittest.TestCase):
     def setUp(self):
         brain_warmup.note_done()

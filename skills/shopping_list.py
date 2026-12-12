@@ -28,6 +28,8 @@ process or a test never touches the live file).
 """
 from __future__ import annotations
 
+import re
+
 from core import untimed_reminders as _ur
 
 # The replies are finished sentences that say where the item went: spoken
@@ -42,7 +44,66 @@ def _count_words(n: int) -> str:
     return f"{n} item" + ("" if n == 1 else "s")
 
 
+# "in 20 minutes" / "after half an hour" / "within 2 hours": a relative time
+# the timer skill can parse (seconds to days; weeks / months / "tomorrow" are
+# left to the list, as before).
+_RELATIVE_DURATION_RE = re.compile(
+    rf"\b(?:in|after|within)\s+({_ur._NUM}\s*"
+    r"(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?)"
+    r"(?:\s+and\s+a\s+half)?)\b", re.IGNORECASE)
+# His words (or the argument) name a timer: remove_reminder_item tries a
+# running timer's label before the list.
+_TIMER_WORD_RE = re.compile(r"\btimers?\b", re.IGNORECASE)
+# set_timer's no-duration path calls add_reminder; never loop between them.
+_redirecting = [False]
+
+
+def _said_now() -> str:
+    try:
+        from core.owner_turn import current_owner_utterance
+        return current_owner_utterance() or ""
+    except Exception:
+        return ""
+
+
 def register(actions: dict) -> None:
+    def _timed_reminder(task: str) -> str:
+        """Owner decision 2026-12-11, "timed reminders stay as timers": when
+        his own words this turn named a relative time ("remind me in 20
+        minutes to check the laundry") but the model sent add_reminder with
+        the time dropped (live 13:43 / 13:44), set a labelled timer instead
+        of an untimed list item. "" when nothing was redirected. Never
+        raises."""
+        if _redirecting[0]:
+            return ""
+        set_timer = actions.get("set_timer")
+        if not callable(set_timer):
+            return ""
+        try:
+            m = _RELATIVE_DURATION_RE.search(_said_now())
+            if not m:
+                return ""
+            duration = re.sub(r"\s+", " ", m.group(1)).strip()
+            _redirecting[0] = True
+            try:
+                res = set_timer(f"{duration} | {task}")
+            finally:
+                _redirecting[0] = False
+            hit = re.match(r"(?:timer #(\d+) set|replaced timer #\d+ with "
+                           r"timer #(\d+))", str(res or ""))
+            if not hit:
+                return ""
+            tid = hit.group(1) or hit.group(2)
+            label = re.search(r": '(.*)'$", str(res))
+            # Spoken verbatim: words, never "20m" (TTS reads "metres"), and
+            # only the label the timer really kept.
+            what = f": {label.group(1)}" if label else ""
+            return (f"Timer {tid} set, sir - I'll remind you in "
+                    f"{duration}{what}.")
+        except Exception as e:
+            print(f"  [reminders] timed redirect failed: {type(e).__name__}")
+            return ""
+
     def add_shopping_item(args: str = "") -> str:
         raw = (args or "").strip()
         if not raw:
@@ -110,6 +171,9 @@ def register(actions: dict) -> None:
             return ("What should I remind you about, sir? Say 'remind me to "
                     "call the dentist', or give me a time and I'll set a "
                     "timer.")
+        timed = _timed_reminder(task)
+        if timed:
+            return timed
         items = _ur.shopping_items(task)
         if items:
             return add_shopping_item(", ".join(items))
@@ -138,18 +202,40 @@ def register(actions: dict) -> None:
             return "Which reminder should I take off your list, sir?"
         if what.lower() in _ur._ALL_WORDS:
             return clear_reminders_list("")
+        # A running timer's label too (live 2026-12-11: "cancel the laundry
+        # reminder" came here while the laundry reminder was a TIMER, and
+        # nothing was cancelled). cancel_timer.by_label (skills/timer.py)
+        # returns None when no timer matches; without it this is a no-op.
+        # The LIST comes first (review 2026-12-11: a list item and a timer
+        # sharing words cancelled the timer and left the item) unless his
+        # words or the argument say "timer".
+        def _timer_hit():
+            try:
+                by_label = getattr(actions.get("cancel_timer"), "by_label",
+                                   None)
+                hit = by_label(what) if callable(by_label) else None
+            except Exception:
+                hit = None
+            return hit if isinstance(hit, str) and hit else None
+
+        if _TIMER_WORD_RE.search(what) or _TIMER_WORD_RE.search(_said_now()):
+            hit = _timer_hit()
+            if hit:
+                return hit
         try:
             removed, candidates = _ur.remove_matching(
                 what, name=_ur.REMINDERS_LIST)
         except Exception as e:
-            return (f"I couldn't update your reminders list, sir "
-                    f"({type(e).__name__}) - nothing was removed.")
+            return (_timer_hit()
+                    or f"I couldn't update your reminders list, sir "
+                       f"({type(e).__name__}) - nothing was removed.")
         if removed:
             return f"Took '{removed}' off your reminders list, sir."
         if candidates:
             return (f"More than one reminder matches '{what}', sir: "
                     f"{_ur.spoken_join(candidates)}. Which one?")
-        return f"I don't see '{what}' on your reminders list, sir."
+        return (_timer_hit()
+                or f"I don't see '{what}' on your reminders list, sir.")
 
     def clear_reminders_list(_: str = "") -> str:
         try:

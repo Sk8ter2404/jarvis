@@ -36,6 +36,27 @@ _DIRECTIVE_V2_SHA = (
     "4e4bf15c255458dfae3047a41db6f4fd1a46ed75a7bbc484012d6c0756cd3853")
 
 
+class ConvoSlipPromptTests(unittest.TestCase):
+    """2026-12-11 live: "who are you" -> "I am JARVIS, sir's own assistant."
+    (the identity line read 'sir' as a name), and "the other one i mean"
+    ran session_memory_recall on the literal phrase."""
+
+    def test_identity_line_is_natural_speech(self):
+        for text in (prompts.BASE_SYSTEM_PROMPT,
+                     prompts.BASE_SYSTEM_PROMPT_V2):
+            self.assertNotIn("sir's own assistant", text)
+        i = prompts.BASE_SYSTEM_PROMPT.index("who you are or who created you")
+        line = prompts.BASE_SYSTEM_PROMPT[i:i + 160]
+        self.assertIn("JARVIS", line)
+        self.assertIn("your assistant", line)
+
+    def test_recall_entry_warns_against_back_references(self):
+        i = prompts.PC_CONTROL_PROMPT.index("SESSION MEMORY RECALL:")
+        entry = prompts.PC_CONTROL_PROMPT[i:i + 1600]
+        self.assertIn("Never for a line that only points back at your last "
+                      "reply", entry)
+
+
 class SwapTableTests(unittest.TestCase):
     """The v3 swaps in core/prompts.py find their text and read as intended."""
 

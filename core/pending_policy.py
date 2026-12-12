@@ -166,6 +166,33 @@ def line_class(entry) -> str:
         return ""
 
 
+# PROACTIVE_STATUS_IDLE_S (2026-12-11): the unprompted status lines the drain
+# says only once the owner has been idle a while and is not stressed. The
+# server watcher's critical lines stay out (they speak as before).
+STATUS_SOURCES = frozenset({"pulse", "system_monitor"})
+SERVER_JOB_SOURCE = "notification_triage:server"
+_SERVER_CRITICAL_RE = re.compile(
+    r"\b(?:went offline|running on battery|new errors?|disabled disks?)\b",
+    re.IGNORECASE)
+
+
+def is_status_line(entry) -> bool:
+    """True for an unprompted status line (a system-pulse rundown, the RAM
+    alert, a non-critical server_watch line, a server job summary). Never for
+    his own reminders or an urgent line. Never raises (False)."""
+    try:
+        if not isinstance(entry, dict) or _exempt(entry):
+            return False
+        root = source_root(entry)
+        if root in STATUS_SOURCES:
+            return True
+        if root == "server_watch":
+            return not _SERVER_CRITICAL_RE.search(_spoken_text(entry))
+        return str(entry.get("source") or "") == SERVER_JOB_SOURCE
+    except Exception:
+        return False
+
+
 def untagged_silent_mic(entry) -> bool:
     """A silent-mic warning with no still_valid tag: only a build before
     2026-11-17 queued one (the current one always tags it), so it was left by

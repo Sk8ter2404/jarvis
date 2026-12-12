@@ -740,6 +740,75 @@ class TimerListRequestTests(unittest.TestCase):
                 self.assertFalse(fp.is_timer_list_request(q))
 
 
+class TimerLeftFollowupTests(unittest.TestCase):
+    """Live 2026-12-11 13:40: "how much time is left on that" (no timer
+    noun) went to the model, which invented a time left; the follow-up then
+    apologised and listed the timers. Right after a timer turn it is a timer
+    question; after anything else it is not."""
+
+    TIMER_TURN = _hist(("set a timer for 10 minutes",
+                        "Right away, sir. [ACTION: set_timer, 10 minutes]"))
+    PRINT_TURN = _hist(("how is the print doing",
+                        "The print is 40 percent done, sir. "
+                        "[ACTION: print_status]"))
+
+    def test_after_a_timer_turn(self):
+        for q in ("how much time is left on that", "How much time is left?",
+                  "how long is left on it", "how much time do I have left",
+                  "how long till it goes off", "Jarvis, how long is left",
+                  # Review 2026-12-11: contractions and "longer".
+                  "How much time's left on that?", "how long's left",
+                  "how much time's left", "How much longer on that?",
+                  "how much longer"):
+            with self.subTest(q=q):
+                self.assertTrue(fp.is_timer_left_followup(q, self.TIMER_TURN))
+        listed = _hist(("what timers do I have",
+                        "One timer is running, sir: number 1, in 4 minutes."))
+        self.assertTrue(fp.is_timer_left_followup(
+            "how much time is left on that", listed))
+
+    def test_not_after_other_turns(self):
+        for hist in (self.PRINT_TURN, [], _PRIOR, None):
+            with self.subTest(hist=hist):
+                self.assertFalse(fp.is_timer_left_followup(
+                    "how much time is left on that", hist))
+
+    def test_not_other_questions(self):
+        for q in ("how much time is left on the print", "set a timer",
+                  "cancel that", "how long is the movie", "", None):
+            with self.subTest(q=q):
+                self.assertFalse(fp.is_timer_left_followup(q, self.TIMER_TURN))
+
+    def test_the_noun_form_still_matches_the_list_grammar(self):
+        self.assertTrue(fp.is_timer_list_request(
+            "how much time is left on the timer"))
+
+
+class TimerAskWithoutDurationTests(unittest.TestCase):
+    """Live 2026-12-11 13:51: "set a timer for" (no duration) got a stray
+    list_timers and "No timers are running, sir". Ask how long instead."""
+
+    def test_asks_how_long(self):
+        for q in ("set a timer for", "set a timer", "Jarvis, can you set a timer",
+                  "Set a timer for.", "start a timer", "could you set me a timer",
+                  "please set a timer for"):
+            with self.subTest(q=q):
+                hit = fp.match(q)
+                self.assertIsNotNone(hit, q)
+                self.assertEqual(hit.kind, "timer-ask-duration")
+                self.assertTrue(hit.reply.endswith("?"))
+
+    def test_a_duration_or_another_ask_is_not_taken(self):
+        for q in ("set a timer for 5 minutes", "set a timer for five",
+                  "set a timer for the oven", "what timers do I have",
+                  "set an alarm for", "set a reminder", "cancel the timer"):
+            with self.subTest(q=q):
+                hit = fp.match(q)
+                self.assertTrue(hit is None or hit.kind != "timer-ask-duration",
+                                q)
+                self.assertFalse(fp.is_timer_ask_without_duration(q))
+
+
 class AlarmListRequestTests(unittest.TestCase):
     """2026-11-12: the alarm twin of the timer list. A whole-utterance alarm
     question is answered from the alarm store by the monolith's
@@ -1108,6 +1177,66 @@ class ShortCapabilityOverviewTests(unittest.TestCase):
         self.assertIsNone(fp.match("yes", history=later))
         self.assertEqual(fp.match("what can you do", history=later).kind,
                          "capabilities")
+
+
+class SelfIdentityTests(unittest.TestCase):
+    """2026-12-11 live 13:57: "who are you" -> "I am JARVIS, sir's own
+    assistant." Now a fixed, natural answer that names nobody."""
+
+    def test_asks_get_the_self_intro(self):
+        for text in ("who are you", "Jarvis, who are you?",
+                     "who are you exactly", "what's your name",
+                     "what is your name", "introduce yourself",
+                     "can you tell me who you are"):
+            with self.subTest(text=text):
+                got = fp.match(text)
+                self.assertIsNotNone(got)
+                self.assertEqual(got.kind, "self-identity")
+                self.assertEqual(got.reply,
+                                 "I'm JARVIS, your assistant, sir.")
+                self.assertNotIn("sir's", got.reply)
+
+    def test_other_questions_never_match(self):
+        for text in ("who are you talking to", "who are you calling",
+                     "who is this", "who am I", "what are you doing",
+                     "what's your name for this file"):
+            with self.subTest(text=text):
+                got = fp.match(text, owner_name="Alex")
+                self.assertFalse(got is not None
+                                 and got.kind == "self-identity", got)
+
+
+class TrailOffTests(unittest.TestCase):
+    """2026-12-11 live 14:04: "yo can you uh what was i gonna ask" got the
+    no-way-to-check decline plus a note-for-Claude offer."""
+
+    def test_trailed_off_lines(self):
+        for text in ("yo can you uh what was i gonna ask",
+                     "what was I going to say",
+                     "hmm I forgot what I was about to ask you",
+                     "lost my train of thought",
+                     "never mind I forgot"):
+            with self.subTest(text=text):
+                self.assertTrue(fp.is_trailing_off(text))
+                got = fp.match(text)
+                self.assertIsNotNone(got)
+                self.assertEqual(got.kind, "trail-off")
+                self.assertEqual(got.reply, "Take your time, sir.")
+
+    def test_real_asks_are_not_trail_offs(self):
+        hist = [{"role": "user", "content": "what's the weather"},
+                {"role": "assistant", "content": "Sunny, sir."}]
+        for text in ("what was I going to ask about the printer",
+                     "what are you going to say", "", None,
+                     "one two three four five six seven eight nine ten "
+                     "eleven twelve what was i gonna ask"):
+            with self.subTest(text=text):
+                self.assertFalse(fp.is_trailing_off(text))
+        got = fp.match("what did I just ask you", history=hist)
+        self.assertEqual(got.kind, "last-utterance")
+        got = fp.match("what was the first thing I asked",
+                       history=hist, session_turns=["what's the weather"])
+        self.assertEqual(got.kind, "first-utterance")
 
 
 if __name__ == "__main__":

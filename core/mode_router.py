@@ -194,6 +194,16 @@ _STATUS_QUERY_SHORT = re.compile(
     r"^(?:current\s+mode|mode\s+status|which\s+mode)\??$",
     re.IGNORECASE,
 )
+# Yes/no status (2026-12-11): live 14:02 "are you in conversation mode" was
+# missed here and the model read back the WAKE-WORD status instead. Only the
+# conversation modes are named, so "is wake word / guest / game mode on"
+# never match. Group 1 = the named mode, None for a generic ask.
+_STATUS_YESNO = re.compile(
+    r"^(?:are\s+you\s+(?:in|on|using)|is)\s+"
+    r"(?:(controlled|smart|agent)\s+mode|(?:the\s+)?conversation\s+mode)"
+    r"(?:\s+(?:on|active|enabled))?(?:\s+right\s+now)?$",
+    re.IGNORECASE,
+)
 
 
 def maybe_handle_mode_toggle(text: str) -> str | None:
@@ -213,6 +223,18 @@ def maybe_handle_mode_toggle(text: str) -> str | None:
     # Status queries: "what mode are you in?" / "current mode"
     if _STATUS_QUERY.match(s) or _STATUS_QUERY_SHORT.match(s):
         return f"I am in {current_mode()} mode, sir."
+
+    # Yes/no status: "are you in agent mode" / "are you in conversation
+    # mode". A read-back only, never a toggle.
+    m = _STATUS_YESNO.match(s)
+    if m:
+        cur = current_mode()
+        asked = (m.group(1) or "").lower()
+        if not asked:
+            return f"I'm in {cur} mode, sir."
+        if asked == cur:
+            return f"Yes, sir, I'm in {cur} mode."
+        return f"No, sir, I'm in {cur} mode."
 
     # Switch: "controlled mode" / "switch to agent mode" / "use smart"
     m = _TOGGLE_WITH_MODE.match(s) or _TOGGLE_NO_MODE_WORD.match(s)

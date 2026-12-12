@@ -33,8 +33,8 @@ import random
 import re
 from typing import Optional
 
-__all__ = ["FALLBACK_JOKES", "is_joke_request", "looks_like_refusal",
-           "has_joke_content", "apply"]
+__all__ = ["FALLBACK_JOKES", "is_joke_request", "is_joke_followup",
+           "looks_like_refusal", "has_joke_content", "apply"]
 
 FALLBACK_JOKES: tuple[str, ...] = (
     "Why don't scientists trust atoms, sir? They make up everything.",
@@ -72,6 +72,37 @@ def is_joke_request(user_text: str) -> bool:
     return bool(t) and bool(_JOKE_REQUEST_RE.match(t))
 
 
+# A follow-on inside a joke thread (2026-12-11): live 13:47:58 "ok one more
+# but make it about computers", right after a joke, got "There are no jokes
+# about computers that I'd recommend" and nothing caught it - the line names
+# no joke. It counts only when the PREVIOUS owner line was a joke request, so
+# "tell me another one" on its own is still no request.
+_TOPIC = r"[\w' -]{1,40}?"
+_FOLLOWUP_RE = re.compile(
+    r"^(?:(?:ok(?:ay)?|that'?s\s+(?:terrible|awful|bad|horrible|lame|"
+    r"funny|good)|ha(?:ha)*|lol|nice|good\s+one|but|and|now|alright)"
+    r"[,.!\s]+)*"
+    r"(?:(?:(?:tell|give)\s+(?:me|us)\s+|do\s+|try\s+)?"
+    r"(?:one\s+more|another(?:\s+one)?|a\s+better\s+one|a\s+different\s+one|"
+    r"again)"
+    rf"(?:,?\s+(?:but\s+)?(?:make\s+it\s+|one\s+)?about\s+{_TOPIC})?"
+    rf"|(?:(?:but\s+)?(?:make\s+it|do\s+one|one|now\s+one)\s+about\s+{_TOPIC})"
+    r")(?:\s+(?:please|sir|jarvis))*[.!?]*$")
+
+
+def is_joke_followup(user_text: str, prev_user_text: str = "") -> bool:
+    """True when ``prev_user_text`` was a joke request (is_joke_request) and
+    ``user_text`` is a short follow-on to it: "one more", "another one", "a
+    better one", "again", "make it about computers". Never raises."""
+    try:
+        if not prev_user_text or not is_joke_request(prev_user_text):
+            return False
+        t = _FILLER_RE.sub("", _norm(user_text)).strip()
+        return bool(t) and bool(_FOLLOWUP_RE.match(t))
+    except Exception:
+        return False
+
+
 _REFUSAL_RE = re.compile(
     r"\b(?:(?:run|ran|running)\s+out\s+of\s+(?:material|jokes|ideas|humou?r)|"
     r"(?:fresh|clean|all)\s+out\s+of\s+(?:material|jokes|humou?r)|"
@@ -92,6 +123,10 @@ _REFUSAL_RE = re.compile(
     r"(?:offline|down|empty|exhausted|depleted|drained|jammed|fried|"
     r"on\s+strike|out\s+of\s+order|failed|failing|broken|dry)\b|"
     r"no\s+jokes?\s+(?:today|tonight|at\s+the\s+moment|right\s+now)|"
+    # Live 13:47:58 "There are no jokes about computers that I'd recommend".
+    r"(?:there\s+are|i\s+(?:have|know))\s+no\s+(?:good\s+)?jokes?\b|"
+    r"no\s+jokes?\s+about\b[^.!?]*\b(?:i'?d|i\s+would|worth)\s+"
+    r"(?:recommend|tell|share)|"
     # "...any jokes about paper, sir. They're tearable." is a pun, not a
     # refusal: "about" keeps it out.
     r"(?:don'?t|do\s+not)\s+(?:have|know)\s+(?:a|any)\s+(?:good\s+)?"
@@ -121,23 +156,39 @@ def has_joke_content(reply: str) -> bool:
 _last: list[Optional[str]] = [None]
 
 
-def _pick(rng) -> str:
-    pool = [j for j in FALLBACK_JOKES if j != _last[0]] or list(FALLBACK_JOKES)
+# An ask about computers prefers the bundled lines that are about them.
+_TECH_ASK_RE = re.compile(
+    r"\b(?:computers?|tech|technology|programm\w*|coding|code|software|"
+    r"pcs?|laptops?)\b")
+_TECH_JOKE_RE = re.compile(r"\b(?:computer|programmers?|udp|binary)\b", re.I)
+
+
+def _pick(rng, user_text: str = "") -> str:
+    jokes = list(FALLBACK_JOKES)
+    if _TECH_ASK_RE.search(_norm(user_text)):
+        jokes = [j for j in jokes if _TECH_JOKE_RE.search(j)] or jokes
+    pool = [j for j in jokes if j != _last[0]] or jokes
     joke = rng.choice(pool)
     _last[0] = joke
     return joke
 
 
-def apply(reply: str, user_text: str, *, rng=None) -> Optional[str]:
+def apply(reply: str, user_text: str, *, rng=None,
+          prev_user_text: str = "") -> Optional[str]:
     """The bundled one-liner to speak INSTEAD of ``reply`` when the owner asked
-    for a joke and the reply refused without telling one; None otherwise
-    (keep the reply). ``rng`` — a ``random.Random``-like object (tests pass a
-    seeded one). Never raises."""
+    for a joke (or followed a joke request up with "one more about X",
+    is_joke_followup on ``prev_user_text``, his line before this one) and the
+    reply refused without telling one; None otherwise (keep the reply).
+    ``rng`` — a ``random.Random``-like object (tests pass a seeded one).
+    Never raises."""
     try:
-        if not reply or not is_joke_request(user_text):
+        if not reply:
+            return None
+        if not (is_joke_request(user_text)
+                or is_joke_followup(user_text, prev_user_text)):
             return None
         if not looks_like_refusal(reply) or has_joke_content(reply):
             return None
-        return _pick(rng or random)
+        return _pick(rng or random, user_text)
     except Exception:
         return None

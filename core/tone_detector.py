@@ -62,12 +62,18 @@ _REAL_URGENCY_WORDS = ("hurry", "quick", "quickly", "asap", "immediately")
 _CONTEXT_GATED_FRUSTRATION_WORDS = ("still",)
 
 _REPETITION_PHRASES = (
-    "i said", "i told you", "again", "like i said", "as i said",
+    "i said", "i told you", "like i said", "as i said",
     "i just said", "for the third time", "for the second time",
     "still not", "why isnt", "why isn't", "why won't", "why wont",
     "you didn't", "you didnt", "that's not", "thats not",
     "no no", "no that's", "no thats",
 )
+# A bare 'again' (TONE_WEAK_CUE_MAX_WORDS, 2026-12-11; live 12-11 13:57:05 a
+# calm 30-word typed line saying "running again" came out frustrated, then 15
+# minutes of proactive suppression). Push-back on a short line ("do it
+# again") or next to another cue (weak_cue_counts); inside a long sentence
+# about his own day, on its own, it is just a word.
+_WEAK_REPETITION_WORDS = ("again",)
 
 _TIREDNESS_PHRASES = (
     "im tired", "i'm tired", "im exhausted", "i'm exhausted",
@@ -340,6 +346,47 @@ def _config_flag(name: str, old: bool) -> bool:
         return old
 
 
+def weak_cue_max_words() -> int:
+    """TONE_WEAK_CUE_MAX_WORDS (core/config.py), read at call time; 10 when
+    it cannot be read. 0 = a lone weak cue always counts (the old rule).
+    Never raises."""
+    try:
+        from core import config as _cfg
+        return max(0, int(getattr(_cfg, "TONE_WEAK_CUE_MAX_WORDS", 10)))
+    except Exception:
+        return 10
+
+
+_WEAK_CUE_SWEARS = (
+    "fuck", "fucking", "fuckin", "shit", "shitty", "damn", "damnit",
+    "dammit", "goddamn", "bullshit", "bloody", "bollocks", "wtf", "crap",
+    "hell", "screw", "freaking", "frigging",
+)
+
+
+def weak_cue_counts(clean, excl_count: int = 0, *,
+                    extra_cue: bool = False) -> bool:
+    """TONE_WEAK_CUE_MAX_WORDS: does a single weak mood word ('again') count
+    in this line? Yes on a short line (at most the limit in words), or next to
+    another cue - a '!', a swear, a real urgency word, or ``extra_cue`` (a
+    restatement, a failed turn, a clipped command, a loud or fast voice).
+    Shared with core.emotion_tracker so the two classifiers agree. Never
+    raises (True: the old rule)."""
+    try:
+        limit = weak_cue_max_words()
+        t = _clean(clean)
+        if limit <= 0 or len(t.split()) <= limit:
+            return True
+        if extra_cue or int(excl_count or 0) >= 1:
+            return True
+        for w in _WEAK_CUE_SWEARS + _REAL_URGENCY_WORDS:
+            if re.search(r"\b" + re.escape(w) + r"\b", t):
+                return True
+        return False
+    except Exception:
+        return True
+
+
 def swear_alone_stressed() -> bool:
     """VOICE_MOOD_SWEAR_ALONE_STRESSED (core/config.py): True = one swear word
     on its own is stress (the old rule); False (default) = it needs another
@@ -476,6 +523,14 @@ def detect_tone(user_text: str, prev_user_text: str | None = None,
     # right after a failed turn. Alone it is a status report, not frustration.
     gated_pushback = (prev_turn_failed
                       and _has_any(_CONTEXT_GATED_FRUSTRATION_WORDS))
+
+    # A bare 'again' (TONE_WEAK_CUE_MAX_WORDS): push-back only on a short
+    # line or next to another cue.
+    if (not has_repeat and _has_any(_WEAK_REPETITION_WORDS)
+            and weak_cue_counts(clean, excl_count,
+                                extra_cue=(similar_to_last or gated_pushback
+                                           or is_clipped))):
+        has_repeat = True
 
     # Priority: frustrated > excited > stressed > rushed > tired > playful >
     # late_night (time-based fallback). Frustration trumps stress because the

@@ -509,7 +509,7 @@ _DESTRUCTIVE_ACTIONS: frozenset[str] = frozenset({
 _MEDIA_ACTIONS: frozenset[str] = frozenset({
     "play_music", "pause_music", "resume_music",
     "next_song", "previous_song",
-    "apple_music", "spotify", "youtube_play", "youtube",
+    "apple_music", "spotify", "youtube_play", "youtube_music", "youtube",
     "netflix", "prime_video", "disney_plus", "hulu", "max",
     "play_streaming", "play_unheard", "play_vibe", "skip_track",
     "media_next", "media_prev", "media_playpause",

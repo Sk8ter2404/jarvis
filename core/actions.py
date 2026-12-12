@@ -760,22 +760,59 @@ def _act_media_playpause(_: str = "") -> str:
     )
 
 
-def _act_volume_up(_: str = "") -> str:
-    bc = _bc()
-    pag = bc._get_pyautogui()
+def _volume_nudge_pct() -> int:
+    """VOLUME_NUDGE_PCT (core/config.py), read live, clamped to 1-50. 2 when
+    unreadable. Never raises."""
+    try:
+        from core import config as _cfg
+        n = int(getattr(_cfg, "VOLUME_NUDGE_PCT", 2))
+    except Exception:
+        return 2
+    return max(1, min(50, n))
+
+
+def _nudge_volume(sign: int) -> str:
+    """volume_up (+1) / volume_down (-1) by EXACTLY VOLUME_NUDGE_PCT percent
+    of the master volume, and say the new level.
+
+    2026-12-11 (live 14:00-14:01): both actions pressed the OS volume keys,
+    whose step belongs to Windows / the driver and is never read back, so
+    "down a little" then "up a little" did not land where it started and
+    JARVIS could not say the level. The pycaw endpoint set_volume already
+    uses reads the level and sets it outright, so down + up is symmetric.
+    Only when the endpoint is unavailable does it press the key, as before."""
+    word = "up" if sign > 0 else "down"
+    try:
+        vol = _endpoint_volume()
+        cur = int(round(float(vol.GetMasterVolumeLevelScalar()) * 100))
+        new = max(0, min(100, cur + (1 if sign > 0 else -1) * _volume_nudge_pct()))
+        vol.SetMasterVolumeLevelScalar(new / 100.0, None)
+        # The volume-up KEY unmuted a muted endpoint; setting the scalar does
+        # not, so "turn it up" while muted said a level and stayed silent
+        # (review 2026-12-11). Up unmutes, as the key did; a failed mute
+        # read or write never costs the level change.
+        if sign > 0:
+            try:
+                if bool(vol.GetMute()):
+                    vol.SetMute(0, None)
+            except Exception:
+                pass
+        return f"volume {word} to {new} percent, sir"
+    except Exception:
+        pass
+    pag = _bc()._get_pyautogui()
     if pag:
-        pag.press("volumeup")
-        return "volume up"
+        pag.press("volumeup" if sign > 0 else "volumedown")
+        return f"volume {word}"
     return "pyautogui unavailable"
+
+
+def _act_volume_up(_: str = "") -> str:
+    return _nudge_volume(+1)
 
 
 def _act_volume_down(_: str = "") -> str:
-    bc = _bc()
-    pag = bc._get_pyautogui()
-    if pag:
-        pag.press("volumedown")
-        return "volume down"
-    return "pyautogui unavailable"
+    return _nudge_volume(-1)
 
 
 def _endpoint_volume():
@@ -1038,6 +1075,16 @@ def _act_youtube_play(query: str) -> str:
     except Exception:
         return res
     return f"{res} ({_move_media_window(bc, 'youtube', monitor)})"
+
+
+def _act_youtube_music(query: str) -> str:
+    """Play a song on YouTube MUSIC (music.youtube.com), never regular
+    YouTube: no fullscreen key and no maximize (2026-12-11, live 14:05 "play
+    back in black by ac dc on youtube music" opened www.youtube.com, pressed F
+    and took over the left monitor). A monitor piece in the argument is taken
+    out of the search the same way youtube_play does it."""
+    q, _monitor = youtube_monitor_arg(query)
+    return _bc()._streaming_auto_play("youtube_music", q or query)
 
 
 # ─── HUD visibility toggles (Phase 4B) ─────────────────────────────────
@@ -1877,10 +1924,10 @@ def _start_app_id(name: str, apps=None) -> str | None:
 # Apple Music app (apple_music_app.is_active_media_app()). Only when NOTHING
 # is playing/running do we return an honest line.
 
-_NOTHING_PLAYING_MSG = (
-    "Nothing seems to be playing, sir — open Apple Music and I'll take it "
-    "from there."
-)
+# 2026-12-11: no "open Apple Music" tail any more - live 14:07 "pause the
+# music" with nothing playing told him to open Apple Music, though he plays
+# YouTube / YouTube Music / Spotify as well.
+_NOTHING_PLAYING_MSG = "Nothing seems to be playing right now, sir."
 
 # 2026-10-01 (B029): what each transport op says, keyed by the outcome of
 # core.media_now_playing.transport(). {app} is the session's friendly name.
@@ -1894,16 +1941,33 @@ _TRANSPORT_REPLIES = {
 }
 
 
+def _started_media_window_s(bc) -> float:
+    """MUSIC_GRACE_PERIOD from the monolith when it is a number, else 1800."""
+    v = getattr(bc, "MUSIC_GRACE_PERIOD", None)
+    if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+        return float(v)
+    return 1800.0
+
+
 def _web_player_titles(bc) -> tuple:
     """The live Apple Music web-player window titles (the monolith's
-    _apple_music_web_player_titles), or () when unreadable. Never raises."""
+    _apple_music_web_player_titles), plus the titles of the videos JARVIS
+    himself started within MUSIC_GRACE_PERIOD (2026-12-11, core.
+    media_now_playing.recent_started_titles: a session playing one of those
+    counts as the music), or () when none. Never raises."""
     try:
         titles = bc._apple_music_web_player_titles()
     except Exception:
-        return ()
+        titles = ()
     if not isinstance(titles, (list, tuple)):
-        return ()
-    return tuple(t for t in titles if isinstance(t, str) and t)
+        titles = ()
+    out = tuple(t for t in titles if isinstance(t, str) and t)
+    try:
+        from core.media_now_playing import recent_started_titles
+        out += tuple(recent_started_titles(_started_media_window_s(bc)))
+    except Exception:
+        pass
+    return out
 
 
 def _smtc_transport_reply(op: str) -> "str | None":
@@ -1983,8 +2047,13 @@ def _act_now_playing(_: str = "") -> str:
     except Exception:
         _snap = None
     if _snap and _snap.get("title"):
-        _t = _snap["title"]
-        _a = _snap.get("artist") or ""
+        # 2026-12-11: a clean "Back In Black by AC/DC", not the raw video
+        # title "... (Official 4K Video) by acdcVEVO".
+        try:
+            from core.media_now_playing import clean_now_playing as _clean_np
+            _t, _a = _clean_np(_snap["title"], _snap.get("artist") or "")
+        except Exception:
+            _t, _a = _snap["title"], _snap.get("artist") or ""
         _src = _snap.get("app") or "your media player"
         _verb = "playing" if _snap.get("playing") else "paused"
         if _a:
@@ -8523,6 +8592,7 @@ __all__ = [
     "_act_max",
     "_act_spotify",
     "_act_youtube_play",
+    "_act_youtube_music",
     # Phase 4B — HUD
     "_act_hide_hud",
     "_act_show_hud",

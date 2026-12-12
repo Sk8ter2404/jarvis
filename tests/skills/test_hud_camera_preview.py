@@ -357,5 +357,57 @@ class UnifiedHudCameraTickTests(unittest.TestCase):
             self.assertIs(st.cam_preview, prev)
 
 
+class UnifiedHudCameraLabelTests(unittest.TestCase):
+    """2026-12-11 (LIVE.md BUG [ui]): the tile read CAMERA OFF while the Kinect
+    colour camera ran at ~26 fps, because preview-file freshness was the HUD's
+    only camera signal and the live rig has HUD_CAMERA_PREVIEW off. The face
+    loop now publishes a frame-free heartbeat (camera_live_at / camera_kind) in
+    hud_state.json; _camera_tile_label turns it into the placeholder's text.
+    Pure helper, so no Qt and no widget."""
+
+    MOD_NAME = "_ju_hud_camlabel_under_test"
+
+    def setUp(self):
+        self.mod = _load_hud_no_pyqt(self, "jarvis_unified_hud.py", self.MOD_NAME)
+        self.now = 1_000_000.0
+
+    def _label(self, hud):
+        return self.mod._camera_tile_label(hud, self.now)
+
+    def test_fresh_kinect_heartbeat_says_kinect_on_preview_off(self):
+        self.assertEqual(
+            self._label({"camera_live_at": self.now - 1, "camera_kind": "kinect"}),
+            ("KINECT ON", "PREVIEW OFF"))
+
+    def test_fresh_webcam_heartbeat_says_camera_on(self):
+        self.assertEqual(
+            self._label({"camera_live_at": self.now - 1, "camera_kind": "camera"}),
+            ("CAMERA ON", "PREVIEW OFF"))
+
+    def test_stale_window_boundary(self):
+        stale = self.mod.CAMERA_HEARTBEAT_STALE_S
+        self.assertEqual(
+            self._label({"camera_live_at": self.now - stale,
+                         "camera_kind": "kinect"})[0], "KINECT ON")
+        self.assertEqual(
+            self._label({"camera_live_at": self.now - stale - 0.01,
+                         "camera_kind": "kinect"}),
+            ("CAMERA OFF", ""))
+
+    def test_missing_or_garbage_stamp_is_off_and_never_raises(self):
+        for hud in ({}, {"camera_live_at": None}, {"camera_live_at": "abc"},
+                    {"camera_live_at": 0}, {"camera_live_at": -5.0},
+                    {"camera_live_at": [1, 2]}, None, "not a dict", 42):
+            with self.subTest(hud=hud):
+                self.assertEqual(self._label(hud), ("CAMERA OFF", ""))
+
+    def test_stale_window_tracks_the_writer_gap(self):
+        # The monolith writes at most once per 1.0 s (_HUD_CAM_HEARTBEAT_GAP);
+        # the window must cover two gaps (no flicker) yet still flip to OFF
+        # within a few seconds of the camera stopping.
+        self.assertGreaterEqual(self.mod.CAMERA_HEARTBEAT_STALE_S, 2.0)
+        self.assertLessEqual(self.mod.CAMERA_HEARTBEAT_STALE_S, 5.0)
+
+
 if __name__ == "__main__":
     unittest.main()

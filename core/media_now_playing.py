@@ -21,6 +21,7 @@ read runs on a short-lived worker thread that the caller joins -- see
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 import time
 import unicodedata
@@ -282,6 +283,152 @@ def is_web_player_session(info: dict, web_player_titles=()) -> bool:
     return bool(title) and any(title in _fold(t) for t in web_player_titles or ())
 
 
+# ─── Music videos (2026-12-11) ─────────────────────────────────────────────
+# Live 14:06 "next song" refused with "what's playing in Chrome doesn't look
+# like music" while the AC/DC video JARVIS himself had started played: a
+# YouTube video publishes the CHANNEL as the artist ("acdcVEVO") and no album,
+# so is_web_player_session said no. These markers say "a song" on YouTube:
+# a "...VEVO" or "<Artist> - Topic" channel, a music.youtube.com page, or a
+# bracketed packaging tag ("(Official 4K Video)", "[Official Audio]",
+# "(Lyric Video)"). "(Official Trailer)" / "Episode 3" are not music.
+_MUSIC_TAG_RE = re.compile(
+    r"[(\[]\s*(?:"
+    r"official\s+(?:(?:4k|hd|hq)\s+)?(?:music\s+)?"
+    r"(?:video|audio|visuali[sz]er|lyric\s+video|lyrics?)"
+    r"|(?:official\s+)?lyrics?(?:\s+video)?"
+    r"|(?:official\s+)?audio"
+    r"|(?:official\s+)?(?:music\s+)?visuali[sz]er"
+    r"|(?:official\s+)?(?:4k\s+|hd\s+)?music\s+video"
+    r")\s*[)\]]", re.IGNORECASE)
+_VEVO_RE = re.compile(r"vevo\s*$", re.IGNORECASE)
+_TOPIC_RE = re.compile(r"\s+-\s*topic\s*$", re.IGNORECASE)
+
+
+def is_music_video_title(title, channel="") -> bool:
+    """True when a video's title / channel carry a music-video marker (see
+    _MUSIC_TAG_RE, _VEVO_RE, _TOPIC_RE) or name music.youtube.com. Pure;
+    never raises."""
+    try:
+        t = str(title or "")
+        c = str(channel or "").strip()
+        if c and (_VEVO_RE.search(c) or _TOPIC_RE.search(c)):
+            return True
+        if "music.youtube.com" in t.lower():
+            return True
+        return bool(_MUSIC_TAG_RE.search(t))
+    except Exception:
+        return False
+
+
+def looks_like_music_video(info) -> bool:
+    """True when a BROWSER media session looks like a song on YouTube (see
+    is_music_video_title over its title and artist = the channel). Pure."""
+    try:
+        if not isinstance(info, dict) or not _is_browser_app(info.get("app")):
+            return False
+        return is_music_video_title(info.get("title"), info.get("artist"))
+    except Exception:
+        return False
+
+
+def is_music_session(info: dict, web_player_titles=()) -> bool:
+    """A browser session that is music: the Apple Music web player (or a
+    title JARVIS started, passed in ``web_player_titles``) or a music video.
+    Pure."""
+    return (is_web_player_session(info, web_player_titles)
+            or looks_like_music_video(info))
+
+
+# ─── Media JARVIS started (2026-12-11) ─────────────────────────────────────
+_STARTED_MAX = 5
+
+
+def note_started_media(title, now=None) -> None:
+    """Remember a video title JARVIS just started (core.state.
+    _jarvis_started_media_titles, newest last, at most 5). Never raises."""
+    try:
+        t = " ".join(str(title or "").split())
+        if not t:
+            return
+        from core import state as _state
+        lst = _state._jarvis_started_media_titles
+        lst.append((t, float(time.time() if now is None else now)))
+        del lst[:-_STARTED_MAX]
+    except Exception:
+        pass
+
+
+def recent_started_titles(max_age_s, now=None) -> tuple:
+    """The started titles younger than ``max_age_s`` seconds, newest first.
+    Never raises."""
+    try:
+        from core import state as _state
+        t_now = float(time.time() if now is None else now)
+        age = float(max_age_s)
+        return tuple(t for t, at in reversed(list(
+            _state._jarvis_started_media_titles))
+            if t and 0 <= t_now - float(at) <= age)
+    except Exception:
+        return ()
+
+
+# ─── A clean "what's playing" (2026-12-11) ─────────────────────────────────
+# Live 14:08 "whats playing" read "AC/DC - Back In Black (Official 4K Video)
+# by acdcVEVO". A bracket group made only of these words is packaging, not
+# part of the song's name ("(Live at Wembley)", "(feat. X)" stay).
+_PACKAGING_WORDS = frozenset({
+    "official", "video", "audio", "music", "lyric", "lyrics", "visualizer",
+    "visualiser", "4k", "hd", "hq", "remaster", "remastered", "explicit",
+    "mv", "clip", "videoclip",
+})
+_BRACKET_GROUP_RE = re.compile(r"\s*(?:\(([^()]*)\)|\[([^\[\]]*)\])")
+_DASH_SPLIT_RE = re.compile(r"\s+[-–—]\s+")
+
+
+def _alnum(text) -> str:
+    return "".join(ch for ch in str(text or "").lower() if ch.isalnum())
+
+
+def _drop_packaging(title: str) -> str:
+    def _sub(m):
+        body = m.group(1) if m.group(1) is not None else m.group(2)
+        words = re.findall(r"[a-z0-9]+", (body or "").lower())
+        if not words:
+            return m.group(0)
+        remaster = any(w.startswith("remaster") for w in words)
+        if all(w in _PACKAGING_WORDS or (remaster and re.fullmatch(r"\d{4}", w))
+               for w in words):
+            return ""
+        return m.group(0)
+    return " ".join(_BRACKET_GROUP_RE.sub(_sub, title).split())
+
+
+def clean_now_playing(title, artist) -> "tuple[str, str]":
+    """(title, artist) fit to say aloud: packaging bracket groups off the
+    title, a trailing "VEVO" / " - Topic" off the channel, and a YouTube
+    "Artist - Song" title split when the channel is empty, a VEVO channel or
+    the same name as the left side. Pure; never raises."""
+    raw_t = " ".join(str(title or "").split())
+    raw_a = " ".join(str(artist or "").split())
+    try:
+        t = _drop_packaging(raw_t) or raw_t
+        vevo = bool(raw_a and _VEVO_RE.search(raw_a))
+        topic = bool(raw_a and _TOPIC_RE.search(raw_a))
+        a = _TOPIC_RE.sub("", raw_a) if topic else raw_a
+        if vevo:
+            a = _VEVO_RE.sub("", a)
+        a = a.strip(" -")
+        parts = _DASH_SPLIT_RE.split(t, maxsplit=1)
+        if len(parts) == 2 and parts[0].strip() and parts[1].strip():
+            left, right = parts[0].strip(), parts[1].strip()
+            same = bool(a) and _alnum(left) == _alnum(a)
+            if not raw_a or same or (vevo and not topic):
+                return right, left
+        return t, a
+    except Exception:
+        return raw_t, raw_a
+
+
 def choose_transport_target(sessions: list, op: str
                             ) -> "tuple[str, int | None]":
     """Pick which session ``op`` acts on. Pure, so it is tested on any OS.
@@ -371,7 +518,7 @@ async def _transport_async(op: str, web_player_titles):  # pragma: no cover - wi
             except Exception:  # noqa: BLE001 - unreadable: not the web player
                 pass
         info["music"] = ("app" if info["app"] == _STORE_APP else
-                         "web" if is_web_player_session(info, web_player_titles)
+                         "web" if is_music_session(info, web_player_titles)
                          else None)
         infos.append(info)
     outcome, idx = choose_transport_target(infos, op)
@@ -461,8 +608,7 @@ def now_playing_text(max_len: int = 60) -> "str | None":
     snap = get_now_playing()
     if not snap or not snap.get("title"):
         return None
-    title = snap["title"]
-    artist = snap.get("artist") or ""
+    title, artist = clean_now_playing(snap["title"], snap.get("artist") or "")
     line = f"{title} — {artist}" if artist else title
     if snap.get("status") == "paused":
         line += " (paused)"

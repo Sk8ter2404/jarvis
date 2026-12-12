@@ -27,7 +27,10 @@ Data sources (all already published elsewhere — this is a *view*):
                               amplitude, now_doing, alert flags (set_state()).
   • bambu_overlay_state.json — gcode_state + mc_percent + ETA (bambu_monitor).
   • psutil + nvidia-smi      — CPU / RAM / NET locally; GPU util cached.
-  • hud_card.py gatherers    — weather (wttr), 3-day forecast, calendar +
+  • hud_card.py gatherers    — weather + 3-day forecast from the SAME source
+                              and home location the spoken weather uses
+                              (skills/briefing_sources: NWS, Open-Meteo,
+                              home-pinned wttr; 2026-12-11), calendar +
                               unread mail (Microsoft Graph). Reused, not
                               duplicated. Refreshed on a background thread.
 
@@ -138,11 +141,20 @@ GEOMETRY_FILE    = os.path.join(PROJECT_DIR, "unified_hud_geometry.json")
 # Live camera preview: the main process (bobert_companion) writes a single,
 # overwriting, downscaled JPEG of the primary face-tracking frame here whenever
 # the camera is on + tracking. We show it in a corner. A file older than
-# CAMERA_PREVIEW_STALE_S is treated as "camera off" (placeholder) so a missed
-# delete on the writer side can't leave a frozen frame on screen. See the
+# CAMERA_PREVIEW_STALE_S shows the placeholder (labelled by the camera
+# heartbeat below, not assumed "camera off") so a missed delete on the writer
+# side can't leave a frozen frame on screen. See the
 # HUD_CAMERA_PREVIEW config flag + _hud_camera_preview_* in bobert_companion.py.
 CAMERA_PREVIEW_FILE     = os.path.join(PROJECT_DIR, "data", ".hud_camera_preview.jpg")
 CAMERA_PREVIEW_STALE_S  = 2.5     # > writer's ~0.15s cadence; tolerates hitches
+# Camera HEARTBEAT (2026-12-11). With no fresh preview file (HUD_CAMERA_PREVIEW
+# off, which the live rig uses so the tracker keeps its speed) the tile used to
+# read CAMERA OFF while the Kinect streamed at ~26 fps. The face loop now
+# publishes camera_live_at / camera_kind into hud_state.json at most once a
+# second (bobert_companion._hud_camera_heartbeat, no frame work at all), and
+# the placeholder reads "KINECT ON / PREVIEW OFF" from it. A stamp older than
+# this is OFF: the 1 s writer gap + the 0.5 s TICK_MS poll + hitch margin.
+CAMERA_HEARTBEAT_STALE_S = 3.0
 
 MIN_W, MIN_H = 300, 380
 # Upper bounds for the panel. Shared by BOTH the CLI-default clamp (a stray
@@ -272,6 +284,25 @@ def _hud_guest_badge(hud) -> str:
         return GUEST_BADGE_TEXT if hud.get("guest_mode") is True else ""
     except Exception:
         return ""
+
+
+CAMERA_OFF_LABEL = ("CAMERA OFF", "")
+
+
+def _camera_tile_label(hud, now: float) -> tuple:
+    """(main line, sub line) for the camera tile when no preview frame is
+    shown: ("KINECT ON", "PREVIEW OFF") / ("CAMERA ON", "PREVIEW OFF") while
+    hud_state.json's camera_live_at heartbeat is within
+    CAMERA_HEARTBEAT_STALE_S of ``now``, else ("CAMERA OFF", ""). Missing,
+    garbage, zero, negative or stale stamps are OFF. Pure; never raises."""
+    try:
+        at = float(hud.get("camera_live_at") or 0.0)
+        if at <= 0.0 or (now - at) > CAMERA_HEARTBEAT_STALE_S:
+            return CAMERA_OFF_LABEL
+        kind = str(hud.get("camera_kind") or "").strip().lower()
+        return ("KINECT ON" if kind == "kinect" else "CAMERA ON", "PREVIEW OFF")
+    except Exception:
+        return CAMERA_OFF_LABEL
 
 
 def _camera_preview_fresh_at(now: float) -> bool:
@@ -481,8 +512,9 @@ class _SlowData:
 
     def _refresh_once(self) -> None:
         # ONLY weather + the 3-day forecast are fetched here. Both come from
-        # wttr.in (a plain HTTP GET) — safe in this lightweight subprocess —
-        # and each is STORED THE INSTANT it succeeds.
+        # skills/briefing_sources (plain HTTP GETs: NWS, Open-Meteo, wttr.in;
+        # it never imports the monolith) — safe in this lightweight
+        # subprocess — and each is STORED THE INSTANT it succeeds.
         #
         # Calendar + unread mail are deliberately NOT gathered here. That path
         # (hud_card._gather_calendar -> import ms_graph) transitively imports
@@ -571,6 +603,8 @@ class UnifiedHud(QWidget):
         # we only re-decode the JPEG when the writer has produced a new frame.
         self.cam_preview: "QPixmap | None" = None
         self._cam_preview_mtime = 0.0
+        # Placeholder label from the camera heartbeat (see _camera_tile_label).
+        self.cam_label = CAMERA_OFF_LABEL
 
         if _HAS_PSUTIL:
             try:
@@ -738,7 +772,8 @@ class UnifiedHud(QWidget):
         """Load the live camera-preview JPEG into self.cam_preview, but only when
         it is fresh AND newer than what we last decoded (so a static frame isn't
         re-decoded every camera tick). A stale/absent file clears the pixmap so
-        the corner falls back to the 'camera off' placeholder.
+        the corner falls back to the placeholder (labelled from the camera
+        heartbeat: KINECT ON / PREVIEW OFF, or CAMERA OFF).
 
         Returns True iff what the tile shows changed (a new frame was decoded, or
         a previously-shown frame was cleared to the placeholder) — the fast
@@ -811,6 +846,7 @@ class UnifiedHud(QWidget):
                 setattr(self, attr, 0.0)
         self.alert_active = bool(hud.get("alert_active"))
         self.guest_badge = _hud_guest_badge(hud)
+        self.cam_label = _camera_tile_label(hud, time.time())
         # Brain glow — a missing / garbage ``brain`` key is None, never a raise.
         try:
             self.brain = _hud_brain(hud, time.time())
@@ -1292,15 +1328,29 @@ class UnifiedHud(QWidget):
                        int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop),
                        "● LIVE")
         else:
-            # Placeholder: dim camera glyph + label, centered.
+            # Placeholder: dim camera glyph + label, centered. The label comes
+            # from the camera heartbeat (2026-12-11): "KINECT ON" + a dim
+            # "PREVIEW OFF" line while the camera runs with the preview off,
+            # "CAMERA OFF" only when no heartbeat is fresh.
+            main_txt, sub_txt = getattr(self, "cam_label", CAMERA_OFF_LABEL)
             p.setPen(QPen(DIM_FG))
             fg = QFont("Segoe UI", 1); fg.setPixelSize(int(15 * s))
             p.setFont(fg)
             p.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), "▣")
             fl = QFont("Consolas", 1); fl.setPixelSize(int(7.5 * s)); fl.setBold(True)
             p.setFont(fl)
-            p.drawText(QRectF(tx, ty + tile_h - 13 * s, tile_w, 11 * s),
-                       int(Qt.AlignmentFlag.AlignCenter), "CAMERA OFF")
+            if sub_txt:
+                p.setPen(QPen(GREEN))
+                p.drawText(QRectF(tx, ty + 3 * s, tile_w, 11 * s),
+                           int(Qt.AlignmentFlag.AlignCenter), main_txt)
+                fs = QFont("Consolas", 1); fs.setPixelSize(int(6.5 * s))
+                p.setFont(fs)
+                p.setPen(QPen(DIM_FG))
+                p.drawText(QRectF(tx, ty + tile_h - 13 * s, tile_w, 11 * s),
+                           int(Qt.AlignmentFlag.AlignCenter), sub_txt)
+            else:
+                p.drawText(QRectF(tx, ty + tile_h - 13 * s, tile_w, 11 * s),
+                           int(Qt.AlignmentFlag.AlignCenter), main_txt)
 
     # ── reactor ───────────────────────────────────────────────────────────────
     def _draw_reactor(self, p, cx, cy, R, accent, s) -> None:

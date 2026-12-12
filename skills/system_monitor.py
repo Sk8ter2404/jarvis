@@ -235,6 +235,55 @@ def _cfg_value(name: str, default):
         return default
 
 
+# PROACTIVE_STATUS_IDLE_S (review 2026-12-11): the speech drain DROPS an
+# unprompted status line while he is active or stressed, and this monitor
+# had already stamped its cooldown (and claimed the shared hourly RAM slot),
+# so the alert was lost for the whole cooldown. Like skills/system_pulse,
+# the alert is now HELD here - not queued, nothing stamped - and a later
+# poll says it once he has been idle long enough. A RAM reading at or over
+# RAM_REALERT_CRITICAL_PCT is never held and is queued urgent (the drain
+# never drops an urgent line).
+_held_logged: dict = {}
+
+
+def _status_quiet_reason() -> str:
+    """Why the companion says an unprompted status line must wait (bobert_
+    companion.status_speech_quiet_reason), '' = speak. Only an already-
+    loaded companion is asked (never imported here). Never raises ('')."""
+    try:
+        bc = sys.modules.get("bobert_companion")
+        fn = getattr(bc, "status_speech_quiet_reason", None) if bc else None
+        return str(fn() or "") if callable(fn) else ""
+    except Exception:
+        return ""
+
+
+def _alert_held(kind: str) -> bool:
+    """True when the ``kind`` ("cpu" / "ram") alert must wait now; logs the
+    hold once per stretch, not on every poll. Never raises (False)."""
+    try:
+        reason = _status_quiet_reason()
+        if not reason:
+            _held_logged.pop(kind, None)
+            return False
+        if not _held_logged.get(kind):
+            print(f"  [sysmon] {kind} alert held: {reason}")
+            _held_logged[kind] = True
+        return True
+    except Exception:
+        return False
+
+
+def _ram_critical(ram_pct: float) -> bool:
+    """RAM at or over RAM_REALERT_CRITICAL_PCT (heading for out-of-memory):
+    never held, queued urgent. Never raises (False)."""
+    try:
+        crit = float(_cfg_value("RAM_REALERT_CRITICAL_PCT", 0) or 0)
+        return crit > 0 and float(ram_pct) >= crit
+    except Exception:
+        return False
+
+
 def _ram_alert_line(ram_pct: float) -> str:
     """The spoken high-RAM alert. With RAM_ALERT_NAME_USERS on (v3.0.10) it
     names the biggest memory users through the LOADED system_pulse skill
@@ -503,18 +552,22 @@ def _claim_shared_ram_alert(now: float) -> bool:
     return True
 
 
-def _enqueue_speech(message: str) -> None:
+def _enqueue_speech(message: str, urgent: bool = False) -> None:
     """Route a proactive announcement through bobert_companion's public
     proactive_announce() API when available, falling back to a direct atomic
     write against pending_speech.json if the parent module hasn't loaded yet
     (e.g. unit test, import-time skill registration before bobert_companion
-    finishes initialising)."""
+    finishes initialising). ``urgent``: a critical RAM reading, queued
+    urgent so the drain's status gate never drops it."""
     try:
         import importlib
         bc = importlib.import_module("bobert_companion")
         announcer = getattr(bc, "proactive_announce", None)
         if callable(announcer):
-            announcer(message, source="system_monitor")
+            if urgent:
+                announcer(message, source="system_monitor", urgent=True)
+            else:
+                announcer(message, source="system_monitor")
             return
     except Exception:
         # Fall through to local write — never let a broken parent import
@@ -698,6 +751,15 @@ def _build_report(arg: str = "") -> str:
     return f"{opener} {cpu_ram}."
 
 
+def _say_ram_alert(ram_pct: float, critical: bool) -> None:
+    """Queue the RAM alert line; urgent only when critical (the call shape
+    is unchanged otherwise)."""
+    if critical:
+        _enqueue_speech(_ram_alert_line(ram_pct), urgent=True)
+    else:
+        _enqueue_speech(_ram_alert_line(ram_pct))
+
+
 def _monitor_loop():
     """Sample CPU + RAM at POLL_INTERVAL. Sliding window over the last
     CPU_ALERT_SUSTAIN_SECONDS — alert when ≥ CPU_HIGH_SAMPLE_RATIO of
@@ -739,7 +801,8 @@ def _monitor_loop():
             if window_span >= CPU_ALERT_SUSTAIN_SECONDS * 0.9:
                 high_count = sum(1 for _, h in cpu_samples if h)
                 if high_count / len(cpu_samples) >= CPU_HIGH_SAMPLE_RATIO:
-                    if (now - _last_cpu_alert_at[0]) > ALERT_COOLDOWN_SECONDS:
+                    if ((now - _last_cpu_alert_at[0]) > ALERT_COOLDOWN_SECONDS
+                            and not _alert_held("cpu")):
                         # The culprit is averaged over the window; one
                         # instant's top process only when no baseline exists.
                         culprit = None
@@ -774,20 +837,28 @@ def _monitor_loop():
                 # v3.0.10 review: the quiet is over; the pulse's own stamp
                 # comes back so its hourly cooldown does not run from it.
                 _end_boot_ram_hold()
+            # Held while he is active (no decision, no latch, no stamp, no
+            # shared-slot claim), unless critical. Asked only when an alert
+            # could fire at all.
+            ram_crit = _ram_critical(ram_pct)
+            ram_held = (not in_boot_quiet and ram_pct >= RAM_ALERT_PCT
+                        and not ram_crit and _alert_held("ram"))
             if in_boot_quiet:
                 # v3.0.10: still booting (the brain model is loading); the
                 # pulse's 88 % line is held with this monitor's.
                 _boot_hold_ram_slot(ram_pct, now)
+            elif ram_held:
+                pass
             elif bool(_cfg_value("RAM_ALERT_ESCALATE_ONLY", False)):
                 # v3.0.10: once per rise, not once an hour while it stays high.
                 if _ram_should_alert(ram_pct, now):
-                    _enqueue_speech(_ram_alert_line(ram_pct))
+                    _say_ram_alert(ram_pct, ram_crit)
                     with _alert_lock:
                         _last_ram_alert_at[0] = now
             elif ram_pct >= RAM_ALERT_PCT:
                 if ((now - _last_ram_alert_at[0]) > ALERT_COOLDOWN_SECONDS
                         and _claim_shared_ram_alert(now)):
-                    _enqueue_speech(_ram_alert_line(ram_pct))
+                    _say_ram_alert(ram_pct, ram_crit)
                     with _alert_lock:
                         _last_ram_alert_at[0] = now
 

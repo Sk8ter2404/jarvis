@@ -531,7 +531,7 @@ class SmtcTransportTests(_BaseActTest):
             for sess in sessions:
                 info = dict(sess)
                 info["music"] = ("app" if info["app"] == "Apple Music" else
-                                 "web" if _mnp.is_web_player_session(info, titles)
+                                 "web" if _mnp.is_music_session(info, titles)
                                  else None)
                 infos.append(info)
             outcome, idx = _mnp.choose_transport_target(infos, op)
@@ -655,6 +655,60 @@ class SmtcTransportTests(_BaseActTest):
         self.assertEqual(A._act_resume_music(""), "resumed Chrome, sir")
         self.assertEqual(self.acted, [("play", "Chrome")])
 
+    # ── music videos and media JARVIS started (2026-12-11) ─────────────────
+    # Live 14:06 "next song" / "previous song" refused with "doesn't look
+    # like music" while the VEVO video JARVIS himself had started played.
+    VEVO = {"app": "Chrome", "status": "playing", "current": True,
+            "title": "Band - Loud Song (Official 4K Video)",
+            "artist": "bandVEVO"}
+
+    def _started(self, *pairs):
+        from core import state as _state
+        saved = list(_state._jarvis_started_media_titles)
+        _state._jarvis_started_media_titles[:] = list(pairs)
+        self.addCleanup(
+            lambda: _state._jarvis_started_media_titles.__setitem__(
+                slice(None), saved))
+
+    def test_next_song_skips_a_vevo_music_video(self):
+        self.sessions(dict(self.VEVO))
+        out = A._act_next_song("")
+        self.assertEqual(self.acted, [("next", "Chrome")])
+        self.assertIn("next track in Chrome", out)
+
+    def test_previous_song_on_a_vevo_music_video(self):
+        self.sessions(dict(self.VEVO))
+        self.assertEqual(A._act_previous_song(""), "went back a track in Chrome, sir")
+        self.assertEqual(self.acted, [("prev", "Chrome")])
+
+    def test_markerless_video_jarvis_started_counts_as_music(self):
+        import time as _t
+        self._started(("Loud Song live in the garage", _t.time() - 60))
+        self.sessions({"app": "Chrome", "status": "playing", "current": True,
+                       "title": "Loud Song live in the garage",
+                       "artist": "Some Channel"})
+        out = A._act_next_song("")
+        self.assertEqual(self.acted, [("next", "Chrome")])
+        self.assertIn("next track in Chrome", out)
+
+    def test_expired_started_title_is_not_music(self):
+        import time as _t
+        self._started(("Loud Song live in the garage", _t.time() - 7200))
+        self.sessions({"app": "Chrome", "status": "playing", "current": True,
+                       "title": "Loud Song live in the garage",
+                       "artist": "Some Channel"})
+        out = A._act_next_song("")
+        self.assertEqual(self.acted, [])
+        self.assertIn("doesn't look like music", out)
+
+    def test_nothing_playing_never_says_open_apple_music(self):
+        self.sessions()
+        for fn in (A._act_pause_music, A._act_resume_music, A._act_next_song,
+                   A._act_previous_song):
+            out = fn("")
+            self.assertIn("Nothing", out)
+            self.assertNotIn("Apple Music", out)
+
 
 # ── _act_now_playing ─────────────────────────────────────────────────────────
 # COM is dead. now_playing tries the UWP app's window title first, then the
@@ -680,6 +734,17 @@ class NowPlayingTests(_BaseActTest):
             out = A._act_now_playing("")
         self.assertEqual(
             out, "The Lady in My Life by Michael Jackson — playing in Chrome, sir.")
+
+    def test_youtube_music_video_title_is_read_clean(self):
+        # 2026-12-11 live 14:08: the raw video title and the VEVO channel
+        # were read aloud.
+        with mock.patch("core.media_now_playing.get_now_playing", return_value={
+                "app": "Chrome", "title": "AC/DC - Back In Black (Official 4K Video)",
+                "artist": "acdcVEVO", "status": "playing", "playing": True}):
+            out = A._act_now_playing("")
+        self.assertEqual(out, "Back In Black by AC/DC — playing in Chrome, sir.")
+        self.assertNotIn("Official", out)
+        self.assertNotIn("VEVO", out)
 
     def test_uwp_app_now_playing_wins(self):
         self.patch_apple_music_app(now_playing="Smooth Criminal")

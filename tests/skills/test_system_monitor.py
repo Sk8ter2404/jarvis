@@ -10,7 +10,9 @@ test _build_report and the graceful psutil-missing degradation instead.
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import sys
@@ -486,6 +488,86 @@ class SystemMonitorLoopTests(unittest.TestCase):
         p = mock.patch.object(cfg, "RAM_ALERT_BOOT_QUIET_S", 0, create=True)
         p.start()
         self.addCleanup(p.stop)
+        # The owner is idle unless a test says otherwise (a companion loaded
+        # by another test must not decide it).
+        self.quiet = mock.patch.object(self.mod, "_status_quiet_reason",
+                                       return_value="")
+        self.quiet.start()
+        self.addCleanup(self.quiet.stop)
+        self.mod._held_logged.clear()
+
+    def _held_ram_pass(self, ram_pct, pulse):
+        fake = self._make_psutil([10.0, 10.0], [ram_pct, ram_pct])
+        calls = {"n": 0}
+
+        def _sleep(_):
+            calls["n"] += 1
+            if calls["n"] >= 2:
+                raise _LoopBreak
+        buf = io.StringIO()
+        with mock.patch.dict(sys.modules, {"skill_system_pulse": pulse}), \
+             mock.patch.object(self.mod, "_HAS_PSUTIL", True), \
+             mock.patch.object(self.mod, "psutil", fake), \
+             mock.patch.object(self.mod, "_status_quiet_reason",
+                               return_value="owner active 30 s ago"), \
+             mock.patch.object(self.mod.time, "time",
+                               return_value=1_700_000_000.0), \
+             mock.patch.object(self.mod.time, "sleep", side_effect=_sleep), \
+             mock.patch.object(self.mod, "_enqueue_speech") as enq, \
+             contextlib.redirect_stdout(buf):
+            with self.assertRaises(_LoopBreak):
+                self.mod._monitor_loop()
+        return enq, buf.getvalue()
+
+    def test_ram_alert_held_while_the_owner_is_active(self):
+        # Review 2026-12-11: the drain dropped it after the cooldown and the
+        # shared hourly slot were spent; now nothing is queued or stamped.
+        pulse = types.SimpleNamespace(
+            _alert_lock=threading.Lock(), _last_abnormal_alert={},
+            PROACTIVE_COOLDOWN_SECONDS=3600)
+        enq, log = self._held_ram_pass(93.0, pulse)
+        enq.assert_not_called()
+        self.assertEqual(self.mod._last_ram_alert_at[0], 0.0)
+        self.assertEqual(pulse._last_abnormal_alert, {})
+        self.assertEqual(log.count("[sysmon] ram alert held: owner active"), 1)
+
+    def test_critical_ram_is_never_held_and_is_urgent(self):
+        import core.config as cfg
+        pulse = types.SimpleNamespace(
+            _alert_lock=threading.Lock(), _last_abnormal_alert={},
+            PROACTIVE_COOLDOWN_SECONDS=3600)
+        with mock.patch.object(cfg, "RAM_REALERT_CRITICAL_PCT", 98.0,
+                               create=True):
+            enq, _log = self._held_ram_pass(99.0, pulse)
+        enq.assert_called_once()
+        self.assertEqual(enq.call_args.kwargs, {"urgent": True})
+        self.assertGreater(self.mod._last_ram_alert_at[0], 0.0)
+
+    def test_cpu_alert_held_while_the_owner_is_active(self):
+        n = 13
+        fake = self._make_psutil([95.0] * n, [40.0] * n)
+        ticks = iter(1_700_000_000.0 + 6.0 * i for i in range(n + 5))
+        calls = {"n": 0}
+
+        def _sleep(_):
+            calls["n"] += 1
+            if calls["n"] >= n:
+                raise _LoopBreak
+        with mock.patch.object(self.mod, "_HAS_PSUTIL", True), \
+             mock.patch.object(self.mod, "psutil", fake), \
+             mock.patch.object(self.mod, "_status_quiet_reason",
+                               return_value="owner stressed"), \
+             mock.patch.object(self.mod.time, "time",
+                               side_effect=lambda: next(ticks)), \
+             mock.patch.object(self.mod.time, "sleep", side_effect=_sleep), \
+             mock.patch.object(self.mod, "_top_processes",
+                               return_value=[("blender.exe", 97.0)]), \
+             mock.patch.object(self.mod, "_enqueue_speech") as enq, \
+             contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(_LoopBreak):
+                self.mod._monitor_loop()
+        enq.assert_not_called()
+        self.assertEqual(self.mod._last_cpu_alert_at[0], 0.0)
 
     def _make_psutil(self, cpu_seq, ram_seq):
         fake = mock.MagicMock()
@@ -722,6 +804,10 @@ class SystemMonitorRamEscalationTests(unittest.TestCase):
     def setUp(self):
         self.mod, self.actions = load_skill_isolated("system_monitor")
         self.mod._last_ram_alert_at[0] = 0.0
+        quiet = mock.patch.object(self.mod, "_status_quiet_reason",
+                                  return_value="")
+        quiet.start()
+        self.addCleanup(quiet.stop)
         import core.config as cfg
         self.cfg = cfg
         for name, value in (("RAM_ALERT_ESCALATE_ONLY", True),
@@ -937,6 +1023,10 @@ class SystemMonitorVoiceServerMemTests(unittest.TestCase):
         self.vsm = vsm
         self.mod, _ = load_skill_isolated("system_monitor")
         self.mod._last_voice_mem_alert_at[0] = 0.0
+        quiet = mock.patch.object(self.mod, "_status_quiet_reason",
+                                  return_value="")
+        quiet.start()
+        self.addCleanup(quiet.stop)
         self.logs = []
 
         class _PS:
@@ -1062,6 +1152,10 @@ class SystemMonitorCulpritTests(unittest.TestCase):
         self.mod, self.actions = load_skill_isolated("system_monitor")
         self.mod._last_cpu_alert_at[0] = 0.0
         self.mod._last_ram_alert_at[0] = 0.0
+        quiet = mock.patch.object(self.mod, "_status_quiet_reason",
+                                  return_value="")
+        quiet.start()
+        self.addCleanup(quiet.stop)
 
     def _psutil(self, rates):
         """A psutil whose process_iter reports, on its k-th call, each pid's

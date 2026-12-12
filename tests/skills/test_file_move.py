@@ -768,14 +768,19 @@ class RegistrationTests(unittest.TestCase):
         self.assertEqual([" ".join(q.split()) for q in quoted],
                          ["<file> to <folder>", "move my resume to documents",
                           "take the invoice from downloads to the desktop",
-                          "undo that move", "put it back"])
+                          "undo that move", "put the file back",
+                          "move it back"])
+        # 2026-12-11: never the generic "put it back" (live 14:00:26 it ran
+        # the file undo after a volume step) - only FILE words.
+        self.assertNotIn("'put it back'", FM.PROMPT_EXAMPLES)
+        self.assertIn("never for the volume", FM.PROMPT_EXAMPLES)
         other = "WEATHER (skills/weather.py):\n  weather_now - fire on 'rain today'"
         texts = [FM.PROMPT_EXAMPLES.strip(), other]
         parts = pr.split_skill_examples(
             "\n\nADDITIONAL SKILL ACTIONS (x):\n" + "\n".join(texts), texts)
         for said in ("move my resume to documents",
                      "take the invoice from downloads to the desktop",
-                     "undo that move", "put it back"):
+                     "undo that move", "put the file back"):
             with self.subTest(said=said):
                 self.assertEqual(pr.select_skill_examples(said, parts),
                                  [FM.PROMPT_EXAMPLES.strip()])

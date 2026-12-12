@@ -137,5 +137,30 @@ class BasicYouTubeLineTests(unittest.TestCase):
                       prompts.PC_CONTROL_PROMPT)
 
 
+class YouTubeMusicRouteTests(unittest.TestCase):
+    """2026-12-11 live 14:05: "play <song> on youtube music" ran youtube_play
+    (regular YouTube, F for full screen). It is youtube_music now; plain
+    "on YouTube" is still youtube_play."""
+
+    def test_youtube_music_claims_the_music_tail(self):
+        self.assertEqual(
+            dispatcher.youtube_music_route(
+                "play back in black by ac dc on youtube music"),
+            "[ACTION: youtube_music, back in black by ac dc]")
+        self.assertEqual(
+            dispatcher.youtube_music_route("jarvis play Clair de Lune on YT music"),
+            "[ACTION: youtube_music, Clair de Lune]")
+        self.assertIsNone(_route("play back in black by ac dc on youtube music"))
+
+    def test_plain_youtube_and_vague_objects(self):
+        self.assertEqual(_route("play lofi mix on youtube"),
+                         "[ACTION: youtube_play, lofi mix]")
+        self.assertIsNone(dispatcher.youtube_music_route("play lofi mix on youtube"))
+        self.assertIsNone(dispatcher.youtube_music_route("play it on youtube music"))
+
+    def test_prompt_documents_youtube_music(self):
+        self.assertIn("youtube_music, <query>", prompts.PC_CONTROL_PROMPT)
+
+
 if __name__ == "__main__":   # pragma: no cover
     unittest.main()

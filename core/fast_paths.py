@@ -82,7 +82,8 @@ class FastAnswer(NamedTuple):
     kind: str    # "owner-name" | "owner-identity" | "last-utterance" |
     #              "first-utterance" | "world-clock" | "time" |
     #              "arithmetic" | "capabilities" | "capabilities-more" |
-    #              "memory-users" | "memory-free" |
+    #              "memory-users" | "memory-free" | "timer-ask-duration" |
+    #              "self-identity" | "trail-off" |
     #              a date_math kind
     reply: str
 
@@ -146,6 +147,61 @@ def identity_reply(text, owner_name) -> Optional[str]:
     if any(rx.fullmatch(t) for rx in _KNOW_IDENTITY_RES):
         return f"Of course, sir. You're {name}."
     return f"You're {name}, sir."
+
+
+# ── "who are you" (2026-12-11) ─────────────────────────────────────────────
+# JARVIS's own identity. Live 13:57 the model answered "I am JARVIS, sir's
+# own assistant." - the prompt's identity line, read with "sir" as a name.
+# Whole-utterance only: "who are you talking to / calling", "who is this"
+# and "what are you doing" never match. The reply names nobody, so it is
+# safe for anyone the turn gate admits.
+
+_SELF_IDENTITY_RES = tuple(re.compile(p) for p in (
+    r"who are you(?: exactly| again| then)?",
+    r"what is your name(?: again)?",
+    r"(?:(?:can|could|would) you )?tell me who you are",
+    r"(?:(?:can|could|would) you )?introduce yourself",
+))
+SELF_IDENTITY_REPLY = "I'm JARVIS, your assistant, sir."
+
+
+def is_self_identity_question(text) -> bool:
+    """True for "who are you" / "what's your name" / "introduce yourself"
+    (JARVIS's own identity, never the owner's). Never raises."""
+    try:
+        t = normalize(text)
+        return any(rx.fullmatch(t) for rx in _SELF_IDENTITY_RES)
+    except Exception:
+        return False
+
+
+# ── a trailed-off ask (2026-12-11) ─────────────────────────────────────────
+# Live 14:04 "yo can you uh what was i gonna ask" reached the model, which
+# declined it as a recall it could not check and offered a note for Claude.
+# The forgot-phrase must END the line (a short fragment may lead it), so
+# "what was I going to ask about the printer" is a real question and never
+# matches; "what did I just ask you" stays the last-utterance recall.
+
+_TRAIL_FORGOT = (
+    r"(?:what was i (?:gonna|going to|about to) (?:ask|say)(?: you)?"
+    r"|i (?:forgot|forget|forgotten) what i was (?:gonna|going to|about to)"
+    r" (?:ask|say)(?: you)?"
+    r"|(?:i )?(?:forgot|lost) my train of thought"
+    r"|never ?mind i (?:forgot|forget))")
+_TRAIL_OFF_RE = re.compile(
+    r"(?:[a-z0-9']+ ){0,10}" + _TRAIL_FORGOT)
+TRAIL_OFF_REPLY = "Take your time, sir."
+
+
+def is_trailing_off(text) -> bool:
+    """True when the owner's line trails off into "what was I gonna ask" /
+    "I forgot what I was going to say" / "lost my train of thought" (at most
+    ten words of fragment before it). Never raises."""
+    try:
+        t = re.sub(r"\s+", " ", normalize(text)).strip()
+        return bool(t) and _TRAIL_OFF_RE.fullmatch(t) is not None
+    except Exception:
+        return False
 
 
 # ── "what did I just ask you" ──────────────────────────────────────────────
@@ -623,6 +679,73 @@ def is_timer_list_request(text) -> bool:
     try:
         t = re.sub(r"\s+", " ", normalize(text)).strip()
         return any(rx.match(t) for rx in _TIMER_LIST_RES)
+    except Exception:
+        return False
+
+
+# ── "how much time is left on that" right after a timer (2026-12-11) ──────
+# Live 13:40 the bare "on that" missed the grammar above (it needs a timer
+# noun), so the model invented "four minutes and fifty-two seconds", the
+# reading validator withheld it, and the follow-up apologised and listed the
+# timers: two answers to one question. With no timer noun the question is a
+# timer question only when JARVIS's last turn was about a timer, so a print
+# or a download "how long is left" is never taken.
+_TIME_LEFT_RES = tuple(re.compile(p) for p in (
+    # normalize() drops apostrophes: "time's left" -> "times left", "how
+    # long's left" -> "longs left" (review 2026-12-11).
+    r"^how (?:much time|long)(?:s| is| do i have| have i got| have we got)?"
+    r" (?:left|remaining)(?: on (?:that|it|this|that one))?$",
+    r"^how (?:much )?(?:time|long)(?:s| is)? left$",
+    r"^how much longer(?: is (?:it|that|left))?"
+    r"(?: on (?:that|it|this|that one))?$",
+    r"^how long (?:until|till|til|before) (?:it|that|this) "
+    r"(?:goes off|go off|is done|is up|rings|fires)$",
+    r"^what is left on (?:that|it|this)$",
+))
+_TIMER_TURN_RE = re.compile(
+    r"\[ACTION:\s*(?:set_timer|cancel_timer|list_timers)\b"
+    r"|\btimer #\d+|\btimers? (?:is|are) running\b|\bno timers\b",
+    re.IGNORECASE)
+
+
+def is_timer_left_followup(text, history) -> bool:
+    """True for a whole-utterance "how much time is left (on that)" with no
+    timer noun when JARVIS's LAST message in ``history`` was about a timer
+    (a set_timer / cancel_timer / list_timers token or a timer read-out).
+    Never raises."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    try:
+        t = re.sub(r"\s+", " ", normalize(text)).strip()
+        if not any(rx.match(t) for rx in _TIME_LEFT_RES):
+            return False
+        return bool(_TIMER_TURN_RE.search(_last_said(history)))
+    except Exception:
+        return False
+
+
+# ── "set a timer for" with no duration (2026-12-11) ────────────────────────
+# Live 13:51 the model answered it with prose plus a stray list_timers ("No
+# timers are running, sir"). The only right answer is the question.
+_TIMER_ASK_RE = re.compile(
+    r"^(?:(?:can|could|would|will) you (?:please )?|i (?:want|need) you to "
+    r"|please )?(?:set|start|put on|make)(?: me)? (?:a|an|the|me a|one)? ?"
+    r"(?:new )?timer(?: for| on)?$"
+    r"|^(?:a )?timer for$")
+
+
+TIMER_ASK_REPLY = "For how long, sir?"
+
+
+def is_timer_ask_without_duration(text) -> bool:
+    """True for a whole-utterance timer request that names no duration and
+    no label: "set a timer", "set a timer for", "can you set a timer".
+    Never raises."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    try:
+        t = re.sub(r"\s+", " ", normalize(text)).strip()
+        return bool(_TIMER_ASK_RE.match(t))
     except Exception:
         return False
 
@@ -1180,6 +1303,8 @@ def match(text, *, now=None, history=(), owner_name="",
         if is_identity_question(text):
             reply = identity_reply(text, owner_name)
             return FastAnswer("owner-identity", reply) if reply else None
+        if is_self_identity_question(text):
+            return FastAnswer("self-identity", SELF_IDENTITY_REPLY)
         if recall_verb(text):
             return FastAnswer("last-utterance",
                               last_utterance_reply(text, history))
@@ -1190,6 +1315,10 @@ def match(text, *, now=None, history=(), owner_name="",
                               first_utterance_reply(
                                   text, session_turns, history,
                                   start_lost=session_start_lost is True))
+        # A trailed-off ask (2026-12-11): after both recall grammars, so
+        # "what did I just ask you" keeps its own answer.
+        if is_trailing_off(text):
+            return FastAnswer("trail-off", TRAIL_OFF_REPLY)
         if _short_overview_enabled():
             more = capability_followup_answer(text, history,
                                               _registered_actions())
@@ -1221,6 +1350,11 @@ def match(text, *, now=None, history=(), owner_name="",
             got = date_math.answer(text, now)
             if got is not None:
                 return FastAnswer(got.kind, got.reply)
+        # "set a timer for" with no duration (2026-12-11): ask, nothing
+        # else. The turn is recorded, so his "3 minutes" next reaches the
+        # model with the question in context.
+        if is_timer_ask_without_duration(text):
+            return FastAnswer("timer-ask-duration", TIMER_ASK_REPLY)
         # After the date grammars (a date question keeps its own answer);
         # needs no clock.
         calc = spoken_math.answer(text)

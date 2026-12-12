@@ -32,6 +32,13 @@ Actions registered:
                        ([ACTION: weather_briefing, tomorrow]) or, when the
                        model passed none, from the owner's own words for this
                        turn (core.owner_turn) — see _resolve_when.
+                       Since 2026-12-11 "now" adds today's high / low and
+                       rain chance (_today_line), and a jacket / umbrella
+                       question ("do I need a jacket", argument "jacket" or
+                       "umbrella tomorrow") gets a yes / no with the reason
+                       (_advice_line). Forecasts come from the US National
+                       Weather Service first (briefing_sources), Open-Meteo
+                       as the fallback.
   weather_forecast   — alias of weather_briefing.
 
 Scheduler:
@@ -50,6 +57,7 @@ Config knobs (read live from bobert_companion at call time):
   WEATHER_LOOKAHEAD_HOURS           int,  default 2     (alert window)
   WEATHER_SIGNIFICANT_TEMP_DROP_C   int,  default 5
   WEATHER_ALERT_COOLDOWN_HOURS      int,  default 4
+  WEATHER_JACKET_BELOW_F            int,  default 60    (jacket advice, °F)
 """
 from __future__ import annotations
 
@@ -175,9 +183,9 @@ def _enqueue_speech(message: str) -> None:
 
 # ─── location ────────────────────────────────────────────────────────────
 
-def _resolve_location() -> tuple | None:
-    """Defer to briefing_sources._resolve_location so we share the same
-    ipapi cache + config-pinned lat/lon plumbing the morning briefing uses."""
+def _briefing_sources():
+    """skills/briefing_sources.py (the shared location + NWS plumbing), or
+    None when it cannot be imported."""
     try:
         from . import briefing_sources  # type: ignore
     except Exception:
@@ -188,11 +196,66 @@ def _resolve_location() -> tuple | None:
         except Exception as e:
             print(f"  [weather] briefing_sources unavailable: {e}")
             return None
+    return briefing_sources
+
+
+def _resolve_location() -> tuple | None:
+    """Defer to briefing_sources._resolve_location so we share the same
+    home-location (HOME_LAT / HOME_LON) + ipapi cache plumbing the morning
+    briefing uses."""
+    bs = _briefing_sources()
+    if bs is None:
+        return None
     try:
-        return briefing_sources._resolve_location()
+        return bs._resolve_location()
     except Exception as e:
         print(f"  [weather] location resolution failed: {e}")
         return None
+
+
+# ─── US National Weather Service (via briefing_sources) ─────────────────
+# 2026-12-11: forecasts and the current reading come from NWS first (the
+# nearest observation station + the gridpoint forecast); Open-Meteo stays as
+# the fallback (outside the US, NWS down). Each wrapper is [] / {} / None on
+# any failure so the fallback runs.
+
+def _nws_hourly(loc) -> list:
+    bs = _briefing_sources()
+    if bs is None or loc is None:
+        return []
+    try:
+        return list(bs.nws_hourly(loc) or [])
+    except Exception as e:
+        print(f"  [weather] nws hourly failed: {e}")
+        return []
+
+
+def _nws_daily(loc) -> dict:
+    bs = _briefing_sources()
+    if bs is None or loc is None:
+        return {}
+    try:
+        return dict(bs.nws_daily(loc) or {})
+    except Exception as e:
+        print(f"  [weather] nws daily failed: {e}")
+        return {}
+
+
+def _observed_now() -> dict | None:
+    """The same current reading the morning briefing and the HUD show
+    (briefing_sources.get_weather_data: NWS station, Open-Meteo, wttr). A
+    last-known cached value is not "now", so it is ignored here."""
+    bs = _briefing_sources()
+    if bs is None:
+        return None
+    try:
+        data = bs.get_weather_data()
+    except Exception as e:
+        print(f"  [weather] current reading failed: {e}")
+        return None
+    if not data or data.get("source") == "cache" or data.get("temp_c") is None:
+        return None
+    return data
 
 
 # ─── Open-Meteo hourly fetch ─────────────────────────────────────────────
@@ -200,10 +263,13 @@ def _resolve_location() -> tuple | None:
 def _fetch_hourly_forecast() -> list:
     """Return a list of hourly dicts {ts, hour_local, temp_c, precip_prob,
     precip_mm, weather_code, desc, category} for roughly the next 48 hours,
-    or [] on any error."""
+    or [] on any error. NWS first, Open-Meteo when NWS has nothing."""
     loc = _resolve_location()
     if loc is None:
         return []
+    nws = _nws_hourly(loc)
+    if nws:
+        return nws
     lat, lon = loc
     qs = urllib.parse.urlencode({
         "latitude":  f"{lat:.4f}",
@@ -487,9 +553,23 @@ def _watch_loop() -> None:
 
 def _current_conditions_line() -> str:
     """Current temperature (Fahrenheit, sir's preference) plus the sky
-    description from the nearest hourly sample. Returns '' on any failure so
-    the caller can fall back. This is what makes "what's the weather" answer
+    description: the observed reading (NWS nearest station first, the same one
+    the HUD shows), else the nearest hourly sample. Returns '' on any failure
+    so the caller can fall back. This is what makes "what's the weather" answer
     with the ACTUAL conditions instead of only flagging upcoming changes."""
+    obs = _observed_now()
+    if obs:
+        try:
+            temp_c = float(obs["temp_c"])
+            temp_f = obs.get("temp_f")
+            if not isinstance(temp_f, int) or isinstance(temp_f, bool):
+                temp_f = round(temp_c * 9 / 5 + 32)
+            desc = (obs.get("desc") or "").strip().lower()
+            if desc:
+                return f"Currently {temp_f} degrees and {desc}, sir."
+            return f"Currently {temp_f} degrees, sir."
+        except (KeyError, TypeError, ValueError):
+            pass
     hourly = _fetch_hourly_forecast()
     if not hourly:
         return ""
@@ -578,10 +658,23 @@ def _resolve_when(text: str, today: date):
 
 def _fetch_daily_forecast(days: int = _DAILY_FORECAST_DAYS) -> dict:
     """{local date: {date, hi_c, lo_c, precip_prob, weather_code, desc,
-    category}} for the next `days` days, or {} on any error. Same provider,
+    category}} for the next `days` days, or {} on any error. NWS first (about
+    7 days), Open-Meteo when NWS has nothing."""
+    loc = _resolve_location()
+    if loc is None:
+        return {}
+    nws = _nws_daily(loc)
+    if nws:
+        return nws
+    return _fetch_open_meteo_daily(days, loc)
+
+
+def _fetch_open_meteo_daily(days: int = _DAILY_FORECAST_DAYS, loc=None) -> dict:
+    """Open-Meteo's daily forecast in the _fetch_daily_forecast shape. Same
     location plumbing and timeout as the hourly fetch; precip_prob is None when
     Open-Meteo has no probability for that day (never invented as 0)."""
-    loc = _resolve_location()
+    if loc is None:
+        loc = _resolve_location()
     if loc is None:
         return {}
     lat, lon = loc
@@ -646,14 +739,45 @@ def _precip_word(category: str) -> str:
     return "rain"
 
 
+# Below this rain chance the forecast's precipitation WORDS are not spoken.
+# Live 2026-12-11: "heavy drizzle ... with a 48% chance of rain" and "heavy
+# rain ... 48%". Open-Meteo's daily code is the single worst hour of the day,
+# so one wet hour labels the whole day "heavy rain" while the chance is under
+# even odds - spoken together they contradict each other. A phrasing
+# threshold, not a setting: the chance itself is always said.
+_PRECIP_WORDING_MIN_PROB = 60
+_PRECIP_CATEGORIES = ("rain", "snow", "thunderstorm")
+_PRECIP_TEXT_RE = re.compile(
+    r"rain|shower|drizzle|snow|sleet|flurr|thunder|storm|freezing|wintry|"
+    r"\bice\b|hail", re.IGNORECASE)
+
+
+def _sky_desc(desc, category, prob) -> str:
+    """The description to speak beside a `prob`% chance. Under
+    _PRECIP_WORDING_MIN_PROB a precipitation description is dropped; from an
+    NWS "Partly Sunny then Chance Rain" only the sky part is kept. A missing
+    chance contradicts nothing, so the description stays. Never raises."""
+    try:
+        desc = (desc or "").strip()
+        if (not desc or category not in _PRECIP_CATEGORIES or prob is None
+                or prob >= _PRECIP_WORDING_MIN_PROB):
+            return desc
+        parts = [p.strip() for p in re.split(r"\s+then\s+", desc, flags=re.I)]
+        keep = [p for p in parts if p and not _PRECIP_TEXT_RE.search(p)]
+        return keep[0] if keep else ""
+    except Exception:
+        return ""
+
+
 def _day_phrase(day: dict | None) -> str:
     """'partly cloudy, a high of 72 and a low of 55, with a 40% chance of rain'
     — only the parts the forecast actually carries. '' when it carries none."""
     if not day:
         return ""
     bits = []
-    if day.get("desc"):
-        bits.append(day["desc"])
+    desc = _sky_desc(day.get("desc"), day.get("category"), day.get("precip_prob"))
+    if desc:
+        bits.append(desc)
     hi, lo = day.get("hi_c"), day.get("lo_c")
     if hi is not None and lo is not None:
         bits.append(f"a high of {_f(hi)} and a low of {_f(lo)}")
@@ -669,11 +793,24 @@ def _day_phrase(day: dict | None) -> str:
     return ", ".join(bits)
 
 
+def _daily_for(dates: list) -> dict:
+    """The daily forecast covering `dates`: NWS first; a date NWS does not
+    reach (it gives about 7 days) is filled from Open-Meteo."""
+    loc = _resolve_location()
+    if loc is None:
+        return {}
+    forecast = _nws_daily(loc)
+    if not forecast or any(d not in forecast for d in dates):
+        forecast = {**_fetch_open_meteo_daily(_DAILY_FORECAST_DAYS, loc),
+                    **forecast}
+    return forecast
+
+
 def _days_line(label: str, dates: list) -> str:
     """The spoken forecast for one or more whole days. Honest when the forecast
     could not be fetched or does not reach that far — never falls back to
     today's conditions, which is the answer to a different question."""
-    forecast = _fetch_daily_forecast()
+    forecast = _daily_for(dates)
     parts = []
     for d in dates:
         phrase = _day_phrase(forecast.get(d))
@@ -696,6 +833,23 @@ def _tonight_line() -> str:
     """Tonight (18:00 → 06:00, or now → 06:00 in the small hours) from the
     hourly forecast: the most significant conditions, the overnight low, and
     the highest precipitation chance."""
+    window = _tonight_window(_fetch_hourly_forecast())
+    if not window:
+        return "I couldn't reach tonight's forecast, sir."
+    worst = max(window, key=lambda h: (_SEVERITY.get(h.get("category"), -1),
+                                       h.get("precip_prob") or 0))
+    prob = max((h.get("precip_prob") or 0) for h in window)
+    desc = _sky_desc(worst.get("desc"), worst.get("category"), prob)
+    bits = [desc] if desc else []
+    temps = [h["temp_c"] for h in window if h.get("temp_c") is not None]
+    if temps:
+        bits.append(f"down to a low of {_f(min(temps))}")
+    bits.append(f"with a {prob}% chance of {_precip_word(worst.get('category', ''))}")
+    return f"Tonight, sir: {', '.join(bits)}."
+
+
+def _tonight_window(hourly: list) -> list:
+    """The hours of tonight: 18:00 → 06:00, or now → 06:00 in the small hours."""
     now = datetime.now()
     top = now.replace(minute=0, second=0, microsecond=0)
     if now.hour >= 6:
@@ -705,18 +859,47 @@ def _tonight_line() -> str:
     else:
         start = top
         end = now.replace(hour=6, minute=0, second=0, microsecond=0)
-    window = [h for h in _fetch_hourly_forecast() if start <= h["dt"] < end]
-    if not window:
-        return "I couldn't reach tonight's forecast, sir."
-    worst = max(window, key=lambda h: (_SEVERITY.get(h.get("category"), -1),
-                                       h.get("precip_prob") or 0))
-    bits = [worst["desc"]] if worst.get("desc") else []
-    temps = [h["temp_c"] for h in window if h.get("temp_c") is not None]
-    if temps:
-        bits.append(f"down to a low of {_f(min(temps))}")
-    prob = max((h.get("precip_prob") or 0) for h in window)
-    bits.append(f"with a {prob}% chance of {_precip_word(worst.get('category', ''))}")
-    return f"Tonight, sir: {', '.join(bits)}."
+    return [h for h in hourly if start <= h["dt"] < end]
+
+
+def _today_line() -> str:
+    """The rest of today in one sentence: "Today's high is 58 and the low 41,
+    with a 20% chance of rain." Live 2026-12-11: "what's the weather today"
+    gave only the current temperature and sky. After dark, when the forecast
+    has only tonight left (NWS), "Tonight's low is 41, ...". The chance comes
+    from the remaining hours when the day carries none. Parts the forecast
+    lacks are left out; '' when it has nothing for today. Never raises."""
+    try:
+        now = datetime.now()
+        day = (_fetch_daily_forecast() or {}).get(now.date()) or {}
+        hi, lo = day.get("hi_c"), day.get("lo_c")
+        prob = day.get("precip_prob")
+        category = day.get("category", "")
+        if prob is None:
+            top = now.replace(minute=0, second=0, microsecond=0)
+            rest = [h for h in _fetch_hourly_forecast()
+                    if h["dt"].date() == now.date() and h["dt"] >= top]
+            if rest:
+                peak = max(rest, key=lambda h: h.get("precip_prob") or 0)
+                prob = peak.get("precip_prob") or 0
+                category = peak.get("category", "")
+        if hi is not None and lo is not None:
+            head = f"Today's high is {_f(hi)} and the low {_f(lo)}"
+        elif hi is not None:
+            head = f"Today's high is {_f(hi)}"
+        elif lo is not None:
+            head = (f"Tonight's low is {_f(lo)}" if day.get("night_only")
+                    else f"Today's low is {_f(lo)}")
+        elif prob is not None:
+            return f"Today has a {prob}% chance of {_precip_word(category)}."
+        else:
+            return ""
+        if prob is None:
+            return f"{head}."
+        return f"{head}, with a {prob}% chance of {_precip_word(category)}."
+    except Exception as e:
+        print(f"  [weather] today line failed: {e}")
+        return ""
 
 
 _SIR_WORD_RE = re.compile(r"\bsir\b", re.IGNORECASE)
@@ -748,11 +931,13 @@ def _current_briefing() -> str:
     """What 'what's the weather' has always answered: the ACTUAL current
     conditions (temp + sky), then any notable upcoming change. Before
     2026-06-04 this only reported a change and said "unremarkable" when calm —
-    never the real temp."""
+    never the real temp. Since 2026-12-11 today's high / low and rain chance
+    (_today_line) follow the current reading."""
     current = _current_conditions_line()
+    today = _drop_repeat_sir(current, _today_line())
     alert = get_umbrella_alert("today") or get_two_hour_alert()
-    alert = _drop_repeat_sir(current, alert)
-    parts = [p for p in (current, alert) if p]
+    alert = _drop_repeat_sir(" ".join(p for p in (current, today) if p), alert)
+    parts = [p for p in (current, today, alert) if p]
     if parts:
         return " ".join(parts)
     return "Forecast looks unremarkable for the rest of the day, sir."
@@ -768,12 +953,225 @@ def _when_for_this_turn(arg: str):
             or ("now", None))
 
 
+# ─── "do I need a jacket" / "should I bring an umbrella" ────────────────
+# Live 2026-12-11: "do i need a jacket" (four times) got only "Currently 53
+# degrees and clear, sir." - nothing compared the forecast with a jacket or
+# umbrella rule, so he never heard a yes or a no. These answer one, with the
+# reason, from the forecast for the window asked about (the next 12 hours,
+# tonight, or a named day).
+
+_ADVICE_UMBRELLA_RE = re.compile(
+    r"\b(?:umbrella|brolly|raincoat|rain\s*(?:jacket|coat|gear|boots))\b", re.I)
+_ADVICE_JACKET_RE = re.compile(
+    r"\b(?:jacket|coat|hoodie|sweater|sweatshirt|layers?|bundle up)\b", re.I)
+_ADVICE_RAIN_NEED_RE = re.compile(
+    r"\b(?:need|bring|take|grab|pack)\b.*\brain\b", re.I)
+# "is it gonna rain later": a rain yes/no for the next hours. Only used when
+# no day is named - a named day's forecast already carries its rain chance.
+# The PRESENT tense ("is it raining (outside / right now)") is not a forecast
+# question: it keeps the current-conditions answer, the observed sky (review
+# 2026-12-11 - the 12-hour chance said "No" while it rained). "Is it raining
+# later / tonight" is still the forecast.
+_ADVICE_RAIN_QUESTION_RE = re.compile(
+    r"\b(?:going to|gonna|will it|does it look like it(?:'s| is)? going to)"
+    r"\s+(?:be\s+)?rain(?:ing)?\b"
+    r"|\bis it\s+(?:going\s+to\s+be\s+)?rain(?:ing)?\s+"
+    r"(?:later|tonight|this (?:afternoon|evening)|in a bit|soon)\b", re.I)
+_ADVICE_WINDOW_HOURS = 12
+_DEFAULT_JACKET_BELOW_F = 60
+
+
+def _advice_kind(text: str):
+    """'umbrella' / 'jacket' for an advice question, 'rain' for a plain "is it
+    going to rain" one, None otherwise. Pure; never raises. Only the weather
+    action calls it, so "jacket" in a non-weather sentence never reaches it."""
+    try:
+        t = " ".join((text or "").split())
+        if not t:
+            return None
+        if _ADVICE_UMBRELLA_RE.search(t) or _ADVICE_RAIN_NEED_RE.search(t):
+            return "umbrella"
+        if _ADVICE_JACKET_RE.search(t):
+            return "jacket"
+        if _ADVICE_RAIN_QUESTION_RE.search(t):
+            return "rain"
+    except Exception:
+        pass
+    return None
+
+
+def _advice_for_this_turn(arg: str):
+    """The advice kind from the argument first, then the owner's own words for
+    this turn (the same order as _when_for_this_turn)."""
+    return _advice_kind(arg) or _advice_kind(current_owner_utterance())
+
+
+def _jacket_below_f() -> int:
+    try:
+        return int(_config("WEATHER_JACKET_BELOW_F", _DEFAULT_JACKET_BELOW_F))
+    except (TypeError, ValueError):
+        return _DEFAULT_JACKET_BELOW_F
+
+
+def _when_word(dt: datetime) -> str:
+    """'tonight' for an evening / overnight hour, else 'by 3 PM'."""
+    if dt.hour >= 18 or dt.hour < 6:
+        return "tonight"
+    return f"by {_format_hour(dt.hour)}"
+
+
+def _advice_hours(when_kind: str) -> list:
+    """The hourly samples for the window asked about ('now': the next 12 hours;
+    'tonight': tonight). Only hours that carry a temperature or a chance."""
+    hourly = _fetch_hourly_forecast()
+    if not hourly:
+        return []
+    if when_kind == "tonight":
+        return _tonight_window(hourly)
+    now = datetime.now()
+    start = now.replace(minute=0, second=0, microsecond=0)
+    end = start + timedelta(hours=_ADVICE_WINDOW_HOURS)
+    return [h for h in hourly if start <= h["dt"] < end]
+
+
+def _rain_bit(prob, category, *, only=False, peak_dt=None, label="") -> str:
+    """'a 70% chance of rain around 3 PM' / 'only a 10% chance of rain
+    tomorrow'. '' when there is no chance to quote."""
+    if prob is None:
+        return ""
+    s = f"{'only ' if only else ''}a {prob}% chance of {_precip_word(category)}"
+    if peak_dt is not None and prob > 0 and not only:
+        s += f" around {_format_hour(peak_dt.hour)}"
+    if label:
+        s += f" {label}"
+    return s
+
+
+def _advice_line(kind: str, when_kind: str, detail) -> str:
+    """Yes / No, sir, with the reason, for a jacket or umbrella question.
+
+    Jacket = yes when the window dips below WEATHER_JACKET_BELOW_F (°F) or its
+    rain chance reaches WEATHER_UMBRELLA_PROB_THRESHOLD (a rain jacket).
+    Umbrella = yes when the rain chance reaches that threshold. Temperatures
+    in °F. With no forecast it says so and never guesses."""
+    no_data = "I couldn't reach the forecast, sir."
+    threshold = _read_config()["umbrella_prob"]
+    if kind == "rain":
+        kind = "umbrella"
+    label = ""
+    lo_f = hi_f = cur_f = None
+    lo_dt = peak_dt = None
+    prob = None
+    category = "rain"
+
+    if when_kind == "days":
+        label, dates = detail
+        on_label = (label if label in ("tomorrow", "this weekend")
+                    else f"on {label}")
+        forecast = _daily_for(dates)
+        days = [forecast.get(d) for d in dates]
+        if not days or any(not d for d in days):
+            return f"I couldn't reach the forecast for {label}, sir."
+        his = [_f(d["hi_c"]) for d in days if d.get("hi_c") is not None]
+        los = [_f(d["lo_c"]) for d in days if d.get("lo_c") is not None]
+        hi_f = max(his) if his else None
+        lo_f = min(los) if los else None
+        probs = [(d.get("precip_prob"), d.get("category", "")) for d in days
+                 if d.get("precip_prob") is not None]
+        if probs:
+            prob, category = max(probs, key=lambda pc: pc[0])
+    else:
+        hours = _advice_hours(when_kind)
+        temps = [h for h in hours if h.get("temp_c") is not None]
+        if temps:
+            low_h = min(temps, key=lambda h: h["temp_c"])
+            lo_f, lo_dt = _f(low_h["temp_c"]), low_h["dt"]
+            hi_f = _f(max(h["temp_c"] for h in temps))
+            if when_kind == "now":
+                cur_f = _f(temps[0]["temp_c"])
+        if hours:
+            peak = max(hours, key=lambda h: h.get("precip_prob") or 0)
+            prob = peak.get("precip_prob") or 0
+            category = peak.get("category") or "rain"
+            peak_dt = peak["dt"]
+        if when_kind == "now":
+            obs = _observed_now()
+            if obs and obs.get("temp_c") is not None:
+                try:
+                    cur_f = _f(float(obs["temp_c"]))
+                except (TypeError, ValueError):
+                    pass
+            if not hours:
+                # No hourly outlook: today's daily entry still answers.
+                day = (_fetch_daily_forecast() or {}).get(datetime.now().date())
+                if day:
+                    if day.get("hi_c") is not None:
+                        hi_f = _f(day["hi_c"])
+                    if day.get("lo_c") is not None:
+                        lo_f = _f(day["lo_c"])
+                    prob = day.get("precip_prob")
+                    category = day.get("category") or "rain"
+        label = on_label = "tonight" if when_kind == "tonight" else ""
+
+    wet = prob is not None and prob >= threshold
+
+    if kind == "umbrella":
+        if prob is None:
+            return no_data if lo_f is None and hi_f is None else (
+                f"The forecast gives no rain chance{(' ' + on_label) if on_label else ''}, sir.")
+        if wet:
+            return f"Yes, sir — {_rain_bit(prob, category, peak_dt=peak_dt, label=on_label)}."
+        span = on_label or f"over the next {_ADVICE_WINDOW_HOURS} hours"
+        return f"No, sir — {_rain_bit(prob, category, only=True, label=span)}."
+
+    # jacket
+    if lo_f is None and prob is None:
+        return no_data
+    cold = lo_f is not None and lo_f < _jacket_below_f()
+    rain = _rain_bit(prob, category, only=not wet, peak_dt=peak_dt if wet else None)
+    if when_kind == "days":
+        head = label          # "tomorrow", "this weekend", "Friday"
+        if hi_f is not None and lo_f is not None:
+            temps = f"{head} has a high of {hi_f} and a low of {lo_f}"
+        elif lo_f is not None:
+            temps = f"{head} gets down to {lo_f}"
+        elif hi_f is not None:
+            temps = f"{head} has a high of {hi_f}"
+        else:
+            temps = ""
+    elif cold:
+        if cur_f is not None and lo_f < cur_f:
+            temps = f"it's {cur_f} now and drops to about {lo_f} {_when_word(lo_dt)}"
+        elif cur_f is not None:
+            temps = f"it's {cur_f} now"
+        else:
+            temps = f"it gets down to about {lo_f} {_when_word(lo_dt)}"
+    elif lo_f is not None and hi_f is not None and lo_f != hi_f:
+        temps = f"it stays between {lo_f} and {hi_f}"
+    elif lo_f is not None:
+        temps = f"it stays around {lo_f}"
+    else:
+        temps = ""
+    if wet and not cold:
+        reason = f"{temps}, but there's {rain}" if temps else f"there's {rain}"
+    else:
+        reason = ", with ".join(p for p in (temps, rain) if p)
+    word = "Yes" if (cold or wet) else "No"
+    return f"{word}, sir — {reason}."
+
+
 # ─── action registration ─────────────────────────────────────────────────
 
 def register(actions):
     def weather_briefing(arg: str = "") -> str:
         try:
             kind, detail = _when_for_this_turn(arg)
+            advice = _advice_for_this_turn(arg)
+            # A plain "is it going to rain" on a named day keeps that day's
+            # forecast (it already carries the chance); jacket / umbrella
+            # questions are answered yes / no for any window.
+            if advice and not (advice == "rain" and kind != "now"):
+                return _advice_line(advice, kind, detail)
             if kind == "tonight":
                 return _tonight_line()
             if kind == "days":

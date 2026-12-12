@@ -44,6 +44,9 @@ from core.tone_detector import (is_repeat_request, is_restatement,
 # call time, the same switches the tone detector reads).
 from core.tone_detector import (is_quote_request, quoted_words_ignored,
                                 swear_alone_stressed)
+# TONE_WEAK_CUE_MAX_WORDS (2026-12-11): one weak word ('again', a lone
+# 'wait' / 'stop') is not a mood on its own.
+from core.tone_detector import weak_cue_counts, weak_cue_max_words
 # NIGHT_QUIET_ENABLED (read at call time) gates the time-only 'tired' read.
 from core.night_quiet import night_quiet_enabled
 
@@ -66,17 +69,26 @@ _STRESS_INTENSIFIERS: tuple[str, ...] = (
     "stop", "wait", "no no no", "ugh", "argh",
 )
 
+# The intensifiers that are weak alone (TONE_WEAK_CUE_MAX_WORDS): "no wait, I
+# meant five" is a correction, not stress. See classify_emotion.
+_WEAK_STRESS_INTENSIFIERS: tuple[str, ...] = ("stop", "wait")
+
 # Combined view used everywhere we previously matched _STRESS_WORDS.
 _STRESS_WORDS: tuple[str, ...] = _SWEAR_WORDS + _STRESS_INTENSIFIERS
 
 # Frustration markers: phrases that indicate the user is repeating themselves
 # or pushing back on a prior failure.
 _FRUSTRATION_PHRASES: tuple[str, ...] = (
-    "i said", "i told you", "again", "you keep", "you're not",
+    "i said", "i told you", "you keep", "you're not",
     "you are not listening", "not listening", "just do", "for the last time",
     "we already", "i already", "you missed", "you didn't", "you did not",
     "that's not what", "that is not what", "wrong", "incorrect",
 )
+# A bare 'again' (TONE_WEAK_CUE_MAX_WORDS, 2026-12-11): frustration only on a
+# short line or next to another cue (core.tone_detector.weak_cue_counts, the
+# same rule the tone detector applies). Live 12-11 13:57:05 "[emotion]
+# frustrated (phrase=again)" on a calm 30-word line.
+_WEAK_FRUSTRATION_PHRASES: tuple[str, ...] = ("again",)
 
 # Frustration markers that only count IN CONTEXT. 'still' used to sit in the
 # list above, so "I'm still having USB issues" -- the owner reporting a
@@ -267,6 +279,12 @@ def _has_any_phrase(text: str, phrases) -> Optional[str]:
     return None
 
 
+def _count_hits(text: str, phrases) -> int:
+    """How many word-boundary matches of any of ``phrases`` the text has."""
+    return sum(len(re.findall(r"\b" + re.escape(p) + r"\b", text))
+               for p in phrases)
+
+
 def _in_late_night_band(hour: int) -> bool:
     """22:00–04:59 local, wrap-around."""
     return hour >= _LATE_NIGHT_START_HOUR or hour < _LATE_NIGHT_END_HOUR
@@ -344,6 +362,16 @@ def classify_emotion(
     swear_phrase  = _has_any_phrase(clean, _SWEAR_WORDS)
     stress_phrase = _has_any_phrase(clean, _STRESS_WORDS)
     clipped = (n_words <= 3) and (_has_any_phrase(clean, _CLIPPED_IMPERATIVES) is not None)
+    # A bare 'again' (TONE_WEAK_CUE_MAX_WORDS): frustration only on a short
+    # line or next to another cue - the tone detector's rule, shared.
+    if not frust_phrase:
+        weak = _has_any_phrase(clean, _WEAK_FRUSTRATION_PHRASES)
+        if weak and weak_cue_counts(
+                clean, excl_count,
+                extra_cue=(clipped or loud_spike or fast_rate
+                           or prev_turn_failed
+                           or is_restatement(clean, prev_user_text))):
+            frust_phrase = weak
     # "Say that again" / "sorry, I missed that" (v2.0.148): he didn't hear.
     # The words of a repeat request carry no emotion (its "again" is not the
     # frustration marker, its "wait" not stress, "!!" not excitement); only
@@ -401,6 +429,15 @@ def classify_emotion(
             and not loud_spike and not fast_rate
             and _has_any_phrase(clean, _STRESS_INTENSIFIERS) is None
             and not swear_alone_stressed()):
+        stress_gate = None
+    # A lone 'wait' / 'stop' (TONE_WEAK_CUE_MAX_WORDS, 2026-12-11; live 12-11
+    # 13:33:45 "no wait i meant 5 minutes" logged stressed on 'wait'): stress
+    # only with a '!', a clipped command, a loud or fast voice, or a second
+    # intensifier or swear. "Stop it now!" and "Wait wait wait STOP!" still are.
+    if (stress_gate in _WEAK_STRESS_INTENSIFIERS and not swear_phrase
+            and excl_count == 0 and not clipped and not loud_spike
+            and not fast_rate and weak_cue_max_words() > 0
+            and _count_hits(clean, _STRESS_INTENSIFIERS) <= 1):
         stress_gate = None
     if stress_gate or (excl_count >= 2 and not exc_phrase) or (clipped and excl_count >= 1):
         return _build(

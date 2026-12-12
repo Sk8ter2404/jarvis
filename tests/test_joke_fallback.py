@@ -129,6 +129,67 @@ class ApplyTests(unittest.TestCase):
     def test_never_raises(self):
         self.assertIsNone(jf.apply(None, None))
         self.assertIsNone(jf.apply(123, object()))
+        self.assertIsNone(jf.apply(None, None, prev_user_text=object()))
+
+
+# Live 2026-12-11 13:47:58.
+LIVE_DODGE = ("There are no jokes about computers that I'd recommend, as they "
+              "tend to be a bit too hardware-oriented.")
+LIVE_FOLLOWUP = "ok one more but make it about computers"
+
+
+class JokeFollowupTests(unittest.TestCase):
+    """2026-12-11: a follow-on in a joke thread counts as a joke request,
+    and "there are no jokes about X that I'd recommend" is a refusal."""
+
+    def setUp(self):
+        p = mock.patch.object(jf, "_last", [None])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_followups_after_a_joke_request(self):
+        for text in (LIVE_FOLLOWUP, "thats terrible tell me a better one",
+                     "another one please", "one more", "again",
+                     "make it about cats", "ok now one about dogs"):
+            with self.subTest(text=text):
+                self.assertTrue(jf.is_joke_followup(text, "tell me a joke"))
+
+    def test_not_followups(self):
+        self.assertFalse(jf.is_joke_followup("ok one more",
+                                             "what's the weather"))
+        self.assertFalse(jf.is_joke_followup("tell me another one", ""))
+        self.assertFalse(jf.is_joke_followup(
+            "turn the volume up one more notch", "tell me a joke"))
+        self.assertFalse(jf.is_joke_followup(None, None))
+        # The standing pin: alone it is still no request.
+        self.assertFalse(jf.is_joke_request("tell me another one"))
+
+    def test_live_dodge_is_a_refusal(self):
+        self.assertTrue(jf.looks_like_refusal(LIVE_DODGE))
+        self.assertFalse(jf.has_joke_content(LIVE_DODGE))
+        self.assertTrue(jf.looks_like_refusal(
+            "I'm afraid there are no good jokes about taxes, sir."))
+        # The paper pun keeps its "about" exception.
+        pun = ("I'm afraid I don't have any jokes about paper, sir. "
+               "They're tearable.")
+        self.assertIsNone(jf.apply(pun, "tell me a joke about paper"))
+
+    def test_apply_with_the_previous_line(self):
+        out = jf.apply(LIVE_DODGE, LIVE_FOLLOWUP,
+                       prev_user_text="tell me a joke",
+                       rng=random.Random(0))
+        self.assertIn(out, jf.FALLBACK_JOKES)
+        self.assertIsNone(jf.apply(LIVE_DODGE, LIVE_FOLLOWUP,
+                                   rng=random.Random(0)))
+
+    def test_computer_ask_picks_a_computer_joke(self):
+        for seed in range(6):
+            with self.subTest(seed=seed):
+                out = jf.apply(LIVE_DODGE, LIVE_FOLLOWUP,
+                               prev_user_text="tell me a joke",
+                               rng=random.Random(seed))
+                self.assertRegex(out.lower(),
+                                 r"computer|programmer|udp|binary")
 
 
 if __name__ == "__main__":

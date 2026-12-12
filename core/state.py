@@ -73,6 +73,13 @@ _shutdown_prompt_pending: dict = {"armed": False, "expires_at": 0.0}
 # itself is the source of the audio bleeding into the mic.
 _jarvis_played_music_at: list[float] = [0.0]
 
+# 2026-12-11: (title, epoch seconds) of the YouTube / YouTube Music videos
+# JARVIS himself started (newest last, at most 5; core.media_now_playing.
+# note_started_media). next_song / previous_song count a browser session with
+# one of these titles as MUSIC (live 14:06: "next song" refused the AC/DC
+# video he had just played with "doesn't look like music").
+_jarvis_started_media_titles: list = []
+
 # Rolling counter of music-marker transcriptions (Whisper output like
 # '[Music]') that weren't attributable to JARVIS-initiated playback.
 # Reset whenever a music-marker hasn't been seen in MUSIC_HITS_WINDOW
@@ -171,6 +178,7 @@ __all__ = [
     "_standby_mode",
     "_shutdown_prompt_pending",
     "_jarvis_played_music_at",
+    "_jarvis_started_media_titles",
     "_ambient_music_hits",
     "_ambient_music_last_hit",
     "_overnight_run_now",

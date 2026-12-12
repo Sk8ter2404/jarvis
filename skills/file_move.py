@@ -63,8 +63,10 @@ PROMPT_EXAMPLES = (
     "                   documents', 'take the invoice from downloads to the\n"
     "                   desktop'. -> [ACTION: move_file, resume to documents]\n"
     "                   Never use run_shell to move a file.\n"
-    "  undo_last_move - put the last moved file back. Fire on 'undo that\n"
-    "                   move', 'put it back'. -> [ACTION: undo_last_move]\n"
+    "  undo_last_move - put the last moved FILE back. Fire on 'undo that\n"
+    "                   move', 'put the file back', 'move it back' - ONLY\n"
+    "                   about a FILE you just moved; never for the volume,\n"
+    "                   music or a setting. -> [ACTION: undo_last_move]\n"
 )
 
 NEXTCLOUD_ROOT = r"D:\Nextcloud"

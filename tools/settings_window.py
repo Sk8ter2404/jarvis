@@ -1577,6 +1577,19 @@ SCHEMA: dict[str, dict] = {
                 "Wake-word and command replies always work. This only makes "
                 "the feature available — focus mode always starts OFF.",
     },
+    "PROACTIVE_STATUS_IDLE_S": {
+        "tab": "voice",
+        "label": "Quiet for status rundowns (seconds since you last spoke)",
+        "type": "float", "default": 1200.0, "max": 7200,
+        "help": "Unprompted status lines (PC load / memory / network "
+                "rundowns, routine server notices) are only spoken once you "
+                "have not talked to JARVIS for this long, and never while he "
+                "thinks you sound stressed; otherwise they are skipped "
+                "(\"what did I miss\" still lists them). Asking for a status "
+                "always answers. Server offline / battery / disk-error "
+                "alerts are never held. 0 = speak them right away. Applies "
+                "on the next start.",
+    },
     # Until 2026-09-30 THIS row was labelled "Air control auto-start (Kinect
     # hand-mouse)" — but AIR_CONTROL_ENABLED is the other, dormant engine
     # (core/air_control.py); the live hand-mouse is KINECT_AIR_MOUSE_ENABLED
@@ -2209,6 +2222,13 @@ SCHEMA: dict[str, dict] = {
                 "player fullscreen ('f' on YouTube / Netflix / Disney+ / "
                 "Prime / Hulu / Max). Off = playback starts windowed.",
     },
+    "VOLUME_NUDGE_PCT": {
+        "tab": "integrations", "label": "Volume up / down step (%)",
+        "type": "int", "default": 2, "min": 1, "max": 50,
+        "help": "How many percent 'turn it up / down a little' moves the PC "
+                "volume. Down then up always lands back where it started. "
+                "2 = one Windows volume-key step.",
+    },
     # ── OWNER NOTES — persisted, but READ BY NOTHING ────────────────────
     # This row is a notepad, not configuration.
     # core/config.py guarantees it stays that way: _apply_user_settings skips
@@ -2476,7 +2496,8 @@ TAB_SECTIONS: dict[str, list[tuple[str, list[str]]]] = {
             "VOICE_MODE", "WAKE_WORD_AUTOSTART", "START_IN_STANDBY",
             "REQUIRE_WAKE_MODE", "FOLLOWUP_WINDOW_S",
             "AMBIENT_MUSIC_REFUSE_WAKE", "STANDBY_LOOP_ENABLED",
-            "BARGE_IN_ENABLED", "FOCUS_MODE_ENABLED"]),
+            "BARGE_IN_ENABLED", "FOCUS_MODE_ENABLED",
+            "PROACTIVE_STATUS_IDLE_S"]),
         ("Device dialogues", ["SKILL_ROUTES_ENABLED", "DIALOGUE_ENABLED",
                               "DIALOGUE_MAX_S", "DIALOGUE_STOP_LISTEN",
                               "DIALOGUE_BEAT_S", "DIALOGUE_LOST_HOLD_S"]),
@@ -2603,7 +2624,7 @@ TAB_SECTIONS: dict[str, list[tuple[str, list[str]]]] = {
         ("Reminders", ["HOURS_REMINDER_ENABLED", "HOURS_REMINDER_ANCHOR",
                        "HOURS_REMINDER_TIME"]),
         ("Orders", ["AMAZON_TRACKING_ENABLED"]),
-        ("Media", ["STREAMING_AUTO_FULLSCREEN"]),
+        ("Media", ["STREAMING_AUTO_FULLSCREEN", "VOLUME_NUDGE_PCT"]),
         ("Notes (not read by JARVIS)", ["HUE_BRIDGE_IP_HINT"]),
     ],
     "advanced": [

@@ -487,6 +487,9 @@ from core import action_aliases as _action_aliases  # noqa: E402
 # Action-fit guard (v3 W11): a real, allowed action that misfits the owner's
 # words (ACTION_FIT_MODE; see _action_fit_refusal and _runner).
 from core import action_fit as _action_fit  # noqa: E402
+# A bare "stop" and "put it back", recognised with no brain call (2026-12-11;
+# _bare_stop_shortcut, maybe_undo_last_change, _file_undo_fit_refusal).
+from core import stop_undo as _stop_undo  # noqa: E402
 from core import loop_guard as _loop_guard  # noqa: E402
 # "Wait, what? Did it send that?" - the actions of the last minute go into
 # that turn's prompt (RECALL_ACTION_GROUNDING; see _recall_action_note).
@@ -961,12 +964,13 @@ DAILY_BRIEFING_MINUTE        = 0
 DAILY_BRIEFING_WAIT_MINUTES  = 30    # how long to wait for user presence
 
 # Briefing fallback sources — skills/briefing_sources.py runs a fallback chain
-# (wttr → Open-Meteo → cached) for weather and (Outlook COM → Microsoft Graph
-# → Google Calendar ICS) for events so a single dead service can't silently
-# degrade the briefings. Leave the next two None to auto-geolocate by IP via
-# ipapi.co (cached for 30 days); pin them to skip the network lookup entirely.
-OPEN_METEO_LAT = None    # e.g. 40.7128
-OPEN_METEO_LON = None    # e.g. -74.0060
+# (NWS → Open-Meteo → wttr → cached) for weather and (Outlook COM → Microsoft
+# Graph → Google Calendar ICS) for events so a single dead service can't
+# silently degrade the briefings. The weather home location (HOME_LAT /
+# HOME_LON, legacy OPEN_METEO_LAT / OPEN_METEO_LON) lives only in
+# core/config.py. It used to be pinned None again HERE, after
+# `from core.config import *`, so no user_settings.json value could ever set
+# it (a stale duplicate, removed 2026-12-11).
 # Optional public "secret address" ICS URL from Google Calendar settings.
 # Leave blank to skip the Google Calendar layer.
 GOOGLE_CALENDAR_ICS_URL = ""
@@ -1354,7 +1358,7 @@ SHUTDOWN_PROMPT_TIMEOUT_S = 30.0
 # 'music' transcriptions toward an ambient-music standby trigger.
 MUSIC_ACTION_NAMES = {
     "play_music", "resume_music", "next_song", "previous_song",
-    "apple_music", "spotify", "youtube_play",
+    "apple_music", "spotify", "youtube_play", "youtube_music",
     "youtube_search_direct", "youtube_direct", "yt_direct",
     "netflix", "prime_video", "disney_plus", "hulu", "max",
     "play_streaming", "youtube",
@@ -4414,7 +4418,8 @@ def _run_draft_gated(name: str, arg: str, fn):
     return fn(arg)
 
 
-def record_action_history(action_name: str, arg: str, result: str) -> None:
+def record_action_history(action_name: str, arg: str, result: str,
+                          undo: bool = False) -> None:
     """Append an executed action to the bounded replay deque.
 
     Called from parse_and_run_actions after a non-confirmation action runs
@@ -4426,6 +4431,10 @@ def record_action_history(action_name: str, arg: str, result: str) -> None:
     when the read-back gate HELD the draft ("Holding the draft, sir"), and
     'do that again' would then fire the sender with no read-back at all -
     sending the very draft the owner had just declined.
+
+    ``undo`` (2026-12-11): the entry is JARVIS putting back his last change
+    (maybe_undo_last_change); a second "put it back" then says it is already
+    back instead of flipping it again.
     """
     if _is_draft_send(action_name):
         return
@@ -4436,14 +4445,17 @@ def record_action_history(action_name: str, arg: str, result: str) -> None:
         _media_recall.record(action_name, arg)
     except Exception:
         pass
+    entry = {
+        "action": action_name,
+        "arg": arg,
+        "result": result if isinstance(result, str) else str(result),
+        "at": time.time(),
+        "turn": _last_line_turn[0],
+    }
+    if undo:
+        entry["undo"] = True
     with _action_history_lock:
-        _action_history.append({
-            "action": action_name,
-            "arg": arg,
-            "result": result if isinstance(result, str) else str(result),
-            "at": time.time(),
-            "turn": _last_line_turn[0],
-        })
+        _action_history.append(entry)
 
 
 def _recall_action_note(user_text: str) -> str:
@@ -4557,7 +4569,8 @@ def detect_startup_pattern() -> str:
         return ""
 
     STREAMING = {"netflix", "prime_video", "disney_plus", "hulu", "max",
-                 "apple_music", "spotify", "youtube_play", "play_streaming",
+                 "apple_music", "spotify", "youtube_play", "youtube_music",
+                 "play_streaming",
                  "play_music"}
     BUILDING  = {"upgrade", "queue_task", "see_screen", "create_skill",
                  "start_overnight_upgrade"}
@@ -7088,6 +7101,65 @@ def _hud_camera_preview_remove() -> None:
         pass
     finally:
         _hud_cam_preview_file_present[0] = False
+
+
+# ── HUD camera HEARTBEAT (2026-12-11) ───────────────────────────────────────
+# THE BUG: the HUD's only "is the camera on?" signal was the preview JPEG's
+# freshness, so with HUD_CAMERA_PREVIEW=False (switched off on the live rig to
+# stop the 1080p resize + JPEG encode slowing the face/hand tracker) the tile
+# read CAMERA OFF while the Kinect colour stream ran at ~26 fps.
+# THE FIX: the face loop publishes a tiny liveness stamp into hud_state.json
+# (camera_live_at / camera_kind / camera_preview) and the HUD labels the tile
+# "KINECT ON / PREVIEW OFF" from it. It does ZERO image work and still honours
+# HUD_CAMERA_PREVIEW's "no JPEG is ever written" contract (it is not gated on
+# that flag; it writes no frame). COST, per face-loop pass: one float compare;
+# at most one atomic write of the ~2 KB hud_state.json per
+# _HUD_CAM_HEARTBEAT_GAP (the mic-level path already writes that file ~10x/s,
+# so this is ~+10% of an existing write). Runs on the face-loop thread only,
+# never on the Kinect / hand-tracker pump thread. Compare the preview it stands
+# in for: a 1920x1080 INTER_AREA resize + q70 JPEG encode + file write at up to
+# ~6.7 Hz. Pinned in tests/monolith/test_monolith_hud_camera_heartbeat.py.
+_HUD_CAM_HEARTBEAT_GAP = 1.0   # s between liveness writes; HUD stale window is 3 s
+_hud_cam_heartbeat_state = {"at": 0.0, "live": False, "kind": ""}
+
+
+def _hud_camera_kind(cam) -> str:
+    """'kinect' for a Kinect-backed CAMERAS slot (explicit {"type": "kinect"},
+    or KINECT_AS_CAMERA on an UNNAMED entry - the same test _open_capture and
+    the frame pump's pumpable= use), else 'camera'. Never raises."""
+    try:
+        if (_camera_tiles.is_kinect_entry(cam)
+                or (KINECT_AS_CAMERA and not cam.get("name"))):
+            return "kinect"
+    except Exception:
+        pass
+    return "camera"
+
+
+def _hud_camera_heartbeat(now: float, live: bool, kind: str = "") -> bool:
+    """Publish camera liveness to the HUD without any frame. While ``live``,
+    write at most once per _HUD_CAM_HEARTBEAT_GAP (or at once when ``kind``
+    changes); when not live, write camera_live_at=0 only on the live->off edge.
+    Returns True iff it wrote. Never raises into the face loop."""
+    st = _hud_cam_heartbeat_state
+    try:
+        if live:
+            kind = str(kind or "camera")
+            if (st["live"] and kind == st["kind"]
+                    and (now - st["at"]) < _HUD_CAM_HEARTBEAT_GAP):
+                return False
+            _write_hud_state(camera_live_at=float(now), camera_kind=kind,
+                             camera_preview=bool(_hud_camera_preview_enabled()))
+            st["at"], st["live"], st["kind"] = float(now), True, kind
+            return True
+        if not st["live"]:
+            return False
+        _write_hud_state(camera_live_at=0.0, camera_kind="",
+                         camera_preview=bool(_hud_camera_preview_enabled()))
+        st["at"], st["live"], st["kind"] = 0.0, False, ""
+        return True
+    except Exception:
+        return False
 
 
 def _hud_camera_preview_downscale(frame: "np.ndarray", width: int) -> "np.ndarray":
@@ -13475,6 +13547,10 @@ def _face_tracking_thread():
             _hud_percam_preview_remove_all(force=True)
         except Exception:
             logging.exception("[face-track] preview remove on shutdown")
+        try:
+            _hud_camera_heartbeat(time.time(), False)   # tile -> CAMERA OFF
+        except Exception:
+            pass
         _face_track_beat("stopped")
         _face_track_note_stopped(reason, exc)
 
@@ -13768,6 +13844,10 @@ def _face_tracking_thread_body():
         print(f"  [face-track] No cameras available. Try: --list-cameras")
         _hud_camera_preview_remove()   # no camera → ensure no stale preview frame
         _hud_percam_preview_remove_all()
+        try:
+            _hud_camera_heartbeat(time.time(), False)
+        except Exception:
+            pass
         return
 
     primary_seen_recently = 0.0   # timestamp of last primary detection
@@ -13848,6 +13928,10 @@ def _face_tracking_thread_body():
             primary_published = False
             _ht_burst_ran = False           # hand-tracker burst read this pass
             preview_fallback: tuple[dict, "np.ndarray"] | None = None
+            # HUD camera heartbeat (2026-12-11): the kind of camera that
+            # delivered a real (non-black) frame this pass - the primary's
+            # wins. Published after the loop; see _hud_camera_heartbeat.
+            _hb_kind: str | None = None
 
             now_loop = time.time()
             for entry in caps:
@@ -14253,6 +14337,8 @@ def _face_tracking_thread_body():
                         _camera_latest_black_frame.pop(cam["index"], None)
                         _camera_latest_frame[cam["index"]] = frame.copy()
                         _camera_last_frame_at[cam["index"]] = now_loop
+                        if _hb_kind is None or cam.get("primary"):
+                            _hb_kind = _hud_camera_kind(cam)
                         # A real frame means whatever transient error we
                         # recorded has resolved — clear it so see_user reports
                         # clean state.
@@ -14383,6 +14469,19 @@ def _face_tracking_thread_body():
                     primary_face = face
                 else:
                     side_hits.append((cam["look_x"], cam["look_y"]))
+
+            # HUD CAMERA HEARTBEAT (2026-12-11). Liveness only - no frame, no
+            # encode - so the HUD tile can say "KINECT ON / PREVIEW OFF" while
+            # HUD_CAMERA_PREVIEW is off. camera_off (standby / low memory)
+            # turns it off on the edge; a pass with no real frame writes
+            # nothing and the HUD's 3 s stale window covers a dead camera.
+            try:
+                if camera_off:
+                    _hud_camera_heartbeat(now_loop, False)
+                elif _hb_kind:
+                    _hud_camera_heartbeat(now_loop, True, _hb_kind)
+            except Exception:
+                pass
 
             # SHARED-PREVIEW KEEP-ALIVE (2026-09-05). THE DEFECT THIS CLOSES:
             # the single HUD camera preview is published from ONE branch that
@@ -19470,6 +19569,11 @@ _TURN_FLAG_KEYS = (
     "CAMERA_ASK_ROUTE", "LOOK_RETRY_ROUTE", "ACTION_FIT_CAMERA_ASK_ENFORCE",
     # 2026-11-17: game mode ON needs a game / mode / power word, in shadow too.
     "ACTION_FIT_GAME_MODE_ENFORCE",
+    # 2026-12-11: a bare stop never reaches the robot; "put it back" undoes
+    # the last simple change, and the file undo needs file words.
+    "ACTION_FIT_ROBOT_MOTION_ENFORCE", "BARE_STOP_SHORTCUT",
+    "ACTION_FIT_RECALL_ANCHOR_ENFORCE",
+    "UNDO_LAST_CHANGE_ROUTE", "ACTION_FIT_FILE_UNDO_ENFORCE",
     "CAMERA_CLAIM_CHECK", "CHAIN_LEAD_DEDUPE", "REPEAT_LAST_LINE",
     # v3.0.10 lane F: print finish / milestone lines, media AEC bounds, the
     # adaptive TV floor, the requeue supersede pass.
@@ -19495,6 +19599,8 @@ _TURN_FLAG_KEYS = (
     "AWAY_RECAP_ROUTE", "PROACTIVE_RECENT_KEEP_S", "PROACTIVE_DROP_STREAK",
     # 2026-11-21: one automatic mic-stream reopen before the silent-mic warning.
     "MIC_SILENT_REOPEN_FIRST", "MIC_SILENT_REOPEN_GRACE_S",
+    # 2026-12-11: unprompted status lines wait for an idle owner.
+    "PROACTIVE_STATUS_IDLE_S",
 )
 
 
@@ -28318,7 +28424,10 @@ class _SentenceFlushBuffer:
             # A refusal of an explicit joke request is replaced by
             # _joke_fallback_line downstream — don't voice it early.
             if (_joke_fallback.looks_like_refusal(piece)
-                    and _joke_fallback.is_joke_request(_turn_user_text())):
+                    and (_joke_fallback.is_joke_request(_turn_user_text())
+                         or _joke_fallback.is_joke_followup(
+                             _turn_user_text(),
+                             _joke_prev_user_text(_turn_user_text())))):
                 self._stopped = True
                 return True
             # Likewise a dodged request for a suggestion ("A bold
@@ -34141,8 +34250,14 @@ def _adopt_media_window(cfg: dict, service_key: str, before: set,
     # beat to finish spawning before we read its rect. Maximize keeps
     # the window on the SAME monitor, so the vision-monitor pin below
     # (read AFTER this) stays correct.
-    if hw is not None:
+    # MUSIC is never maximized (2026-12-11, live 14:05: a song on "YouTube
+    # Music" took over the left monitor): cfg["music"] keeps the window as
+    # Chrome placed it; it is still recorded and vision still pinned.
+    if hw is not None and not cfg.get("music"):
         _ensure_window_visible_maximized(hw)
+    elif hw is not None:
+        print(f"  [auto-play] {service_key} is music - not maximizing its "
+              f"window", flush=True)
     # Pin vision-capture to the single monitor the player window occupies —
     # otherwise find_click_target photographs the whole multi-monitor virtual
     # screen and downscales the controls too small to locate.
@@ -35112,6 +35227,44 @@ _STREAMING_SERVICES = {
             "of one large player. Answer strictly yes or no."
         ),
     },
+    # YouTube MUSIC (2026-12-11). Live 14:05 "play back in black by ac dc on
+    # youtube music" had no path here: the brain chose youtube_play, which
+    # opened www.youtube.com, pressed F and maximized the window on the left
+    # monitor. A song is resolved the same way (the first organic videoId,
+    # _youtube_resolve_video) and opened as music.youtube.com/watch?v=<id>.
+    # "music": no fullscreen key and no maximize (_adopt_media_window /
+    # _streaming_go_fullscreen) - music never takes over a monitor.
+    # Playback is confirmed by the Windows media session (smtc_confirm) and
+    # only ever re-checked, never toggled: a play/pause key at a song that
+    # autoplayed would pause it.
+    "youtube_music": {
+        "name":             "YouTube Music",
+        "home":             "https://music.youtube.com",
+        "search_url":       "https://music.youtube.com/search?q={q}",
+        "tab_match":        ["youtube music"],
+        "load_wait":        3.5,
+        "post_click":       0.0,
+        "result_hint":      "the first song in the YouTube Music search "
+                            "results (its thumbnail at the left of the row)",
+        "play_hint":        None,
+        "fullscreen_key":   None,
+        "music":            True,
+        "resolve_youtube":  True,
+        "smtc_confirm":     True,
+        "verify_play":      True,
+        "verify_first":     True,
+        "verify_attempts":  3,
+        "verify_wait":      3.0,
+        "play_strategies":  ["recheck", "recheck", "recheck"],
+        "verify_question": (
+            "Look at this screenshot of a YouTube Music page. Is a song "
+            "loaded and PLAYING in the player bar along the bottom of the "
+            "page - a song title in that bar and a PAUSE button (two vertical "
+            "bars) in its controls? Answer NO if the player bar is missing, "
+            "or shows a PLAY triangle, or the page is only search results. "
+            "Answer strictly yes or no."
+        ),
+    },
 }
 
 # Aliases the LLM (or user, via the LLM) might emit. Normalised by
@@ -35133,6 +35286,11 @@ _STREAMING_ALIASES = {
     "itunes_store":       "apple_music",   # for streaming requests — local lib uses play_music
     "yt":                 "youtube",
     "you_tube":           "youtube",
+    # 2026-12-11: YouTube Music is its own service, never plain YouTube.
+    "youtubemusic":       "youtube_music",
+    "yt_music":           "youtube_music",
+    "ytmusic":            "youtube_music",
+    "you_tube_music":     "youtube_music",
 }
 
 
@@ -35433,7 +35591,13 @@ def _streaming_title_confirms_playback(cfg: dict) -> tuple[bool, str]:
     (is_playing, detail). Only meaningful for services whose tab title
     carries the track (Apple Music — flagged with cfg['title_confirm']).
     For other services returns (False, "...") so the caller falls through to
-    the vision check."""
+    the vision check.
+
+    cfg["smtc_confirm"] (YouTube Music, 2026-12-11): the Windows media
+    session instead - a BROWSER session PLAYING, whose title matches the
+    resolved song (cfg["expect_title"], cleaned) when one is known."""
+    if cfg.get("smtc_confirm"):
+        return _streaming_smtc_confirms_playback(cfg)
     if not cfg.get("title_confirm"):
         return False, "title-confirm not supported for this service"
     # Scope the confirm to the window JARVIS opened for THIS request, so a
@@ -35445,6 +35609,30 @@ def _streaming_title_confirms_playback(cfg: dict) -> tuple[bool, str]:
     if track:
         return True, f"tab title shows now-playing track: {track}"
     return False, "no now-playing track in the media window title yet"
+
+
+def _streaming_smtc_confirms_playback(cfg: dict) -> tuple[bool, str]:
+    """(is_playing, detail) from the Windows media session for a service
+    flagged cfg["smtc_confirm"]: a browser session that is PLAYING, and when
+    cfg["expect_title"] is set, one whose cleaned title and the expected
+    one's overlap (either contains the other). Never raises."""
+    try:
+        from core import media_now_playing as _mnp_c
+        snap = _mnp_c.get_now_playing()
+        if not snap or not snap.get("playing"):
+            return False, "the media session shows nothing playing yet"
+        if not _mnp_c._is_browser_app(snap.get("app")):
+            return False, f"the playing session is {snap.get('app')}, not the browser"
+        want = cfg.get("expect_title") or ""
+        if want:
+            got_t, _ = _mnp_c.clean_now_playing(snap.get("title"), snap.get("artist"))
+            want_t, _ = _mnp_c.clean_now_playing(want, "")
+            a, b = _mnp_c._fold(got_t), _mnp_c._fold(want_t)
+            if not a or not b or not (a in b or b in a):
+                return False, f"the media session plays '{snap.get('title')}'"
+        return True, f"media session playing: {snap.get('title')}"
+    except Exception as e:
+        return False, f"media session unreadable ({type(e).__name__})"
 
 
 def _streaming_verify_playback(verify_question: str,
@@ -35595,14 +35783,15 @@ def _streaming_confirm_playback(cfg: dict, verify_q: str) -> tuple[bool, str]:
 def _streaming_confirmation_possible(cfg: dict) -> bool:
     """Can playback actually be CONFIRMED for this service, right now?
 
-    Two independent confirmations exist: the browser tab TITLE (deterministic,
-    only for services that set `title_confirm`) and VISION (needs
+    Three independent confirmations exist: the browser tab TITLE (deterministic,
+    only for services that set `title_confirm`), the media session (services
+    that set `smtc_confirm`) and VISION (needs
     SCREEN_VISION_ENABLED plus a usable backend). When NEITHER is available,
     _streaming_confirm_playback can only ever return False ("vision fallback
     unavailable") — so every verify reads NOT-PLAYING and the retry loop fires
     blind media-key TOGGLES at a player that may already be running, pausing it.
     Callers use this to drop those destructive strategies. 2026-07-14 audit."""
-    if cfg.get("title_confirm"):
+    if cfg.get("title_confirm") or cfg.get("smtc_confirm"):
         return True
     try:
         return bool(SCREEN_VISION_ENABLED and _vision_click_backend_available())
@@ -36084,6 +36273,46 @@ def _streaming_ui_search(cfg: dict, svc, q: str) -> bool:
         return False
 
 
+def _yt_json_text(text) -> str:
+    """A title cut from YouTube's results JSON with its escapes decoded
+    ('\\u0026' -> '&'); the raw text when it does not decode."""
+    s = str(text or "")
+    if "\\" not in s:
+        return s
+    try:
+        out = json.loads('"' + s + '"')
+        return out if isinstance(out, str) else s
+    except Exception:
+        return s
+
+
+def _streaming_music_resolved(cfg: dict, service_key: str,
+                              yt_resolved: dict) -> dict:
+    """The resolved-video dict for this service, and the per-call cfg marked
+    for music (2026-12-11). YouTube Music opens the SAME video id as
+    music.youtube.com/watch?v=<id> (it plays any id) instead of the regular
+    watch page. A plain-YouTube result whose title is a music video ("...
+    (Official Video)", core.media_now_playing.is_music_video_title) sets
+    cfg["music"]: no fullscreen key and no maximize. cfg["expect_title"] lets
+    the media-session confirm check it is this song. Never raises."""
+    try:
+        title = _yt_json_text(yt_resolved.get("title") or "")
+        out = dict(yt_resolved, title=title)
+        cfg["expect_title"] = title
+        if service_key == "youtube_music":
+            out["url"] = ("https://music.youtube.com/watch?v="
+                          + str(yt_resolved.get("video_id") or ""))
+        elif service_key == "youtube" and not cfg.get("music"):
+            from core.media_now_playing import is_music_video_title
+            if is_music_video_title(title):
+                cfg["music"] = True
+                print("  [auto-play] the YouTube result is a music video - "
+                      "no full screen, no maximize", flush=True)
+        return out
+    except Exception:
+        return yt_resolved
+
+
 def _streaming_auto_play(service_key: str, query: str) -> str:
     """Open a streaming service's search page for `query`, activate the first
     result, then start playback. Services with `verify_play: True` confirm
@@ -36168,6 +36397,7 @@ def _streaming_auto_play(service_key: str, query: str) -> str:
             print(f"  [auto-play] resolved YouTube video -> "
                   f"{(yt_resolved.get('title') or yt_resolved['video_id'])[:70]}",
                   flush=True)
+            yt_resolved = _streaming_music_resolved(cfg, service_key, yt_resolved)
     if resolved:
         url = resolved["url"]
         q = (f"{resolved['name']} by {resolved['artist']}"
@@ -36240,9 +36470,18 @@ def _streaming_auto_play(service_key: str, query: str) -> str:
     )
     print(
         f"  [auto-play] opened {service_label} "
-        f"{'track page' if resolved else 'search'} for '{q}' (via {opened_via})",
+        f"{'track page' if resolved else 'watch page' if yt_resolved else 'search'}"
+        f" for '{q}' (via {opened_via})",
         flush=True,
     )
+    if yt_resolved and service_key in ("youtube", "youtube_music"):
+        # next_song / previous_song treat this video as the music while it
+        # plays (2026-12-11, core.media_now_playing.note_started_media).
+        try:
+            from core.media_now_playing import note_started_media as _note_sm
+            _note_sm(yt_resolved.get("title") or "")
+        except Exception:
+            pass
     time.sleep(cfg["load_wait"])
 
     # Record, focus and maximize the NEW player window, and pin vision-capture
@@ -36431,6 +36670,13 @@ def _streaming_go_fullscreen(cfg: dict, service_label: str) -> None:
     fall back to the pre-existing behaviour of pressing on the current
     foreground, which for the streaming flow is the just-activated player."""
     if not _streaming_auto_fullscreen_enabled():
+        return
+    # Music never goes fullscreen (2026-12-11, live 14:05: F was pressed on
+    # a song): YouTube Music, and a music video played on plain YouTube
+    # (cfg["music"], set by _streaming_auto_play from the resolved title).
+    if cfg.get("music"):
+        print(f"  [auto-play] {service_label}: music - no full-screen key",
+              flush=True)
         return
     fs_key = cfg.get("fullscreen_key")
     if not fs_key or not UI_AUTOMATION_ENABLED:
@@ -39187,6 +39433,89 @@ def maybe_replay_last_action(utterance: str) -> str | None:
     return _act_replay_last_action(monitor)
 
 
+_UNDO_DONE_LINE = "Put it back, sir."
+_UNDO_ALREADY_LINE = "It's already back, sir."
+_UNDO_FAILED_LINE = "I couldn't put that back, sir."
+
+
+def _undo_history_snapshot() -> list:
+    """The replay history, oldest first (a copy). Never raises ([])."""
+    try:
+        with _action_history_lock:
+            return list(_action_history)
+    except Exception:
+        return []
+
+
+def maybe_undo_last_change(utterance: str) -> "str | None":
+    """UNDO_LAST_CHANGE_ROUTE (2026-12-11): "put it back" / "change it back"
+    / "undo that" right after a simple change runs its inverse with no brain
+    call (core.stop_undo.plan_undo; live 14:00:26 "actually put it back"
+    after "turn the volume down a little" ran the FILE-move undo twice).
+    Returns the line to speak, or None to fall through: not an undo, nothing
+    simple to undo, an inverse action not registered, or a file undo (that
+    one goes to undo_last_move through _file_undo_route_reply, so its own
+    yes/no question still runs). Each inverse is recorded with an undo mark,
+    so a second "put it back" answers "already back". Never raises."""
+    try:
+        if not globals().get("UNDO_LAST_CHANGE_ROUTE", True):
+            return None
+        if not utterance or not utterance.strip():
+            return None
+        plan = _stop_undo.plan_undo(utterance, _undo_history_snapshot(),
+                                    time.time())
+        if not plan or plan[0] == "files":
+            return None
+        if plan[0] == "inverse" and any(n not in ACTIONS
+                                        for n, _a in plan[1]):
+            return None
+        # The owner's words, as a routed turn records them (_call_llm never
+        # runs here) - maybe_replay_last_action does the same.
+        _last_user_text[0] = utterance
+        _last_turn_ctx_at[0] = time.monotonic()
+        if plan[0] == "already":
+            print("  [route] undo last change -> already back")
+            return _UNDO_ALREADY_LINE
+        ok = True
+        for name, arg in plan[1]:
+            try:
+                res = ACTIONS[name](arg)
+            except Exception as _e:
+                print(f"  [route] undo {name} raised: {type(_e).__name__}")
+                res = f"{name} failed"
+            print(f"  [action] {name}: {res}")
+            record_action_history(name, arg, res, undo=True)
+            if _action_result_failed(res, name):
+                ok = False
+        print("  [route] undo last change -> "
+              + ", ".join(n for n, _a in plan[1]))
+        return _UNDO_DONE_LINE if ok else _UNDO_FAILED_LINE
+    except Exception as _e:
+        print(f"  [route] undo last change failed: {type(_e).__name__}")
+        return None
+
+
+def _file_undo_route_reply(text: str) -> "str | None":
+    """"[ACTION: undo_last_move]" when ``text`` asks to put back a FILE (file
+    / folder / move words, or the last thing JARVIS did was a file move -
+    core.stop_undo.plan_undo says "files") and the action is registered; it
+    then runs through the normal path, so the move-back question is still
+    asked. None otherwise. UNDO_LAST_CHANGE_ROUTE off: None. Never raises."""
+    try:
+        if not globals().get("UNDO_LAST_CHANGE_ROUTE", True):
+            return None
+        if "undo_last_move" not in ACTIONS:
+            return None
+        plan = _stop_undo.plan_undo(text, _undo_history_snapshot(),
+                                    time.time())
+        if plan and plan[0] == "files":
+            print("  [route] undo last change -> undo_last_move")
+            return "[ACTION: undo_last_move]"
+    except Exception:
+        pass
+    return None
+
+
 # Phase 4I refactor: _act_read_changelog moved to core/actions.py.
 
 
@@ -39700,6 +40029,7 @@ ACTIONS = {
     "max":             _act_max,
     "spotify":         _act_spotify,
     "youtube_play":    _act_youtube_play,
+    "youtube_music":   _act_youtube_music,   # 2026-12-11: music.youtube.com
     "play_streaming":  _act_play_streaming,
     # "find <title> on <service>": the VERIFIED search page (or the home page,
     # said so) - core/streaming_search.py, S2 2026-10-02.
@@ -40509,6 +40839,58 @@ def _video_transport_route_reply(text: str) -> "str | None":
     return tok
 
 
+def _last_pause_music_age_s() -> "float | None":
+    """Seconds since the newest pause_music in _action_history, or None when
+    none is on record (or a resume_music ran after it). Never raises."""
+    try:
+        with _action_history_lock:
+            hist = list(_action_history)
+        for e in reversed(hist):
+            name = e.get("action") if isinstance(e, dict) else None
+            if name == "resume_music":
+                return None
+            if name == "pause_music":
+                return max(0.0, time.time() - float(e.get("at") or 0.0))
+    except Exception:
+        return None
+    return None
+
+
+def _media_session_paused() -> bool:
+    """True when the Windows media session reads paused. False under a test
+    run (_keeper_test_run): a route must not depend on what the owner's own
+    player happens to show (tests patch this). Never raises."""
+    try:
+        if _keeper_test_run():
+            return False
+        from core.media_now_playing import get_now_playing as _gnp
+        snap = _gnp()
+        return bool(snap and snap.get("status") == "paused")
+    except Exception:
+        return False
+
+
+def _media_resume_route_reply(text: str) -> "str | None":
+    """The resume_music token core.dispatcher.media_resume_route claims
+    ``text`` with (a whole bare "resume it" / "unpause" / "play it again"
+    while media is paused), when MEDIA_RESUME_ROUTE is on (read live) and
+    resume_music is registered; else None. Live 2026-12-11 14:07:16 "ok
+    resume it" after "pause the music" ran session_resume. Never raises."""
+    try:
+        if not globals().get("MEDIA_RESUME_ROUTE", True):
+            return None
+        if "resume_music" not in ACTIONS:
+            return None
+        from core.dispatcher import media_resume_route as _mr_route
+        tok = _mr_route(text, recent_pause_age_s=_last_pause_music_age_s(),
+                        media_paused=_media_session_paused)
+    except Exception:
+        return None
+    if tok:
+        print("  [route] media resume -> resume_music")
+    return tok
+
+
 def _camera_ask_route_reply(text: str) -> "str | None":
     """The token core.camera_ask.route_token claims ``text`` with (a question
     about the physical world in front of the camera, or a retry of the last
@@ -40565,6 +40947,13 @@ def _utterance_route_reply(text: str) -> "str | None":
     _cam_tok = _camera_ask_route_reply(text)
     if _cam_tok:
         return _cam_tok
+    # BUILT-IN route (2026-12-11, UNDO_LAST_CHANGE_ROUTE): "put the file back"
+    # / "put it back" right after a file move -> undo_last_move, which still
+    # asks first (the pushback). A volume / media undo never gets here
+    # (maybe_undo_last_change answers it in _run_voice_shortcuts).
+    _fu_tok = _file_undo_route_reply(text)
+    if _fu_tok:
+        return _fu_tok
     # "Delete / close that website" = the browser tab in FRONT (2026-10-15,
     # live 22:06: the model clicked at a 'delete' button instead, twice).
     # Only when the window in front IS a browser; else the model keeps it.
@@ -40578,6 +40967,17 @@ def _utterance_route_reply(text: str) -> "str | None":
                 return f"[ACTION: close_window, {_page}]"
     except Exception:
         pass
+    # "Play <X> on YouTube Music" (2026-12-11, live 14:05: it played on
+    # regular YouTube, full screen) -> youtube_music. Before the YouTube
+    # route, whose pattern never takes a "music" tail anyway.
+    try:
+        from core.dispatcher import youtube_music_route as _ytm_route
+        _ytm_tok = _ytm_route(text) if "youtube_music" in ACTIONS else None
+    except Exception:
+        _ytm_tok = None
+    if _ytm_tok:
+        print("  [route] play on YouTube Music -> youtube_music")
+        return _ytm_tok
     try:
         from core.dispatcher import youtube_play_route as _yt_route
         _yt_tok = _yt_route(text) if "youtube_play" in ACTIONS else None
@@ -40594,6 +40994,11 @@ def _utterance_route_reply(text: str) -> "str | None":
     _vt_tok = _video_transport_route_reply(text)
     if _vt_tok:
         return _vt_tok
+    # BUILT-IN route (2026-12-11, MEDIA_RESUME_ROUTE): "ok resume it" / "play
+    # it again" while media is paused -> resume_music, never session_resume.
+    _mres_tok = _media_resume_route_reply(text)
+    if _mres_tok:
+        return _mres_tok
     # "Play my song from earlier" (live 2026-10-26 20:08: the brain played a
     # track literally titled "Earlier"): the last media request, replayed.
     try:
@@ -45339,7 +45744,7 @@ LONG_RUNNING_ACTIONS: set[str] = {
     "play_streaming", "streaming_search",
     "apple_music", "netflix", "prime_video",
     "disney_plus", "hulu", "max",
-    "spotify", "youtube_play",
+    "spotify", "youtube_play", "youtube_music",
     # Upgrade pipeline / overnight ideas — spawn a console subprocess; the
     # _act_ wrappers themselves return fast, but they're listed for spec
     # completeness so a future synchronous variant inherits the wrapper.
@@ -45428,6 +45833,7 @@ _MID_TASK_STATUS_BUCKET: dict[str, str] = {
     "max":             "streaming",
     "spotify":         "streaming",
     "youtube_play":    "streaming",
+    "youtube_music":   "streaming",
     "upgrade":         "upgrade",
     "start_overnight_upgrade": "overnight",
 }
@@ -45442,6 +45848,7 @@ _STREAMING_SERVICE_LABEL: dict[str, str] = {
     "max":          "Max",
     "spotify":      "Spotify",
     "youtube_play": "YouTube",
+    "youtube_music": "YouTube Music",
     "play_streaming": "the service",
 }
 
@@ -45714,14 +46121,39 @@ def _strip_ack_preface(spoken: str, user_text: str) -> str:
     return out
 
 
+def _joke_prev_user_text(user_text) -> str:
+    """The owner's line BEFORE ``user_text`` (core.fast_paths.
+    prior_owner_utterance), for a joke follow-on ("one more about
+    computers"). The newest user entry is skipped when it is this turn (the
+    LLM path records it first). "" when there is none. Never raises."""
+    try:
+        cur = " ".join(str(user_text or "").split())
+        hist = list(conversation_history)
+        newest = ""
+        for m in reversed(hist):
+            if isinstance(m, dict) and m.get("role") == "user":
+                newest = " ".join(str(m.get("content") or "").split())
+                if newest:
+                    break
+        skip = bool(cur and newest and newest.endswith(cur))
+        return _fast_paths.prior_owner_utterance(hist,
+                                                 skip_newest=skip) or ""
+    except Exception:
+        return ""
+
+
 def _joke_fallback_line(spoken: str, user_text: str, raw_reply: str = "") -> str:
     """The bundled one-liner to speak when the owner explicitly asked for a
     joke and the reply refused without telling one ("I'm afraid I've run out
     of material, sir"); "" otherwise. core/joke_fallback.py has the rules.
     When it fires, the refusal in conversation_history is replaced by the
-    joke so the next turn does not copy the refusal. Never raises."""
+    joke so the next turn does not copy the refusal. Never raises.
+    2026-12-11: his line before this one goes along, so "one more but make
+    it about computers" after a joke counts as a joke request."""
     try:
-        joke = _joke_fallback.apply(spoken, user_text)
+        joke = _joke_fallback.apply(
+            spoken, user_text,
+            prev_user_text=_joke_prev_user_text(user_text))
     except Exception:
         return ""
     if not joke:
@@ -46925,6 +47357,7 @@ _MISSION_NARRATION_CUES = {
     "max":              "Pulling up {arg} on Max",
     "spotify":          "Playing {arg} on Spotify",
     "youtube_play":     "Playing {arg} on YouTube",
+    "youtube_music":    "Playing {arg} on YouTube Music",
     "youtube_search_direct": "Opening {arg} on YouTube",
     "youtube_direct":   "Opening {arg} on YouTube",
     "yt_direct":        "Opening {arg} on YouTube",
@@ -48123,6 +48556,59 @@ def _youtube_play_alias(name: str, arg: str) -> str:
     return name
 
 
+def _youtube_music_alias(name: str, arg: str) -> str:
+    """``youtube_music`` for the model's youtube_play when this turn's own
+    words name YouTube Music (core.dispatcher.says_youtube_music; live
+    2026-12-11 14:05 "... on youtube music" ran youtube_play: regular
+    YouTube, full screen). ``name`` otherwise. Never raises."""
+    try:
+        if (name == "youtube_play" and arg and "youtube_music" in ACTIONS):
+            from core.dispatcher import says_youtube_music
+            if says_youtube_music(_last_user_text[0] or ""):
+                print("  [route] youtube_play -> youtube_music "
+                      "(this turn named YouTube Music)")
+                return "youtube_music"
+    except Exception:
+        pass
+    return name
+
+
+# Words that make a session_resume really about the CONVERSATION.
+_SESSION_RESUME_WORDS_RE = re.compile(
+    r"\b(?:session|conversation|(?:leave|left)\s+off|were\s+we|where\s+we|"
+    r"working\s+on|continu\w*|pick(?:ing)?\s+(?:it\s+|that\s+)?up|before|"
+    r"earlier|talk(?:ed|ing)?|chat|discuss(?:ed|ing)?|thread)\b",
+    re.IGNORECASE)
+
+
+def _session_resume_media_alias(name: str) -> str:
+    """``resume_music`` for the model's session_resume right after a pause
+    (a pause_music in the last core.dispatcher.MEDIA_RESUME_WINDOW_S) when
+    this turn's words say nothing about the conversation. Live 2026-12-11
+    14:07:16 "ok resume it" right after "pause the music" ran session_resume
+    and the song stayed paused. A media session that merely reads paused is
+    not enough (review 2026-12-11: a tab paused hours ago turned "let's
+    continue" into resume_music). MEDIA_RESUME_ROUTE off: ``name``. Never
+    raises."""
+    try:
+        if name != "session_resume" or "resume_music" not in ACTIONS:
+            return name
+        if not globals().get("MEDIA_RESUME_ROUTE", True):
+            return name
+        said = _last_user_text[0] or ""
+        if not said or _SESSION_RESUME_WORDS_RE.search(said):
+            return name
+        from core.dispatcher import MEDIA_RESUME_WINDOW_S
+        age = _last_pause_music_age_s()
+        if age is not None and age <= MEDIA_RESUME_WINDOW_S:
+            print("  [route] session_resume -> resume_music (a pause just "
+                  "ran; the words name no conversation)")
+            return "resume_music"
+    except Exception:
+        pass
+    return name
+
+
 # ── Action-fit guard (v3 W11, 2026-10-27; ACTION_FIT_MODE) ────────────────
 # A real, allowed, safe action that does not fit what the owner said ran with
 # no gate and its result was spoken: c006 "get out of the way" -> game_mode_on
@@ -48597,6 +49083,12 @@ def _action_fit_refusal(name: str, arg: str, reply_names=()) -> "str | None":
         robot_on = _action_fit_flag("ACTION_FIT_ROBOT_SPEAK_ENFORCE")
         ack_on = _action_fit_flag("ACTION_FIT_ACK_REPEAT_ENFORCE")
         camera_on = _action_fit_flag("ACTION_FIT_CAMERA_ASK_ENFORCE")
+        # 2026-12-11 (ACTION_FIT_ROBOT_MOTION_ENFORCE, rule 9): the robot's
+        # stop / move / reset needs the robot named, enforced in shadow too.
+        motion_on = _action_fit_flag("ACTION_FIT_ROBOT_MOTION_ENFORCE")
+        # 2026-12-11 (ACTION_FIT_RECALL_ANCHOR_ENFORCE, rule 10): a session
+        # recall needs a time or a recap ask, enforced in shadow too.
+        recall_on = _action_fit_flag("ACTION_FIT_RECALL_ANCHOR_ENFORCE")
         prior = _action_fit_prior_actions()
         fit_name, fit_arg = name, arg
         if ack_on:
@@ -48617,7 +49109,8 @@ def _action_fit_refusal(name: str, arg: str, reply_names=()) -> "str | None":
             accepted_offer=ack_on and _turn_accepted_offer(),
             offer_open=ack_on and _turn_offer_open(),
             offer_text=_turn_taken_offer_text() if robot_on else "",
-            camera_ask=camera_on)
+            camera_ask=camera_on, robot_motion=motion_on,
+            recall_anchor=recall_on)
         if not reason:
             return None
         shown = f"{name}({arg})" if arg else name
@@ -48632,7 +49125,10 @@ def _action_fit_refusal(name: str, arg: str, reply_names=()) -> "str | None":
             return game
         enforced = ((robot_on and rule == _action_fit.RULE_ROBOT_SPEECH)
                     or (ack_on and rule == _action_fit.RULE_ACK_REPEAT)
-                    or (camera_on and rule == _action_fit.RULE_CAMERA_ASK))
+                    or (camera_on and rule == _action_fit.RULE_CAMERA_ASK)
+                    or (motion_on and rule == _action_fit.RULE_ROBOT_MOTION)
+                    or (recall_on
+                        and rule == _action_fit.RULE_RECALL_NO_ANCHOR))
         if mode != "on" and not enforced:
             _shadow_count("action-fit", "would")
             print(f"  [action-fit] would block {shown}: {reason}")
@@ -48641,6 +49137,41 @@ def _action_fit_refusal(name: str, arg: str, reply_names=()) -> "str | None":
         return _action_fit.failure_result(reason)
     except Exception as _e:
         print(f"  [action-fit] check failed: {type(_e).__name__}")
+        return None
+
+
+_FILE_UNDO_ACTIONS = frozenset({"move_file", "undo_last_move"})
+
+
+def _file_undo_fit_refusal(name: str) -> "str | None":
+    """ACTION_FIT_FILE_UNDO_ENFORCE (2026-12-11): the failure result for
+    undo_last_move when the owner's words this turn name no file / folder /
+    move (core.stop_undo.mentions_files) and no file move or file undo ran on
+    the turn before (_action_fit_prior_actions); else None. Live 14:00:26
+    "actually put it back" after a volume step ran it twice. None outside an
+    owner turn (a proactive dispatch or a confirmed yes), with the flag off,
+    or with ACTION_FIT_MODE 'off'. Never raises."""
+    try:
+        if str(name or "").strip().lower() != "undo_last_move":
+            return None
+        if not globals().get("ACTION_FIT_FILE_UNDO_ENFORCE", True):
+            return None
+        if _action_fit_mode() == "off":
+            return None
+        user_text = _turn_user_text()
+        if not user_text or _stop_undo.mentions_files(user_text):
+            return None
+        prior = _action_fit_prior_actions()
+        if any(str(n or "").strip().lower() in _FILE_UNDO_ACTIONS
+               for n, _a in prior):
+            return None
+        print("  [action-fit] blocked undo_last_move: no file words and no "
+              "file move just before")
+        return _action_fit.failure_result(
+            "not run: undo_last_move moves FILES back and nothing about "
+            "files was said or done just now - undo the last change instead")
+    except Exception as _e:
+        print(f"  [action-fit] file-undo check failed: {type(_e).__name__}")
         return None
 
 
@@ -48990,6 +49521,8 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
         name = _click_alias(name, arg)
         name, arg = _youtube_home_alias(name, arg)   # 2026-11-17
         name = _youtube_play_alias(name, arg)
+        name = _youtube_music_alias(name, arg)       # 2026-12-11
+        name = _session_resume_media_alias(name)     # 2026-12-11
         _aliases_on = _action_aliases_on()
         if _aliases_on and name not in ACTIONS:
             # Exact invented-name table (v3 W04, core/action_aliases.py):
@@ -49180,6 +49713,14 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
         # objection rather than a generic "say yes" warning, and the LLM's
         # original prose is dropped so JARVIS isn't both warning AND claiming
         # to do it.
+        # 2026-12-11 (ACTION_FIT_FILE_UNDO_ENFORCE): the FILE-move undo for a
+        # turn with no file words and no file move before it - checked BEFORE
+        # the pushback, so the move-back question is never asked for it.
+        _fu_refused = _file_undo_fit_refusal(name)
+        if _fu_refused:
+            results.append((name, _fu_refused, False))
+            return ""
+
         _pb = _jarvis_pushback(name, arg)
         if _pb:
             objection, reason = _pb[0], _pb[1]
@@ -49750,9 +50291,11 @@ def _followup_extra(action_results) -> str:
         "stated a number (a reading, a time left, a percent done, or a "
         "percentage on a confidence) that nothing had read; the owner did "
         "not hear it. Emit the action that reads it ([ACTION: audio_check] "
-        "for sound or volume, [ACTION: system_pulse] for the PC) or say "
+        "for sound or volume, [ACTION: system_pulse] for the PC, "
+        "[ACTION: list_timers] for a timer) or say "
         "plainly you can't tell from here - never repeat or guess the "
-        "number, and give a confidence in words.\n"
+        "number, and give a confidence in words. Never apologise for that "
+        "line or mention it (he never heard it); just give the reading.\n"
         "- If a result is from [_ungrounded_screen_fact], your previous "
         "reply stated a date, a release or a number the page you read does "
         "not show; the owner did not hear it. Quote what the page says "
@@ -50429,6 +50972,120 @@ def _browser_bg_stop_shortcut(text) -> bool:
     return True
 
 
+_BARE_STOP_LINE = "Stopped, sir."
+_BARE_STOP_PAUSED_LINE = "Paused, sir."
+# Review 2026-12-11: a bare "stop" right after a robot / rover MOTION action
+# (core.action_fit.is_robot_motion_action) also stops the robot - otherwise
+# "Stopped, sir." could be said while it keeps driving.
+_BARE_STOP_ROBOT_WINDOW_S = 60.0
+
+
+def _recent_robot_stop_action() -> "str | None":
+    """The registered stop action of the robot / rover whose motion action
+    ran in the last _BARE_STOP_ROBOT_WINDOW_S seconds (newest first, and only
+    when no stop of it ran since), else None. Never raises."""
+    try:
+        with _action_history_lock:
+            hist = list(_action_history)
+        now = time.time()
+        for e in reversed(hist):
+            name = str(e.get("action") or "").strip().lower()
+            if not _action_fit.is_robot_motion_action(name):
+                continue
+            if _action_fit.is_robot_stop_action(name):
+                return None
+            if now - float(e.get("at") or 0.0) > _BARE_STOP_ROBOT_WINDOW_S:
+                return None
+            for cand in _action_fit.robot_stop_names(name):
+                if cand in ACTIONS:
+                    return cand
+            return None
+    except Exception:
+        return None
+    return None
+
+
+def _media_playing_now() -> bool:
+    """True when the Windows media session reports something playing
+    (core.media_now_playing). Never raises (False)."""
+    try:
+        from core.media_now_playing import get_now_playing
+        snap = get_now_playing()
+        return bool(snap and snap.get("playing"))
+    except Exception:
+        return False
+
+
+def _bare_stop_shortcut(text) -> bool:
+    """BARE_STOP_SHORTCUT (2026-12-11): a WHOLE line that is only a stop
+    ("stop", "stop it", "shut up", "quiet", "that's enough" - core.stop_undo.
+    is_bare_stop) stops JARVIS's speech, or when nothing was being said
+    pauses media that is playing, with no brain call - so the brain cannot
+    pick a robot or motor action for it (live 13:56:14 a bare "stop" ran the
+    desk robot's stop and latched it). A robot motion action in the last
+    _BARE_STOP_ROBOT_WINDOW_S seconds also gets its robot's stop run.
+    The owner's words are recorded first (_last_user_text), so a skill that
+    watches for a spoken stop (a robot trip in progress) still sees it.
+    True when it handled the turn; False (the turn routes as before) when
+    the flag is off or the line names what to stop. Never raises."""
+    try:
+        if not globals().get("BARE_STOP_SHORTCUT", True):
+            return False
+        if not _stop_undo.is_bare_stop(text):
+            return False
+        # FIRST: a new string object, read by a skill's own stop watcher.
+        _last_user_text[0] = str(text)
+        _last_turn_ctx_at[0] = time.monotonic()
+        interrupted = False
+        try:
+            interrupted = bool(request_tts_interrupt("voice-stop",
+                                                     acoustic=False))
+        except Exception as _e:
+            print(f"  [route] bare stop interrupt failed: {type(_e).__name__}")
+        what = "quiet"
+        line = _BARE_STOP_LINE
+        # The robot first (review 2026-12-11): a motion action just ran, so
+        # this stop may be meant for it - a spurious stop latch is far less
+        # harmful than a robot that keeps moving.
+        robot_stop = _recent_robot_stop_action()
+        if robot_stop:
+            try:
+                rres = ACTIONS[robot_stop]("")
+            except Exception as _e:
+                print(f"  [route] bare stop robot raised: "
+                      f"{type(_e).__name__}")
+                rres = f"{robot_stop} failed"
+            print(f"  [action] {robot_stop}: {rres}")
+            record_action_history(robot_stop, "", rres)
+            what = robot_stop
+        fn = ACTIONS.get("pause_music")
+        # Speech was cut: that is what the stop meant - leave the media
+        # playing (review 2026-12-11: music in the background was paused
+        # too when he only cut JARVIS off).
+        if fn is not None and not interrupted and _media_playing_now():
+            try:
+                res = fn("")
+            except Exception as _e:
+                print(f"  [route] bare stop pause raised: {type(_e).__name__}")
+                res = "pause_music failed"
+            print(f"  [action] pause_music: {res}")
+            record_action_history("pause_music", "", res)
+            what = "pause_music"
+            if not _action_result_failed(res, "pause_music"):
+                line = _BARE_STOP_PAUSED_LINE
+        print(f"  [route] bare stop -> {what}")
+        print(f"  JARVIS: {line}")
+        _append_turn(text, line)
+        # Speech just cut off: stay quiet rather than talk over the stop.
+        if not interrupted:
+            _speak(line)
+        set_state("idle")
+        return True
+    except Exception as _e:
+        print(f"  [route] bare stop failed: {type(_e).__name__}")
+        return False
+
+
 def _verbatim_result_text(name, result) -> str:
     """The text _speak_verbatim_results would voice for one action result, or
     "" when it would voice nothing: the action is not in
@@ -50582,8 +51239,12 @@ _CONFIDENT_ACK_EXTRA_WORDS = frozenset("""
 """.split())
 # An honest refusal voiced verbatim that is deliberately NOT a FAILURE_MARKERS
 # failure (core/failure_markers.py excludes "won't" on purpose).
+# "Nothing matched" lines too (live 2026-12-11: "Done, sir." before "I don't
+# see 'check the laundry' on your reminders list"; cancel_timer's "no timer
+# #3" / "there are no timers running"): the honest line is all he hears.
 _ACK_REFUSAL_MARKERS = ("won't", "will not", "cannot", "unable to",
-                        "not capable", "isn't capable", "not supported")
+                        "not capable", "isn't capable", "not supported",
+                        "don't see", "no timer #", "no timers running")
 # One sentence: up to terminal punctuation followed by whitespace / the end.
 _ACK_SENTENCE_RE = re.compile(r"\S.*?(?:[.!?]+(?=\s|$)|$)", re.S)
 
@@ -54484,6 +55145,39 @@ def _away_recap_shortcut(text: str) -> bool:
         return False
 
 
+def _status_line_quiet_reason() -> str:
+    """PROACTIVE_STATUS_IDLE_S (core/config, 2026-12-11): why an unprompted
+    status line (core/pending_policy.is_status_line) must not be said now -
+    "owner active N s ago" while his last turn (voice or typed) is younger
+    than the idle limit, "owner stressed" inside the voice-mood quiet window -
+    or '' (say it). Live 12-11 13:37:40 a pulse rundown came 10 s after a
+    weather answer and 13:39:45 a RAM alert straight after a turn, both inside
+    a stressed window. Never raises (fails open: '')."""
+    try:
+        idle_s = float(globals().get("PROACTIVE_STATUS_IDLE_S", 0) or 0)
+        if idle_s > 0:
+            last = float(_last_owner_turn_at[0] or 0.0)
+            if last > 0.0:
+                ago = _proactive_mono() - last
+                if 0.0 <= ago < idle_s:
+                    return f"owner active {ago:.0f} s ago"
+            if _voice_mood_response is not None:
+                with _memory_lock:
+                    if _voice_mood_response.is_stress_suppression_active(
+                            load_memory()):
+                        return "owner stressed"
+        return ""
+    except Exception:
+        return ""
+
+
+def status_speech_quiet_reason() -> str:
+    """Public: the producer-side twin of the drain's status gate (skills/
+    system_pulse holds its proactive rundown, and keeps its cool-down, while
+    this is non-empty). Never raises."""
+    return _status_line_quiet_reason()
+
+
 def _speak_pending(only_sources=None, *, asked: bool = False):
     """If skills (like the timer) have queued reminders, speak them now.
 
@@ -54767,6 +55461,17 @@ def _speak_pending(only_sources=None, *, asked: bool = False):
                 _sv_ok = True
             if not _sv_ok:
                 print(f"  [pending] dropped stale announcement: {msg[:80]}")
+                _rewrite_queue_snapshot(consume_path, back + items[_pos + 1:])
+                continue
+        if not asked and _pending_policy_mod.is_status_line(item):
+            # PROACTIVE_STATUS_IDLE_S (2026-12-11): an unprompted status line
+            # is not said mid-conversation or in a stressed window. Dropped,
+            # not held: its figures are stale by the time he has been idle.
+            _quiet = _status_line_quiet_reason()
+            if _quiet:
+                print(f"  [pending] status line not said ({_quiet}): "
+                      f"{msg[:80]}")
+                _queue_receipts_mod.note_dropped(item, _quiet)
                 _rewrite_queue_snapshot(consume_path, back + items[_pos + 1:])
                 continue
         _dkey = str(item.get("dedupe_key") or "") or msg
@@ -55524,6 +56229,11 @@ def _run_voice_shortcuts(text: str) -> bool:
     # A new owner turn: what is voiced from here on is a new "last line"
     # (REPEAT_LAST_LINE); asking for the old one reads it first.
     _last_line_turn[0] += 1
+    # 2026-12-11 (BARE_STOP_SHORTCUT): a line that is only "stop" / "shut
+    # up" / "that's enough" stops speech and pauses media - never the brain,
+    # so never a robot action. After the alarm and browser stops above.
+    if _bare_stop_shortcut(text):
+        return True
     if _repeat_last_line_shortcut(text):
         return True
     # "Did anything happen while I was away?" - the queued recap, not the
@@ -55557,6 +56267,16 @@ def _run_voice_shortcuts(text: str) -> bool:
         _append_turn(text, _replay_say or "[ACTION: replay_last_action]")
         if _replay_say:
             _speak(_replay_say)
+        set_state("idle")
+        return True
+    # 2026-12-11 (UNDO_LAST_CHANGE_ROUTE): "put it back" / "undo that" right
+    # after a simple change (a volume step, mute, pause) runs its inverse.
+    # None for anything else (a file move, a click), which routes as before.
+    _undo_reply = maybe_undo_last_change(text)
+    if _undo_reply is not None:
+        print(f"  JARVIS: {_undo_reply}")
+        _append_turn(text, _undo_reply)
+        _speak(_undo_reply)
         set_state("idle")
         return True
 
@@ -55896,10 +56616,18 @@ def _run_timer_list_shortcut(text: str) -> bool:
     """"what timers do I have" / "list my timers" / "how long is left on my
     timer" -> list_timers' own line from the timer store, with no LLM
     (2026-10-01; "list_timers can make things up" — the model answered in
-    its own words). Recognition is core.fast_paths.is_timer_list_request.
+    its own words). Recognition is core.fast_paths.is_timer_list_request,
+    plus (2026-12-11) a nounless "how much time is left on that" right after
+    a timer turn (is_timer_left_followup): live 13:40 the model invented a
+    time left, then apologised and listed the timers - two answers.
     No timer skill loaded -> False. Never raises."""
+    def _recognise(t):
+        if _fast_paths.is_timer_list_request(t):
+            return True
+        return _fast_paths.is_timer_left_followup(
+            t, list(conversation_history))
     return _run_action_shortcut(
-        text, "timers", _fast_paths.is_timer_list_request, ("list_timers",),
+        text, "timers", _recognise, ("list_timers",),
         empty_reply="I could not read the timer list just now, sir.")
 
 

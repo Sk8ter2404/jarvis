@@ -80,7 +80,10 @@ NEVER_VOICED = frozenset((
     'wake_listener_stop', 'wake_resume_answer_then_quiet',
     'wake_resume_stay_talkative', 'wake_word_mode_off',
     'wake_word_mode_on', 'weekly_digest_now', 'what_do_you_have_on',
-    'whats_on_file', 'youtube', 'youtube_play'
+    'whats_on_file', 'youtube', 'youtube_play',
+    # 2026-12-11: youtube_play's YouTube Music sibling, a pure side effect
+    # the same way (a failure is still voiced through the failure path).
+    'youtube_music'
 ))
 
 

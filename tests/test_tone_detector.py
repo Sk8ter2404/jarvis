@@ -391,5 +391,58 @@ class LoneSwearTests(unittest.TestCase):
                          "frustrated")
 
 
+class WeakAgainCueTests(unittest.TestCase):
+    """TONE_WEAK_CUE_MAX_WORDS (2026-12-11): live 12-11 13:57:05 a calm
+    30-word typed line that said "running again" was tagged frustrated ->
+    voice-mood stressed -> 15 minutes of proactive suppression. A bare
+    'again' inside a long line with no other cue carries no tone; short lines
+    and lines with a second cue are classified as before. Synthetic text."""
+
+    LONG = ("so I was thinking about getting into cycling again but my legs "
+            "are sore and it is cold out so what do you think I should do")
+
+    def setUp(self):
+        p = mock.patch.object(td, "_is_late_night_hour", return_value=False)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_long_calm_line_with_again_has_no_tone(self):
+        self.assertIsNone(td.detect_tone(self.LONG))
+
+    def test_long_calm_line_routes_casual_and_writes_nothing(self):
+        from adapters.voice_mood_response import apply_voice_mood_response
+        from core.voice_emotion import route_voice_emotion
+        noon = datetime.datetime(2026, 12, 11, 12, 0).timestamp()
+        route = route_voice_emotion(self.LONG, now=noon)
+        self.assertEqual(route["mood"], "casual")
+        saved = []
+        out = apply_voice_mood_response(route, self.LONG,
+                                        load_memory=lambda: {},
+                                        save_memory=saved.append)
+        self.assertEqual(out, "")
+        self.assertEqual(saved, [])
+
+    def test_short_or_cued_again_is_still_frustrated(self):
+        for text in ("open it again", "do it again",
+                     "why do I have to say that again",
+                     "try again, damn it", "no, say it again",
+                     "I said turn it off",
+                     self.LONG + "!",
+                     self.LONG.replace("cold out", "damn cold out")):
+            with self.subTest(text=text):
+                self.assertEqual(td.detect_tone(text), "frustrated")
+
+    def test_zero_restores_the_single_word_rule(self):
+        import core.config as cfg
+        with mock.patch.object(cfg, "TONE_WEAK_CUE_MAX_WORDS", 0,
+                               create=True):
+            self.assertEqual(td.detect_tone(self.LONG), "frustrated")
+
+    def test_config_default(self):
+        import core.config as cfg
+        self.assertEqual(cfg.TONE_WEAK_CUE_MAX_WORDS, 10)
+        self.assertNotIn("again", td._REPETITION_PHRASES)
+
+
 if __name__ == "__main__":
     unittest.main()

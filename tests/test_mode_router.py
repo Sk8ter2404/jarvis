@@ -73,6 +73,59 @@ class ToggleDetectionTests(_ModePreserving):
         self.assertIn("already", out.lower())
 
 
+class YesNoStatusTests(unittest.TestCase):
+    """2026-12-11 live 14:02: "are you in conversation mode" was answered
+    with the wake-word status. A read-back only, never a toggle; the state
+    file is a temp path and is never written by a status ask."""
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.state_file = Path(d.name) / "conversation_mode.json"
+        for p in (mock.patch.object(mr, "_STATE_FILE", self.state_file),
+                  mock.patch.object(mr, "_DATA_DIR", Path(d.name)),
+                  mock.patch.dict(mr._state, {"mode": "smart"})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_generic_conversation_mode_ask(self):
+        for text in ("are you in conversation mode",
+                     "Jarvis, are you in conversation mode?",
+                     "is conversation mode on"):
+            with self.subTest(text=text):
+                self.assertEqual(mr.maybe_handle_mode_toggle(text),
+                                 "I'm in smart mode, sir.")
+        # Already the old status grammar; still answered.
+        self.assertEqual(
+            mr.maybe_handle_mode_toggle("what conversation mode are you in"),
+            "I am in smart mode, sir.")
+        self.assertEqual(mr.current_mode(), "smart")
+        self.assertFalse(self.state_file.exists())
+
+    def test_named_mode_yes_and_no(self):
+        mr._state["mode"] = "agent"
+        out = mr.maybe_handle_mode_toggle("are you in agent mode")
+        self.assertTrue(out.startswith("Yes, sir"), out)
+        out = mr.maybe_handle_mode_toggle("is controlled mode on?")
+        self.assertTrue(out.startswith("No, sir"), out)
+        self.assertIn("agent", out)
+        self.assertEqual(mr.current_mode(), "agent")
+        self.assertFalse(self.state_file.exists())
+
+    def test_other_modes_are_not_conversation_modes(self):
+        for text in ("is wake word mode on right now", "is guest mode on",
+                     "are you in game mode", "is game mode on"):
+            with self.subTest(text=text):
+                self.assertIsNone(mr.maybe_handle_mode_toggle(text))
+
+    def test_old_status_and_toggle_unchanged(self):
+        self.assertEqual(mr.maybe_handle_mode_toggle("what mode are you in?"),
+                         "I am in smart mode, sir.")
+        with mock.patch.object(mr, "_save_state"):
+            out = mr.maybe_handle_mode_toggle("switch to agent mode")
+        self.assertIn("Agent mode engaged", out)
+
+
 class ControlledDispatchTests(_ModePreserving):
     def test_returns_none_when_not_controlled(self):
         mr.set_mode(mr.MODE_SMART)

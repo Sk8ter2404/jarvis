@@ -5,10 +5,19 @@ silently degrade the briefing into the "wttr fetch failed / outlook query
 failed" no-op that was showing up in nearly every session log.
 
 Weather chain (get_weather_data):
-  1. wttr.in (?format=j1, geolocated by IP)
-  2. Open-Meteo (free, no API key; lat/lon resolved via ipapi.co or
-     bobert_companion.OPEN_METEO_LAT / OPEN_METEO_LON if configured)
-  3. weather_cache.json (last-known good value, written on every success)
+  1. US National Weather Service (api.weather.gov): the latest reading from
+     the nearest observation station (2026-12-11, the owner: "use whatever
+     Apple uses ... as long as it's pretty accurate"; Apple's WeatherKit needs
+     a paid developer account). 404s outside the US, so the rest stay live.
+  2. Open-Meteo (free, no API key)
+  3. wttr.in (?format=j1; pinned to the home location when one is set,
+     otherwise geolocated by IP)
+  4. weather_cache.json (last-known good value, written on every success)
+  The location for every layer is _resolve_location(): HOME_LAT / HOME_LON
+  (legacy OPEN_METEO_LAT / OPEN_METEO_LON) from core/config.py, overridable in
+  data/user_settings.json, win; only without them does the 30-day IP geo
+  cache (ipapi.co) stand in. nws_hourly() / nws_daily() give the NWS
+  gridpoint forecasts to skills/weather_briefing.py and the HUD.
 
 Calendar chain (get_first_meeting_data):
   1. Outlook COM (pythoncom + win32com.client)
@@ -34,6 +43,7 @@ import importlib
 import json
 import os
 import re
+import sys
 import threading
 import time
 import urllib.error
@@ -63,11 +73,20 @@ _cache_lock = threading.Lock()
 # ─── config helpers ──────────────────────────────────────────────────────
 
 def _config(name: str, default):
+    """A setting from the ALREADY-LOADED monolith, else from core/config.py.
+
+    Never imports bobert_companion: in a process without it (the unified HUD
+    subprocess reads weather through this module) that import runs the
+    monolith's boot, whose singleton lock raises SystemExit - a BaseException
+    no `except Exception` here would catch (2026-12-11)."""
+    bc = sys.modules.get("bobert_companion")
+    if bc is not None:
+        return getattr(bc, name, default)
     try:
-        bc = importlib.import_module("bobert_companion")
+        cfg = importlib.import_module("core.config")
     except Exception:
         return default
-    return getattr(bc, name, default)
+    return getattr(cfg, name, default)
 
 
 from core.atomic_io import _atomic_write_json_plain as _atomic_write_json  # noqa: E402
@@ -85,8 +104,30 @@ def _safe_load_json(path: str):
 
 # ─── weather: wttr.in ────────────────────────────────────────────────────
 
+# Coordinates sent to a third-party weather service are rounded to this many
+# decimals (about 1 km) - plenty for a forecast, and never the house itself
+# (review 2026-12-11: 4 decimals is about 11 m).
+_OUTBOUND_COORD_DECIMALS = 2
+
+
+def _outbound_pair(lat: float, lon: float) -> str:
+    """'lat,lon' rounded to _OUTBOUND_COORD_DECIMALS, as sent to a third-party
+    weather service (and used as its cache key)."""
+    d = _OUTBOUND_COORD_DECIMALS
+    return f"{round(float(lat), d):.{d}f},{round(float(lon), d):.{d}f}"
+
+
+def wttr_url() -> str:
+    """wttr.in for the configured home (never the IP guess when one is set),
+    its coordinates rounded (_outbound_pair)."""
+    home = _configured_home()
+    if home is None:
+        return _WTTR_URL
+    return f"https://wttr.in/{_outbound_pair(*home)}?format=j1"
+
+
 def _weather_from_wttr() -> dict | None:
-    req = urllib.request.Request(_WTTR_URL, headers={"User-Agent": "curl/8.0"})
+    req = urllib.request.Request(wttr_url(), headers={"User-Agent": "curl/8.0"})
     with urllib.request.urlopen(req, timeout=_WTTR_TIMEOUT) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     current = data["current_condition"][0]
@@ -130,16 +171,33 @@ _OPEN_METEO_DESCRIPTIONS = {
 }
 
 
-def _resolve_location() -> tuple[float, float] | None:
-    """Return (lat, lon) from config, fresh ipapi lookup, or cached geo —
-    in that order. Caches successful IP-based lookups for 30 days."""
-    lat = _config("OPEN_METEO_LAT", None)
-    lon = _config("OPEN_METEO_LON", None)
-    if lat is not None and lon is not None:
+def _configured_home() -> tuple[float, float] | None:
+    """(lat, lon) from HOME_LAT / HOME_LON, then the legacy OPEN_METEO_LAT /
+    OPEN_METEO_LON, or None. A pair that is not numeric or out of range is
+    skipped. Never touches the network or the geo cache."""
+    for lat_key, lon_key in (("HOME_LAT", "HOME_LON"),
+                             ("OPEN_METEO_LAT", "OPEN_METEO_LON")):
+        lat = _config(lat_key, None)
+        lon = _config(lon_key, None)
+        if lat is None or lon is None or isinstance(lat, bool) or isinstance(lon, bool):
+            continue
         try:
-            return float(lat), float(lon)
+            flat, flon = float(lat), float(lon)
         except (TypeError, ValueError):
-            pass
+            continue
+        if -90.0 <= flat <= 90.0 and -180.0 <= flon <= 180.0:
+            return flat, flon
+    return None
+
+
+def _resolve_location() -> tuple[float, float] | None:
+    """Return (lat, lon) from the configured home, cached geo, or a fresh
+    ipapi lookup — in that order. Caches successful IP-based lookups for 30
+    days. A configured home returns before the geo cache is read or written,
+    so an IP guess can never replace it."""
+    home = _configured_home()
+    if home is not None:
+        return home
 
     # Try a cached geolocation first to avoid hammering ipapi
     cached = _safe_load_json(_GEO_CACHE_FILE)
@@ -198,6 +256,368 @@ def _weather_from_open_meteo() -> dict | None:
     return {"temp_c": temp_c, "desc": desc}
 
 
+# ─── weather: US National Weather Service (api.weather.gov) ─────────────
+# /points/{lat},{lon} names the forecast + hourly-forecast URLs and the
+# observation-station list for a spot (cached on disk 30 days: it never
+# changes for a fixed home). Current conditions are the latest reading of the
+# nearest station that has one; forecasts are the gridpoint periods. Readings
+# are kept in memory (observation 10 min, forecasts 30 min).
+
+_NWS_BASE    = "https://api.weather.gov"
+_NWS_TIMEOUT = 6.0
+# App name only. NWS asks clients for contact details in the User-Agent, but
+# this repo is public: never put an email, URL or user name here.
+_NWS_HEADERS = {"User-Agent": "JARVIS-weather/1.0",
+                "Accept": "application/geo+json"}
+_NWS_POINTS_CACHE_FILE      = os.path.join(_PROJECT_DIR, "nws_points_cache.json")
+_NWS_POINTS_MAX_AGE_SECONDS = 30 * 24 * 3600
+_NWS_OBS_TTL_SECONDS        = 10 * 60
+_NWS_FORECAST_TTL_SECONDS   = 30 * 60
+_NWS_OBS_MAX_AGE_SECONDS    = 2 * 3600     # an older station reading is skipped
+_NWS_MAX_STATIONS           = 3
+
+_nws_mem: dict = {}          # (kind, "lat,lon") -> (ts, value)
+_nws_mem_lock = threading.Lock()
+# Review 2026-12-11: a hung api.weather.gov cost up to ~30 s per turn (points,
+# stations, 3 station readings at 6 s each) before Open-Meteo was tried, and
+# every caller paid the points timeout again. A failure is remembered per
+# (kind, place) for _NWS_FAIL_TTL_SECONDS and returns empty at once, and one
+# observation lookup spends at most _NWS_OBS_BUDGET_S in total.
+_NWS_FAIL_TTL_SECONDS = 5 * 60
+_NWS_OBS_BUDGET_S     = 8.0
+_nws_failed: dict = {}       # (kind, "lat,lon") -> monotonic time of failure
+
+
+def _nws_get(url: str, timeout: float | None = None):
+    req = urllib.request.Request(url, headers=dict(_NWS_HEADERS))
+    t = _NWS_TIMEOUT if timeout is None else max(0.5, float(timeout))
+    with urllib.request.urlopen(req, timeout=t) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _nws_key(lat: float, lon: float) -> str:
+    """The place as sent to NWS and as the cache key: rounded
+    (_outbound_pair)."""
+    return _outbound_pair(lat, lon)
+
+
+def _nws_recently_failed(kind: str, key: str) -> bool:
+    with _nws_mem_lock:
+        at = _nws_failed.get((kind, key))
+    return at is not None and (time.monotonic() - at) < _NWS_FAIL_TTL_SECONDS
+
+
+def _nws_note_failure(kind: str, key: str) -> None:
+    with _nws_mem_lock:
+        _nws_failed[(kind, key)] = time.monotonic()
+
+
+def _nws_points(lat: float, lon: float) -> dict | None:
+    """{'forecast', 'forecastHourly', 'observationStations'} URLs for the
+    spot, or None (a 404 outside the US, a network error, a bad body)."""
+    key = _nws_key(lat, lon)
+    names = ("forecast", "forecastHourly", "observationStations")
+    with _cache_lock:
+        cache = _safe_load_json(_NWS_POINTS_CACHE_FILE)
+    if not isinstance(cache, dict):
+        cache = {}
+    hit = cache.get(key)
+    if isinstance(hit, dict):
+        try:
+            fresh = (time.time() - float(hit.get("ts", 0.0))) < _NWS_POINTS_MAX_AGE_SECONDS
+        except (TypeError, ValueError):
+            fresh = False
+        if fresh and all(isinstance(hit.get(n), str) and hit.get(n) for n in names):
+            return {n: hit[n] for n in names}
+    if _nws_recently_failed("points", key):
+        return None
+    try:
+        data = _nws_get(f"{_NWS_BASE}/points/{key}")
+    except Exception as e:
+        print(f"  [briefing-src] nws points lookup failed: {e}")
+        _nws_note_failure("points", key)
+        return None
+    props = data.get("properties") if isinstance(data, dict) else None
+    if not isinstance(props, dict):
+        _nws_note_failure("points", key)
+        return None
+    urls = {n: props.get(n) for n in names}
+    if not all(isinstance(u, str) and u.startswith(_NWS_BASE) for u in urls.values()):
+        _nws_note_failure("points", key)
+        return None
+    cache[key] = {**urls, "ts": time.time()}
+    try:
+        with _cache_lock:
+            _atomic_write_json(_NWS_POINTS_CACHE_FILE, cache)
+    except Exception:
+        pass
+    return urls
+
+
+def _nws_cached(kind: str, loc: tuple, ttl: float, fetch):
+    """fetch() at most once per `ttl` seconds per place; empties not kept.
+    An empty or raising fetch is remembered for _NWS_FAIL_TTL_SECONDS, and
+    inside that window this returns None at once (the exception is still
+    raised the first time)."""
+    place = _nws_key(*loc)
+    key = (kind, place)
+    now = time.time()
+    with _nws_mem_lock:
+        hit = _nws_mem.get(key)
+    if hit and (now - hit[0]) < ttl:
+        return hit[1]
+    if _nws_recently_failed(kind, place):
+        return None
+    try:
+        val = fetch()
+    except Exception:
+        _nws_note_failure(kind, place)
+        raise
+    if val:
+        with _nws_mem_lock:
+            _nws_mem[key] = (now, val)
+    else:
+        _nws_note_failure(kind, place)
+    return val
+
+
+def _parse_nws_time(raw) -> datetime.datetime | None:
+    """NWS ISO time (with a UTC offset) -> naive LOCAL datetime, the shape the
+    weather code compares with datetime.now(). None when unparseable."""
+    try:
+        dt = datetime.datetime.fromisoformat(str(raw))
+    except (TypeError, ValueError):
+        return None
+    if dt.tzinfo is None:
+        return dt
+    return dt.astimezone().replace(tzinfo=None)
+
+
+def _nws_observation(lat: float, lon: float) -> dict | None:
+    # One budget for the whole lookup (points + stations + readings).
+    deadline = time.monotonic() + _NWS_OBS_BUDGET_S
+
+    def _left() -> float:
+        return deadline - time.monotonic()
+
+    pts = _nws_points(lat, lon)
+    if not pts or _left() <= 0:
+        return None
+    stations = _nws_get(pts["observationStations"],
+                        timeout=min(_NWS_TIMEOUT, _left()))
+    ids = []
+    for feat in (stations.get("features") if isinstance(stations, dict) else None) or []:
+        sid = ((feat or {}).get("properties") or {}).get("stationIdentifier")
+        if isinstance(sid, str) and sid:
+            ids.append(sid)
+    # NWS lists the stations nearest first.
+    for sid in ids[:_NWS_MAX_STATIONS]:
+        if _left() <= 0:
+            print("  [briefing-src] nws observation out of time; "
+                  "no more stations tried")
+            break
+        try:
+            obs = _nws_get(f"{_NWS_BASE}/stations/"
+                           f"{urllib.parse.quote(sid)}/observations/latest",
+                           timeout=min(_NWS_TIMEOUT, _left()))
+        except Exception as e:
+            print(f"  [briefing-src] nws station reading failed: {e}")
+            continue
+        props = (obs.get("properties") if isinstance(obs, dict) else None) or {}
+        temp = props.get("temperature") or {}
+        val = temp.get("value") if isinstance(temp, dict) else None
+        if val is None:
+            continue                    # station not reporting temperature
+        try:
+            temp_c = float(val)
+        except (TypeError, ValueError):
+            continue
+        if str(temp.get("unitCode", "")).endswith("degF"):
+            temp_c = (temp_c - 32) * 5 / 9
+        try:
+            stamp = datetime.datetime.fromisoformat(str(props.get("timestamp")))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=datetime.timezone.utc)
+            age = (datetime.datetime.now(datetime.timezone.utc) - stamp).total_seconds()
+        except (TypeError, ValueError):
+            continue
+        if age > _NWS_OBS_MAX_AGE_SECONDS:
+            continue                    # stale reading: try the next station
+        desc = (props.get("textDescription") or "").strip().lower()
+        return {"temp_c": round(temp_c, 1),
+                "temp_f": int(round(temp_c * 9 / 5 + 32)),
+                "desc": desc}
+    return None
+
+
+def _weather_from_nws() -> dict | None:
+    loc = _resolve_location()
+    if loc is None:
+        return None
+    val = _nws_cached("obs", loc, _NWS_OBS_TTL_SECONDS,
+                      lambda: _nws_observation(*loc))
+    return dict(val) if val else None
+
+
+# NWS shortForecast text -> the weather categories skills/weather_briefing.py
+# uses for WMO codes. Most severe first: "Partly Sunny then Chance Rain" is rain.
+_NWS_CATEGORY_RULES = (
+    (re.compile(r"thunder|t-storm", re.I), "thunderstorm"),
+    (re.compile(r"snow|sleet|flurr|blizzard|wintry|freezing|\bice\b", re.I), "snow"),
+    (re.compile(r"rain|shower|drizzle", re.I), "rain"),
+    (re.compile(r"fog|haze|smoke|mist", re.I), "fog"),
+    (re.compile(r"(?:partly|mostly)\s+(?:cloudy|sunny|clear)", re.I), "cloudy"),
+    (re.compile(r"cloudy|overcast", re.I), "overcast"),
+    (re.compile(r"sunny|clear|fair", re.I), "clear"),
+)
+
+
+def nws_category(text: str) -> str:
+    for rx, cat in _NWS_CATEGORY_RULES:
+        if rx.search(text or ""):
+            return cat
+    return "unknown"
+
+
+def _nws_periods(url: str) -> list:
+    data = _nws_get(url)
+    props = (data.get("properties") if isinstance(data, dict) else None) or {}
+    periods = props.get("periods") or []
+    return [p for p in periods if isinstance(p, dict)]
+
+
+def _period_temp_c(period: dict) -> float | None:
+    try:
+        t = float(period.get("temperature"))
+    except (TypeError, ValueError):
+        return None
+    if str(period.get("temperatureUnit", "F")).upper() == "C":
+        return t
+    return (t - 32) * 5 / 9
+
+
+def _period_pop(period: dict) -> int | None:
+    """probabilityOfPrecipitation as an int, None when NWS gives none."""
+    pop = period.get("probabilityOfPrecipitation")
+    val = pop.get("value") if isinstance(pop, dict) else None
+    try:
+        return None if val is None else int(round(float(val)))
+    except (TypeError, ValueError):
+        return None
+
+
+def _location_or(loc):
+    if loc is not None:
+        try:
+            return float(loc[0]), float(loc[1])
+        except (TypeError, ValueError, IndexError):
+            return None
+    return _resolve_location()
+
+
+def _nws_hourly_fetch(lat: float, lon: float) -> list:
+    pts = _nws_points(lat, lon)
+    if not pts:
+        return []
+    out = []
+    for p in _nws_periods(pts["forecastHourly"]):
+        dt = _parse_nws_time(p.get("startTime"))
+        if dt is None:
+            continue
+        short = (p.get("shortForecast") or "").strip()
+        pop = _period_pop(p)
+        out.append({
+            "dt":           dt,
+            "hour_local":   dt.hour,
+            "temp_c":       _period_temp_c(p),
+            # 0 for a missing hourly chance, as the Open-Meteo hourly parse does:
+            # the hourly callers compare it with >=.
+            "precip_prob":  0 if pop is None else pop,
+            "precip_mm":    0.0,
+            "weather_code": -1,
+            "desc":         short.lower(),
+            "category":     nws_category(short),
+        })
+    return out
+
+
+def nws_hourly(loc=None) -> list:
+    """NWS hourly forecast in skills/weather_briefing's hourly shape ({dt
+    (naive local), hour_local, temp_c, precip_prob, precip_mm, weather_code,
+    desc, category}), or [] on any failure (outside the US, offline)."""
+    loc = _location_or(loc)
+    if loc is None:
+        return []
+    try:
+        val = _nws_cached("hourly", loc, _NWS_FORECAST_TTL_SECONDS,
+                          lambda: _nws_hourly_fetch(*loc))
+    except Exception as e:
+        print(f"  [briefing-src] nws hourly forecast failed: {e}")
+        return []
+    return list(val or [])
+
+
+def _nws_daily_fetch(lat: float, lon: float) -> dict:
+    pts = _nws_points(lat, lon)
+    if not pts:
+        return {}
+    periods = _nws_periods(pts["forecast"])
+    out: dict = {}
+    i = 0
+    while i < len(periods):
+        p = periods[i]
+        start = _parse_nws_time(p.get("startTime"))
+        if start is None:
+            i += 1
+            continue
+        d = start.date()
+        day = night = None
+        if p.get("isDaytime"):
+            day = p
+            nxt = periods[i + 1] if i + 1 < len(periods) else None
+            if nxt is not None and not nxt.get("isDaytime"):
+                night = nxt
+                i += 1
+        else:
+            night = p          # a leading "Tonight": today's day part is over
+        i += 1
+        if d in out:
+            continue
+        pops = [x for x in (_period_pop(day) if day else None,
+                            _period_pop(night) if night else None) if x is not None]
+        short = ((day or night).get("shortForecast") or "").strip()
+        out[d] = {
+            "date":         d,
+            "hi_c":         _period_temp_c(day) if day else None,
+            "lo_c":         _period_temp_c(night) if night else None,
+            "precip_prob":  max(pops) if pops else None,
+            "weather_code": -1,
+            "desc":         short.lower(),
+            "category":     nws_category(short),
+            "night_only":   day is None,
+        }
+    return out
+
+
+def nws_daily(loc=None) -> dict:
+    """NWS 7-day forecast as {local date: {date, hi_c, lo_c, precip_prob,
+    weather_code, desc, category, night_only}} (the shape of
+    skills/weather_briefing._fetch_daily_forecast), or {} on any failure.
+    hi from the daytime period, lo from the night after it, precip_prob the
+    larger of the two (None when NWS gives neither, never 0). After dark the
+    first entry is today's night only (hi None, night_only True)."""
+    loc = _location_or(loc)
+    if loc is None:
+        return {}
+    try:
+        val = _nws_cached("daily", loc, _NWS_FORECAST_TTL_SECONDS,
+                          lambda: _nws_daily_fetch(*loc))
+    except Exception as e:
+        print(f"  [briefing-src] nws daily forecast failed: {e}")
+        return {}
+    return dict(val or {})
+
+
 # ─── weather: cache fallback ─────────────────────────────────────────────
 
 def _save_weather_cache(data: dict) -> None:
@@ -233,11 +653,14 @@ def _weather_from_cache() -> dict | None:
 # ─── weather: public chain entry point ───────────────────────────────────
 
 def get_weather_data() -> dict | None:
-    """Try each weather source in order. Returns {temp_c, desc, source[, stale]}
-    or None if every layer failed."""
+    """Try each weather source in order. Returns {temp_c, desc, source[,
+    temp_f][, stale]} or None if every layer failed. NWS (the nearest station's
+    real reading) first; wttr last because without a configured home it is the
+    IP guess."""
     chain = [
-        ("wttr",       _weather_from_wttr),
+        ("nws",        _weather_from_nws),
         ("open-meteo", _weather_from_open_meteo),
+        ("wttr",       _weather_from_wttr),
     ]
     for label, fn in chain:
         try:

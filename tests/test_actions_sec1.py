@@ -362,16 +362,21 @@ class VolumeTests(unittest.TestCase):
         fake._get_pyautogui.return_value = None
         return fake
 
+    # 2026-12-11: volume_up / volume_down set the endpoint level exactly
+    # (tests/test_volume_nudge.py); the key press is only the fallback when
+    # the endpoint is unavailable - pinned unavailable here.
     def test_volume_up_presses_key(self):
         fake, pag = self._bc_with_pag()
-        with _patch_bc(fake):
+        with _patch_bc(fake), mock.patch.object(
+                A, "_endpoint_volume", side_effect=OSError("no device")):
             out = A._act_volume_up("")
         pag.press.assert_called_once_with("volumeup")
         self.assertEqual(out, "volume up")
 
     def test_volume_down_presses_key(self):
         fake, pag = self._bc_with_pag()
-        with _patch_bc(fake):
+        with _patch_bc(fake), mock.patch.object(
+                A, "_endpoint_volume", side_effect=OSError("no device")):
             out = A._act_volume_down("")
         pag.press.assert_called_once_with("volumedown")
         self.assertEqual(out, "volume down")
@@ -483,11 +488,13 @@ class VolumeTests(unittest.TestCase):
         fake_vol.SetMasterVolumeLevelScalar.assert_called_once_with(0.3, None)
 
     def test_volume_up_unavailable(self):
-        with _patch_bc(self._bc_no_pag()):
+        with _patch_bc(self._bc_no_pag()), mock.patch.object(
+                A, "_endpoint_volume", side_effect=OSError("no device")):
             self.assertEqual(A._act_volume_up(""), "pyautogui unavailable")
 
     def test_volume_down_unavailable(self):
-        with _patch_bc(self._bc_no_pag()):
+        with _patch_bc(self._bc_no_pag()), mock.patch.object(
+                A, "_endpoint_volume", side_effect=OSError("no device")):
             self.assertEqual(A._act_volume_down(""), "pyautogui unavailable")
 
     def test_volume_mute_unavailable(self):

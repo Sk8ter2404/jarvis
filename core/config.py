@@ -635,6 +635,20 @@ def model_route(function: str) -> str:
 #   On a local-only setup both answer identically: the cloud gate is closed,
 #   so only the local brain ever sees the toast.
 NOTIFY_SORTER_BACKEND = "local_first"
+# NOTIFY_PLAIN_SERVER_SUMMARY (bool, 2026-12-11; skills/notification_triage) -
+# live 12-11 14:04:37 a server's job-output mail toast was read aloud word for
+# word: its job number, "Terminated", "bash" and a script path. True (default):
+# a toast carrying the standard at/cron job-mail wording is spoken as "Sir, the
+# server finished a job." (queued as a status line, source
+# notification_triage:server, so PROACTIVE_STATUS_IDLE_S applies) - or, when
+# its text says terminated / killed / error / failed / a non-zero exit status,
+# "Sir, a server job reported a problem; the details are in the log." (a plain
+# notification, never held as a status line), and any
+# other spoken toast that reads like shell output (an absolute Unix path, a .sh
+# script, a leading "bash ") says only who sent it and that the details are in
+# the log. The notification log keeps the full text. False: the toast's title
+# and body are read as before. Read live.
+NOTIFY_PLAIN_SERVER_SUMMARY = True
 # BROWSER_AGENT_BACKEND — skills/browser_agent.py: "claude" | "local".
 #   "claude" (default): browser tasks are driven by Claude whenever a key is
 #     set (unchanged). "local": never send page content to Claude. There is no
@@ -1390,6 +1404,22 @@ PENDING_GREETING_FIRST = True
 # alert and urgent lines still speak. 0 = the next pass speaks it at once, as
 # before. Applies on the next start.
 PENDING_DEFER_GAP_S = 20
+# PROACTIVE_STATUS_IDLE_S (seconds, 2026-12-11; bobert_companion._speak_pending
+# and skills/system_pulse) - live 12-11 13:37:40 a "network / CPU / memory /
+# windows" pulse rundown was spoken 10 s after a weather answer, and the next
+# ask waited behind it; 13:39:45 a RAM alert followed straight after a turn,
+# both inside a "stressed" quiet window. An unprompted status line (the system
+# pulse, the RAM alert, a non-critical server line, a server job summary) is
+# said only once his last turn (voice or typed) is at least this many seconds
+# old and no stressed window is open; otherwise it is dropped (a figure that
+# waited is stale) and "what did I miss" can still name it. The pulse and the
+# CPU / RAM monitor HOLD their alerts while this applies (nothing queued, no
+# cooldown spent) and say them once he is idle; a nearly full C drive, a failed
+# print and RAM at RAM_REALERT_CRITICAL_PCT or over are never held (queued
+# urgent). Asking for a status always answers. The server's offline / on-
+# battery / disk-error / disabled-disk lines are not held. 0 = speak them right
+# away, as before. Applies on the next start.
+PROACTIVE_STATUS_IDLE_S = 1200.0
 
 # ARRIVAL_NEWS_WAIT_FOR_BRAIN (bool, v3.0.11; skills/daily_briefing/arrival_v2) -
 # live 2026-11-05: the arrival's news section timed out at 10:54:24 under its 8 s
@@ -2445,6 +2475,50 @@ ACTION_FIT_CAMERA_ASK_ENFORCE = True
 # _game_mode_fit_refusal). game_mode_off is unchanged. ACTION_FIT_MODE 'off'
 # still turns every rule off. False: rule 2 as before. Applies on the next start.
 ACTION_FIT_GAME_MODE_ENFORCE = True
+# ACTION_FIT_ROBOT_MOTION_ENFORCE (bool, 2026-12-11; core/action_fit rule 9) -
+# live 13:56:14 a bare "stop" (meant to cut JARVIS off) ran the desk robot's
+# stop action and latched it. True (default): a robot / rover move, explore
+# or reset action (by name shape, "<...>bot_move" ...) does not run when
+# sir's words name no robot and no robot action ran on his previous turn,
+# even while ACTION_FIT_MODE is 'shadow'; the follow-up round is told why.
+# A robot stop / e-stop / halt is NEVER refused by this rule. ACTION_FIT_MODE
+# 'off' still turns every rule off. False: no rule 9. Applies on the next start.
+ACTION_FIT_ROBOT_MOTION_ENFORCE = True
+# ACTION_FIT_RECALL_ANCHOR_ENFORCE (bool, 2026-12-11; core/action_fit rule 10)
+# - live 14:02:40 "the other one i mean", a follow-up to the reply just given,
+# ran session_memory_recall on the literal phrase; with no time named the
+# index fell back to the last 7 days and an unrelated session was read out.
+# True (default): session_memory_recall does not run when neither sir's words
+# nor its argument name a time or a recall / recap ask, even while
+# ACTION_FIT_MODE is 'shadow'; the follow-up round answers from the
+# conversation. ACTION_FIT_MODE 'off' still turns every rule off. False: no
+# rule 10. Applies on the next start.
+ACTION_FIT_RECALL_ANCHOR_ENFORCE = True
+# BARE_STOP_SHORTCUT (bool, 2026-12-11; core/stop_undo.is_bare_stop) - the same
+# live turn. True (default): a WHOLE line that is only a stop ("stop", "stop
+# it", "shut up", "quiet", "that's enough") never reaches the brain: it cuts
+# JARVIS's speech, pauses media that is playing, and otherwise says "Stopped,
+# sir." (bobert_companion._bare_stop_shortcut). A ringing alarm and a
+# background browser task still take "stop" first; "stop the music" and "stop
+# the <robot>" are not bare and route as before. False: the brain decides.
+BARE_STOP_SHORTCUT = True
+# UNDO_LAST_CHANGE_ROUTE (bool, 2026-12-11; core/stop_undo.plan_undo) - live
+# 14:00:26 "actually put it back" after "turn the volume down a little" ran
+# undo_last_move (the FILE-move undo) twice. True (default): "put it back" /
+# "change it back" / "undo that" within 2 minutes of a simple change runs its
+# inverse with no brain call (volume_down -> volume_up, mute -> unmute, pause
+# -> resume; bobert_companion.maybe_undo_last_change); a second one says it is
+# already back. After a file move, or with file / folder / move words, it
+# routes to undo_last_move (which still asks first). Anything else goes to the
+# brain as before. False: the brain decides.
+UNDO_LAST_CHANGE_ROUTE = True
+# ACTION_FIT_FILE_UNDO_ENFORCE (bool, 2026-12-11) - the same live turn. True
+# (default): undo_last_move does not run (and its move-back question is not
+# asked) when sir's words name no file / folder / move and no file was moved
+# on the turn before (bobert_companion._file_undo_fit_refusal, checked before
+# the pushback). No owner words (a proactive dispatch) is never judged.
+# False: undo_last_move runs whenever the brain picks it.
+ACTION_FIT_FILE_UNDO_ENFORCE = True
 # AWAY_RECAP_ROUTE (bool, 2026-11-17; core/owner_presence.is_away_recap_ask) -
 # live 16:02:13 "did you log anything while I was at school today?" got a
 # false "I've checked the logs, sir" and then the Claude-chats status; the real
@@ -2494,6 +2568,18 @@ REPEAT_LAST_LINE = True
 # same retry twice running are classified as before. False: 'again' counts, as
 # before. Applies on the next start.
 TONE_PLAIN_RETRY_EXEMPT = True
+# TONE_WEAK_CUE_MAX_WORDS (int, 2026-12-11; core/tone_detector.weak_cue_counts,
+# core/emotion_tracker) - live 12-11 13:57:05 a calm 30-word typed line that
+# said "running again" was tagged frustrated, then stressed, then 15 minutes of
+# proactive suppression and a concerned voice; "no wait i meant 5 minutes" was
+# tagged stressed on 'wait' three times. A line longer than this many words
+# whose only mood cue is a bare 'again' carries no mood; short lines ("do it
+# again") and any line with a second cue (a '!', a swear, a real urgency word,
+# a repeat of the last line, "I said") are classified as before. The emotion
+# tracker's lone 'wait' / 'stop' (any length) is stress only with a '!', a
+# clipped command, a loud or fast voice or a second intensifier or swear.
+# 0 = one weak word counts, as before (both rules). Read live.
+TONE_WEAK_CUE_MAX_WORDS = 10
 # BANTER_REPEAT_RETRY_SUPPRESS (bool, v3.0.11; skills/banter._detect_repeat_
 # question) - live 2026-11-05 15:01:08 "That's the 2nd time you've asked me that
 # today, sir." fired right after he retried an answer that had been wrong. True
@@ -2614,6 +2700,26 @@ BROWSER_TASK_BACKGROUND = True
 # with no brain round. A real query ("Resume by <artist>", "song:Resume")
 # is still a search. False: the old path exactly. Read live.
 PLAY_MUSIC_TRANSPORT_WORDS = True
+# MEDIA_RESUME_ROUTE (bool, 2026-12-11; core/dispatcher.media_resume_route,
+# bobert_companion._media_resume_route_reply / _session_resume_media_alias) -
+# live 14:07:16 "ok resume it" right after "pause the music" ran session_resume
+# (the conversation recall) and the song stayed paused. True (default): a
+# whole bare "resume" / "resume it" / "unpause" / "keep playing" / "play it
+# again" while media is paused (pause_music in the last 10 minutes, or the
+# Windows media session reads paused) runs resume_music with no brain round,
+# and a brain's session_resume then is resume_music unless his words name the
+# conversation. Nothing paused: the brain decides as before. False: the old
+# path exactly. Read live.
+MEDIA_RESUME_ROUTE = True
+# VOLUME_NUDGE_PCT (int 1-50, 2026-12-11; core/actions._nudge_volume) - live
+# 14:00-14:01 "turn the volume down a little" then "up a little" did not land
+# where it started: both pressed the Windows volume KEYS, whose step is the
+# driver's and never read back. volume_up / volume_down now set the master
+# volume exactly this many percent up / down from the level read back (down
+# then up returns to the start) and say the new level. 2 = one Windows key
+# step (the old feel). The key press is only the fallback when the audio
+# endpoint is unreadable. Read live.
+VOLUME_NUDGE_PCT = 2
 # MEDIA_TOGGLE_NO_FOLLOWUP (bool, v3.0.10, bobert_companion
 # _media_toggle_done) - live 2026-10-29 18:53:21 "pause movie": pause_music
 # answered "paused Chrome, sir", the reply was held for a second model round
@@ -2732,6 +2838,19 @@ PRINT_MILESTONE_ONE_LINE = True
 # lose a label he never gave. Scheduled / restored calls are untouched.
 # False: any label the model passes is kept (the old behaviour).
 TIMER_LABEL_GROUNDING = True
+# TIMER_CANCEL_GROUNDING (skills/timer.py cancel_timer / set_timer): live
+# 2026-12-11 "cancel that timer" right after a 3-minute timer cancelled "#3"
+# (the minutes read as an id), "never mind cancel that" after a 20-minute
+# reminder tried "#20", and "no wait I meant 5 minutes" cancelled a made-up
+# "#1" while both timers kept running. True (default): during an owner turn
+# a number he never said as an id, a duration, or "all" he never said is not
+# an id - "that" / "it" / "never mind" / a correction cancel the timer set
+# MOST RECENTLY; a correction ("no wait, I meant 5 minutes") that reaches only
+# set_timer replaces the timer just set; a label matches by its words ("the
+# laundry one"), and the remove_reminder_item list action tries a running
+# timer's label first. Outside an owner turn (scheduler, tests) ids stand.
+# False: the old behaviour (bare numbers are ids, any stray digit is an id).
+TIMER_CANCEL_GROUNDING = True
 # DEV_TODO_NOTES (core/onscreen_refs.dev_todo_note): live 2026-10-28 17:26
 # "We need to give the robot more voice lines." (said with the owner's robot's
 # name) ran the robot's speak action (it said an invented line); at 17:57 the same words got note_for_claude -
@@ -2764,6 +2883,22 @@ PASS_FUTURE_REFERS_BACK = True
 # appended line drops its own "sir" (the weather skill's 3.0.6 join rule).
 # False: every piece keeps its "sir" (the old behaviour).
 BRIEFING_SIR_ONCE = True
+# HOME_LAT / HOME_LON (float|None, 2026-12-11; skills/briefing_sources.
+# _resolve_location) - the home coordinates every weather answer, the morning
+# briefing and the HUD weather tile use. Set them ONLY in the untracked
+# data/user_settings.json (never commit values: the repo is public). When both
+# are set they win over the 30-day IP geo cache (geo_cache.json), which is then
+# neither read nor rewritten. None (default): locate by internet address
+# (ipapi, cached 30 days). The old OPEN_METEO_LAT / OPEN_METEO_LON keys still
+# apply (aliases in _apply_user_settings). No Settings-window row: a float that
+# can be blank or negative has no row type there (HAND_MOUSE_MIN_SCORE too).
+HOME_LAT = None
+HOME_LON = None
+# WEATHER_JACKET_BELOW_F (int, 2026-12-11; skills/weather_briefing.
+# _advice_line) - "do I need a jacket" answers yes when the forecast for the
+# window asked about dips below this many degrees Fahrenheit, or when its rain
+# chance reaches the umbrella threshold (a rain jacket). Otherwise no.
+WEATHER_JACKET_BELOW_F = 60
 # UNRESOLVED_OPEN_ASK (core/onscreen_refs.unresolved_open, checked in
 # core/actions._act_launch_app): live 2026-10-28 17:25:16 "can you open it up
 # so I can help you?" launched PowerShell - nothing said had named it. True
@@ -5005,7 +5140,10 @@ def _migrate_stale_default_overrides(path: str, data: dict) -> None:
 # None-default keys whose saved value is a FLOAT, not an int index (v3.0.29).
 # _apply_user_settings() gives them float(val) / None instead of int(val).
 _FLOAT_OR_NONE_KEYS = frozenset({"HAND_MOUSE_MIN_SCORE", "HAND_MOUSE_MIN_HAND_SIZE",
-                                 "HAND_MOUSE_ENGAGE_MAX_Y"})
+                                 "HAND_MOUSE_ENGAGE_MAX_Y",
+                                 # 2026-12-11: home coordinates; int() would
+                                 # cut 40.73 to 40 (tens of miles off).
+                                 "HOME_LAT", "HOME_LON"})
 # None-default keys whose saved value is a LIST (v3.0.29). Only these take one:
 # a list saved on an int|None index (MICROPHONE_INDEX, SPEAKER_INDEX) is still
 # dropped, as before - the audio code compares those numerically.
@@ -5056,6 +5194,10 @@ def _apply_user_settings() -> None:
     # key, so the mic-ambient daemon never autostarted ("not even learning").
     _LEGACY_KEY_ALIASES = {
         "AMBIENT_LISTENING_ENABLED": "AMBIENT_LISTEN_ENABLED",
+        # 2026-12-11: the weather home location moved out of the monolith
+        # (where a None assignment after the star import beat any setting).
+        "OPEN_METEO_LAT": "HOME_LAT",
+        "OPEN_METEO_LON": "HOME_LON",
     }
     _migrate_stale_default_overrides(path, data)
     g = globals()

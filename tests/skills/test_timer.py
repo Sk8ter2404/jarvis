@@ -808,5 +808,350 @@ class TimerLabelGroundingTests(unittest.TestCase):
         self.assertEqual(g("the 3d print", "timer for my 3d print"), "the 3d print")
 
 
+class TimerCancelGroundingTests(unittest.TestCase):
+    """TIMER_CANCEL_GROUNDING (live 2026-12-11). "cancel that timer" after a
+    3-minute timer reached cancel_timer as "3" (no timer #3), "never mind
+    cancel that" after a 20-minute reminder as "20 minutes | check the
+    laundry" (no timer #20), "no wait I meant 5 minutes" as "1". The model's
+    argument is checked against what he said this turn."""
+
+    def setUp(self):
+        self.mod, self.actions = load_skill_isolated("timer")
+        self.mod._timers.clear()
+        self.mod._next_id[0] = 1
+
+    def _turn(self, said):
+        bc = mock.MagicMock()
+        bc._turn_in_progress = [True]
+        bc._last_user_text = [said]
+        return mock.patch.dict("sys.modules", {"bobert_companion": bc})
+
+    def _set(self, args, said):
+        with self._turn(said), no_background_threads():
+            return _call_silently(self.actions["set_timer"], args)
+
+    def _cancel(self, args, said):
+        with self._turn(said):
+            return _call_silently(self.actions["cancel_timer"], args)
+
+    # (1) "cancel that" = the one just set; minutes are never an id.
+    def test_cancel_that_cancels_the_most_recent_not_the_minutes(self):
+        self._set("10 minutes", "set a timer for ten minutes")          # #1
+        self._set("3 minutes", "set a timer for three minutes")         # #2
+        self.mod._next_id[0] = 9
+        self._set("30 minutes", "set a timer for thirty minutes")       # #9
+        out = self._cancel("3", "cancel that timer")
+        self.assertIn("cancelled timer #9", out)
+        self.assertNotIn("#3", out)
+        self.assertEqual(sorted(self.mod._timers), [1, 2])
+
+    def test_live_3_minute_timer_then_cancel_that(self):
+        self._set("10 minutes", "set a timer for ten minutes")          # #1
+        self._set("3 minutes", "set a timer for 3 minutes")             # #2
+        out = self._cancel("3", "cancel that timer")
+        self.assertIn("cancelled timer #2", out)
+        self.assertIn(1, self.mod._timers)
+        self.assertNotIn(2, self.mod._timers)
+
+    def test_pipe_form_with_minutes_cancels_the_label(self):
+        self._set("20 minutes | check the laundry",
+                  "remind me in 20 minutes to check the laundry")       # #1
+        out = self._cancel("20 minutes | check the laundry",
+                           "actually never mind cancel that")
+        self.assertIn("cancelled timer #1", out)
+        self.assertNotIn("#20", out)
+        self.assertEqual(self.mod._timers, {})
+
+    def test_a_duration_argument_is_never_an_id(self):
+        self._set("10 minutes", "set a timer for ten minutes")          # #1
+        self._set("20 minutes", "set a timer for twenty minutes")       # #2
+        out = self._cancel("20 minutes", "never mind cancel that")
+        self.assertIn("cancelled timer #2", out)
+        self.assertNotIn("#20", out)
+        self.assertIn(1, self.mod._timers)
+
+    def test_a_number_he_said_is_still_an_id(self):
+        for said in ("cancel timer number 9", "cancel timer nine",
+                     "cancel timer #9", "cancel 9"):
+            with self.subTest(said=said):
+                self.mod._timers.clear()
+                self.mod._next_id[0] = 8
+                self._set("5 minutes", "set a timer for five minutes")   # #8
+                self._set("7 minutes", "set a timer for seven minutes")  # #9
+                self._set("1 minute", "set a timer for one minute")      # #10
+                out = self._cancel("9", said)
+                self.assertIn("cancelled timer #9", out)
+                self.assertEqual(sorted(self.mod._timers), [8, 10])
+
+    def test_no_turn_keeps_the_old_behaviour(self):
+        with no_background_threads():
+            self.actions["set_timer"]("10 minutes")                     # #1
+            self.actions["set_timer"]("3 minutes")                      # #2
+        self.assertEqual(self.actions["cancel_timer"]("3"),
+                         "no timer #3, sir.")
+        self.assertIn("cancelled timer #1", self.actions["cancel_timer"]("1"))
+
+    def test_never_no_timer_minutes_when_he_said_no_number(self):
+        for args in ("3", "20", "3 minutes", "20 minutes | check the laundry",
+                     "#3"):
+            with self.subTest(args=args):
+                self.mod._timers.clear()
+                self.mod._next_id[0] = 1
+                self._set("20 minutes | check the laundry",
+                          "remind me in 20 minutes to check the laundry")
+                out = self._cancel(args, "cancel that")
+                self.assertNotRegex(out, r"no timer #\d")
+                self.assertEqual(self.mod._timers, {})
+
+    def test_the_timer_with_several_still_cancels_soonest(self):
+        self._set("30 minutes | far", "30 minute timer for far")       # #1
+        self._set("5 minutes | soon", "5 minute timer for soon")       # #2
+        self._set("20 minutes | mid", "20 minute timer for mid")       # #3
+        out = self._cancel("", "cancel the timer")
+        self.assertIn("#2", out)
+        self.assertEqual(sorted(self.mod._timers), [1, 3])
+
+    def test_stray_digit_fallback_is_gone(self):
+        with no_background_threads():
+            self.actions["set_timer"]("20 minutes | check the laundry")
+        self.mod._next_id[0] = 20
+        with no_background_threads():
+            self.actions["set_timer"]("5 minutes | tea")                # #20
+        out = self.actions["cancel_timer"]("20 minutes | the oven")
+        self.assertIn("don't see a timer", out)
+        self.assertEqual(sorted(self.mod._timers), [1, 20])
+
+    def test_setting_off_keeps_the_stray_digit(self):
+        from core import config as cfg
+        self._set("20 minutes | check the laundry",
+                  "remind me in 20 minutes to check the laundry")
+        self.mod._next_id[0] = 20
+        self._set("5 minutes", "set a timer for five minutes")          # #20
+        with mock.patch.object(cfg, "TIMER_CANCEL_GROUNDING", False):
+            out = self._cancel("20 minutes | check the laundry",
+                               "never mind cancel that")
+        self.assertIn("cancelled timer #20", out)    # the old (wrong) answer
+
+    # (2) "no wait, I meant 5 minutes" replaces the timer just set.
+    def _set_3_then_correct(self):
+        self.mod._next_id[0] = 3
+        self._set("10 minutes", "set a timer for 10 minutes")           # #3
+        return "no wait i meant 5 minutes"
+
+    def test_correction_with_an_invented_id_cancels_the_one_just_set(self):
+        said = self._set_3_then_correct()
+        out = self._cancel("1", said)
+        self.assertIn("cancelled timer #3", out)
+        set_out = self._set("5 minutes", said)
+        self.assertTrue(set_out.startswith("timer #4 set"), set_out)
+        self.assertEqual(list(self.mod._timers), [4])
+        left = self.mod._timers[4][2] - time.time()
+        self.assertTrue(290 < left <= 300, left)
+
+    def test_correction_with_only_set_timer_replaces(self):
+        said = self._set_3_then_correct()
+        out = self._set("5 minutes", said)
+        self.assertTrue(out.startswith("replaced timer #3 with timer #4"), out)
+        self.assertEqual(list(self.mod._timers), [4])
+
+    def test_correction_cancel_all_keeps_unrelated_timers(self):
+        self._set("45 minutes | bread", "45 minute timer for the bread")  # #1
+        said = self._set_3_then_correct()
+        out = self._cancel("all", said)
+        self.assertIn("cancelled timer #3", out)
+        self.assertIn(1, self.mod._timers)
+        self._set("5 minutes", said)
+        self.assertEqual(sorted(self.mod._timers), [1, 4])
+
+    def test_cancel_all_my_timers_still_clears_everything(self):
+        self._set("45 minutes", "45 minute timer")
+        self._set("10 minutes", "10 minute timer")
+        out = self._cancel("all", "cancel all my timers")
+        self.assertEqual(out, "cancelled 2 timer(s), sir.")
+        self.assertEqual(self.mod._timers, {})
+
+    def test_a_late_or_unprompted_correction_replaces_nothing(self):
+        said = self._set_3_then_correct()
+        self.mod._last_set[1] -= self.mod._REPLACE_WINDOW_S + 1
+        out = self._set("5 minutes", said)
+        self.assertTrue(out.startswith("timer #4 set"), out)
+        self.assertEqual(sorted(self.mod._timers), [3, 4])
+        # Nothing set in an owner turn before: nothing to replace.
+        self.mod._timers.clear()
+        self.mod._last_set[:] = [0, 0.0, ""]
+        out = self._set("5 minutes", "actually make it 5 minutes")
+        self.assertIn("set", out)
+        self.assertEqual(len(self.mod._timers), 1)
+
+    def test_another_timer_is_not_a_correction(self):
+        self._set_3_then_correct()
+        self._set("5 minutes | eggs",
+                  "actually set another timer for 5 minutes for the eggs")
+        self.assertEqual(sorted(self.mod._timers), [3, 4])
+
+    def test_cancel_then_set_in_one_reply_cancels_once(self):
+        self._set("45 minutes | bread", "45 minute timer for the bread")  # #1
+        said = self._set_3_then_correct()
+        self._cancel("", said)
+        self._set("5 minutes", said)
+        self.assertEqual(sorted(self.mod._timers), [1, 4])
+
+    def test_two_sets_in_the_correction_turn_replace_only_once(self):
+        said = self._set_3_then_correct()
+        self._set("5 minutes", said)                                    # #4
+        self._set("6 minutes", said)                                    # #5
+        self.assertEqual(sorted(self.mod._timers), [4, 5])
+
+    # (3) a label by its words.
+    def test_cancel_by_label_words(self):
+        for target in ("the laundry one", "laundry reminder",
+                       "check the laundry"):
+            with self.subTest(target=target):
+                self.mod._timers.clear()
+                self.mod._next_id[0] = 1
+                self._set("10 minutes | tea", "tea timer ten minutes")
+                self._set("20 minutes | check the laundry",
+                          "remind me in 20 minutes to check the laundry")
+                out = self._cancel(target, f"cancel {target}")
+                self.assertIn("cancelled timer #2", out)
+                self.assertEqual(list(self.mod._timers), [1])
+
+    def test_unmatched_label_stays_honest(self):
+        self._set("20 minutes | check the laundry",
+                  "remind me in 20 minutes to check the laundry")
+        out = self._cancel("the pizza timer", "cancel the pizza timer")
+        self.assertIn("don't see a timer", out)
+        self.assertEqual(len(self.mod._timers), 1)
+
+    def test_his_label_wins_over_a_bare_cancel(self):
+        self._set("20 minutes | check the laundry",
+                  "remind me in 20 minutes to check the laundry")      # #1
+        self._set("10 minutes | tea", "tea timer ten minutes")          # #2
+        out = self._cancel("", "cancel the laundry one")
+        self.assertIn("cancelled timer #1", out)
+        self.assertEqual(list(self.mod._timers), [2])
+
+    def test_by_label_helper(self):
+        by_label = self.actions["cancel_timer"].by_label
+        self._set("20 minutes | check the laundry",
+                  "remind me in 20 minutes to check the laundry")
+        self.assertIsNone(by_label("call the dentist"))
+        self.assertIsNone(by_label(""))
+        self.assertEqual(len(self.mod._timers), 1)
+        self.assertIn("cancelled timer #1", by_label("check the laundry"))
+        self.assertIsNone(by_label("check the laundry"))   # nothing left
+
+    # Review 2026-12-11: a duration names the timer SET for that long.
+    def test_cancel_the_10_minute_timer_cancels_that_one(self):
+        for order in ("3 first", "10 first"):
+            for args, said in (("10 minutes", "cancel the 10 minute timer"),
+                               ("10", "cancel the 10 minute timer"),
+                               ("", "cancel the ten minute one"),
+                               ("10 minutes", "cancel the ten minute one")):
+                with self.subTest(order=order, args=args, said=said):
+                    self.mod._timers.clear()
+                    self.mod._next_id[0] = 1
+                    pair = [("3 minutes | eggs", "3 minute timer for eggs"),
+                            ("10 minutes | pasta",
+                             "10 minute timer for pasta")]
+                    if order == "10 first":
+                        pair.reverse()
+                    for a, s in pair:
+                        self._set(a, s)
+                    ten = 2 if order == "3 first" else 1
+                    out = self._cancel(args, said)
+                    self.assertIn(f"cancelled timer #{ten}", out)
+                    self.assertEqual(list(self.mod._timers), [3 - ten])
+
+    def test_a_duration_no_timer_has_is_honest(self):
+        self._set("3 minutes", "set a timer for 3 minutes")
+        self._set("20 minutes", "set a timer for 20 minutes")
+        out = self._cancel("10 minutes", "cancel the 10 minute timer")
+        self.assertIn("don't see a timer matching '10 minutes'", out)
+        self.assertEqual(sorted(self.mod._timers), [1, 2])
+
+    def test_two_timers_of_that_length_ask_for_the_number(self):
+        self._set("10 minutes | pasta", "10 minute timer for pasta")
+        self._set("10 minutes | rice", "10 minute timer for rice")
+        out = self._cancel("10 minutes", "cancel the 10 minute timer")
+        self.assertIn("say the number: #1, #2", out)
+        self.assertEqual(sorted(self.mod._timers), [1, 2])
+
+    def test_no_turn_duration_argument_matches_the_length(self):
+        with no_background_threads():
+            self.actions["set_timer"]("10 minutes")                     # #1
+            self.actions["set_timer"]("3 minutes")                      # #2
+        out = _call_silently(self.actions["cancel_timer"], "10 minutes")
+        self.assertIn("cancelled timer #1", out)
+        self.assertEqual(list(self.mod._timers), [2])
+
+    def test_a_restored_timer_matches_by_time_left(self):
+        now = time.time()
+        with no_background_threads():
+            self.mod.restore_timers([
+                {"id": 1, "message": "eggs", "fire_at": now + 170},
+                {"id": 2, "message": "pasta", "fire_at": now + 590}])
+        out = self._cancel("3 minutes", "cancel the 3 minute timer")
+        self.assertIn("cancelled timer #1", out)
+
+    # Review 2026-12-11: ordinals and "cancel three" name the id.
+    def test_ordinals_and_number_words_name_the_id(self):
+        for args, said in (("2", "cancel the second timer"),
+                           ("2", "cancel the second one"),
+                           ("3", "cancel three"),
+                           ("3", "cancel the third reminder")):
+            with self.subTest(said=said):
+                self.mod._timers.clear()
+                self.mod._next_id[0] = 1
+                self._set("20 minutes", "set a timer for twenty minutes")
+                self._set("30 minutes", "set a timer for thirty minutes")
+                self._set("5 minutes", "set a timer for five minutes")
+                out = self._cancel(args, said)
+                self.assertIn(f"cancelled timer #{args}", out)
+
+    def test_said_names_id_edges(self):
+        f = self.mod._said_names_id
+        self.assertTrue(f("cancel the second timer", 2))
+        self.assertFalse(f("cancel the 30 second timer", 2))
+        self.assertFalse(f("set a second timer", 2))
+        self.assertFalse(f("cancel three minute timer", 3))
+
+    def test_an_ungrounded_number_with_several_running_asks(self):
+        self._set("20 minutes", "set a timer for twenty minutes")
+        self._set("30 minutes", "set a timer for thirty minutes")
+        self._set("5 minutes", "set a timer for five minutes")
+        out = self._cancel("2", "cancel the timer for the oven")
+        self.assertIn("say the number: #1, #2, #3", out)
+        self.assertEqual(sorted(self.mod._timers), [1, 2, 3])
+
+    # Review 2026-12-11: the correction backstop is not too eager.
+    def test_a_new_labelled_timer_is_not_a_correction(self):
+        for said, args in (
+                ("nope, set a pasta timer for 10 minutes",
+                 "10 minutes | pasta"),
+                ("wait for it... set a timer for 9 minutes", "9 minutes"),
+                ("i mean it, set an egg timer for 6 minutes",
+                 "6 minutes | egg")):
+            with self.subTest(said=said):
+                self.mod._timers.clear()
+                self.mod._next_id[0] = 1
+                self.mod._last_set[:] = [0, 0.0, ""]
+                self.mod._last_cancel_at[0] = 0.0
+                self._set("3 minutes | tea", "set a tea timer for 3 minutes")
+                out = self._set(args, said)
+                self.assertTrue(out.startswith("timer #2 set"), out)
+                self.assertEqual(sorted(self.mod._timers), [1, 2])
+
+    def test_a_correction_naming_the_same_label_replaces(self):
+        self._set("3 minutes | tea", "set a tea timer for 3 minutes")
+        out = self._set("5 minutes | tea", "no wait, make the tea one 5 minutes")
+        self.assertTrue(out.startswith("replaced timer #1 with timer #2"), out)
+        self.assertEqual(list(self.mod._timers), [2])
+
+    def test_i_mean_with_a_duration_is_still_a_correction(self):
+        self.assertTrue(self.mod._is_correction("i mean 5 minutes"))
+        self.assertFalse(self.mod._is_correction("i mean it, set an egg timer"))
+
+
 if __name__ == "__main__":
     unittest.main()

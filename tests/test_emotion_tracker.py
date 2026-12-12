@@ -398,5 +398,50 @@ class LoneSwearTests(unittest.TestCase):
                     "stressed")
 
 
+class WeakCueTests(unittest.TestCase):
+    """TONE_WEAK_CUE_MAX_WORDS (2026-12-11): live 12-11 13:57:05 "[emotion]
+    frustrated (phrase=again)" on a calm 30-word line, and 13:33:45 "[emotion]
+    stressed (phrase=wait)" on a plain correction. One weak word is not a
+    mood on its own. Synthetic text."""
+
+    LONG = ("so I was thinking about getting into cycling again but my legs "
+            "are sore and it is cold out so what do you think I should do")
+
+    def test_long_calm_again_line_has_no_label(self):
+        self.assertIsNone(et.classify_emotion(self.LONG, DAY).label)
+
+    def test_correction_with_a_lone_wait_has_no_label(self):
+        self.assertIsNone(
+            et.classify_emotion("no wait i meant 5 minutes", DAY).label)
+        self.assertIsNone(
+            et.classify_emotion("wait, I meant the other folder", DAY).label)
+
+    def test_real_stress_and_frustration_keep_their_labels(self):
+        for text, label in (("Stop it now!", "stressed"),
+                            ("Wait wait wait STOP!", "stressed"),
+                            ("ugh, this damn thing", "stressed"),
+                            ("wait, wait, I meant the other one", "stressed"),
+                            ("I said open the file", "frustrated"),
+                            ("do it again", "frustrated"),
+                            ("open it again", "frustrated"),
+                            (self.LONG + "!", "frustrated")):
+            with self.subTest(text=text):
+                self.assertEqual(et.classify_emotion(text, DAY).label, label)
+
+    def test_a_lone_wait_with_a_loud_voice_is_still_stress(self):
+        loud = ProsodyHints(hour=14, rms=0.9, rms_baseline=0.1)
+        self.assertEqual(
+            et.classify_emotion("no wait i meant 5 minutes", loud).label,
+            "stressed")
+
+    def test_zero_restores_the_single_word_rules(self):
+        with mock.patch("core.config.TONE_WEAK_CUE_MAX_WORDS", 0):
+            self.assertEqual(et.classify_emotion(self.LONG, DAY).label,
+                             "frustrated")
+            self.assertEqual(
+                et.classify_emotion("no wait i meant 5 minutes", DAY).label,
+                "stressed")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -194,6 +194,57 @@ def youtube_play_route(utterance) -> str | None:
         return None
 
 
+# ── Single-command route: "play X on YouTube Music" (2026-12-11) ──────────
+# Live 14:05:35 "play back in black by ac dc on youtube music": _YT_PLAY_RE
+# needs the line to END at "youtube", streaming_route rejects the "music"
+# tail, so the brain picked youtube_play - regular YouTube, F for full
+# screen, a maximized window. A whole "play / put on / listen to <X> on
+# YouTube Music" now runs youtube_music. A vague object or an extra clause
+# (a monitor too: music does not take a screen) stays with the brain.
+_YTM_PLAY_RE = re.compile(
+    r"^(?:play|plays|put\s+on|listen\s+to)\s+(.+?)\s+(?:on|from|in)\s+"
+    r"(?:the\s+)?(?:you\s?tube|yt)\s+music"
+    r"(?:[\s,]+(?:please|for\s+me|now))?$", re.IGNORECASE)
+
+
+def youtube_music_route(utterance) -> str | None:
+    """``"[ACTION: youtube_music, <X>]"`` for a whole "play <X> on YouTube
+    Music" request (a leading wake word / "can you" / "please" included),
+    else None. Never raises."""
+    try:
+        if not isinstance(utterance, str) or not utterance.strip():
+            return None
+        s = _YT_WAKE_LEAD_RE.sub("", utterance, count=1)
+        s = _strip_lead_filler(s)
+        s = " ".join(_strip(s).split())
+        m = _YTM_PLAY_RE.match(s)
+        if not m:
+            return None
+        query = " ".join(_strip_play_filler(_strip(m.group(1) or "")).split())
+        if re.match(r"^(?:that|this|the\s+one)\b", query, re.IGNORECASE):
+            return None
+        if (not query or query.lower() in _YT_VAGUE_OBJECTS
+                or len(query) > _YT_ROUTE_MAX_ARG
+                or any(c in query for c in "[]|\r\n")):
+            return None
+        return f"[ACTION: youtube_music, {query}]"
+    except Exception:
+        return None
+
+
+_YTM_WORDS_RE = re.compile(r"\b(?:you\s?tube|yt)\s+music\b", re.IGNORECASE)
+
+
+def says_youtube_music(utterance) -> bool:
+    """True when the owner's words name YouTube Music ("on youtube music",
+    "yt music"). Never raises."""
+    try:
+        return bool(isinstance(utterance, str)
+                    and _YTM_WORDS_RE.search(utterance))
+    except Exception:
+        return False
+
+
 # ── The search action on a PLAY request (2026-10-15) ──────────────────────
 # Live 21:21:52 "Jarvis, play it on YouTube instead. It's broken on Apple
 # Music." - "it" keeps the request away from youtube_play_route (only the
@@ -370,6 +421,70 @@ def video_transport_route(utterance) -> str | None:
             return None
         return ("[ACTION: resume_music]" if m.group("resume")
                 else "[ACTION: pause_music]")
+    except Exception:
+        return None
+
+
+# ── "Resume it" right after a pause (2026-12-11) ──────────────────────────
+# Live 14:07:16 "ok resume it", 20 s after "pause the music", ran
+# session_resume (the CONVERSATION recall: "no clear recollection of where we
+# left off") and the song stayed paused; the same words at 14:07:35 resumed
+# it - a coin flip in the brain. A WHOLE bare resume ("resume", "resume it",
+# "unpause", "continue the music", "keep playing", "start it again", "play it
+# again") is resume_music, but ONLY while media is paused: pause_music ran in
+# the last MEDIA_RESUME_WINDOW_S seconds, or a media session reads paused.
+# Otherwise None - "Play It Again" is a song, and "resume our conversation"
+# / "where did we leave off" never match.
+MEDIA_RESUME_WINDOW_S = 600.0
+_MEDIA_RESUME_LEAD_RE = re.compile(
+    r"^(?:(?:ok|okay|alright|all\s+right|now|and|so|yeah|yes)\s+)+")
+_MEDIA_RESUME_OBJ = (r"(?:it|that|this|(?:the|my)\s+(?:music|song|track|"
+                     r"video|media|audio|playback))")
+_MEDIA_RESUME_TAIL = r"(?:\s+again)?(?:\s+(?:please|sir|now|jarvis))*$"
+_MEDIA_RESUME_RE = re.compile(
+    r"^(?:resume(?:\s+playing)?(?:\s+" + _MEDIA_RESUME_OBJ + r")?"
+    r"|un-?\s?pause(?:\s+" + _MEDIA_RESUME_OBJ + r")?"
+    r"|(?:continue|carry\s+on)(?:\s+playing)?(?:\s+" + _MEDIA_RESUME_OBJ + r")?"
+    r"|keep\s+(?:it\s+)?playing"
+    r"|start\s+(?:it|that|the\s+music|the\s+song)\s+(?:again|back\s+up)"
+    r"|play\s+(?:it|that)\s+again)" + _MEDIA_RESUME_TAIL)
+# Review 2026-12-11: a bare "continue" / "carry on" (or "continue it") also
+# steers an agent / screen task or asks JARVIS to keep talking, and a media
+# session can read paused for hours (a YouTube tab paused long ago). Those
+# words are a resume only right after a pause_music, never on a stale
+# paused session alone.
+_MEDIA_RESUME_SOFT_RE = re.compile(
+    r"^(?:continue|carry\s+on)(?:\s+(?:it|that|this))?" + _MEDIA_RESUME_TAIL)
+
+
+def media_resume_route(utterance, *, recent_pause_age_s=None,
+                       media_paused=False) -> str | None:
+    """``"[ACTION: resume_music]"`` for a WHOLE bare resume ("ok resume
+    it", "unpause", "play it again") while media is paused, else None.
+
+    ``recent_pause_age_s``: seconds since the last pause_music (None = none
+    on record). ``media_paused``: a bool, or a no-argument callable read
+    only when the words match and no recent pause did (a media-session read
+    costs time). Never raises."""
+    try:
+        if not isinstance(utterance, str) or not utterance.strip():
+            return None
+        s = _transport_norm(utterance)
+        s = _YT_WAKE_LEAD_RE.sub("", s, count=1)
+        s = " ".join(_strip_lead_filler(s).split())
+        s = _MEDIA_RESUME_LEAD_RE.sub("", s)
+        s = " ".join(_strip_lead_filler(s).split())
+        if not _MEDIA_RESUME_RE.match(s):
+            return None
+        recent = (isinstance(recent_pause_age_s, (int, float))
+                  and 0 <= float(recent_pause_age_s) <= MEDIA_RESUME_WINDOW_S)
+        if not recent:
+            if _MEDIA_RESUME_SOFT_RE.match(s):
+                return None
+            paused = media_paused() if callable(media_paused) else media_paused
+            if not paused:
+                return None
+        return "[ACTION: resume_music]"
     except Exception:
         return None
 

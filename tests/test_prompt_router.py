@@ -2099,6 +2099,17 @@ class DeclineRecheckTests(unittest.TestCase):
         self.assertEqual(pr.decline_recheck(object(), object(), object()), "")
         self.assertEqual(pr.nearest_action(None, None), "")
 
+    def test_a_trailed_off_line_gets_no_offer(self):
+        # Live 2026-12-11 14:04:52: a trailed-off line is no request, so a
+        # decline of it never offers a note for Claude.
+        self.assertEqual(
+            pr.decline_recheck("I'm afraid I've no way to check that, sir.",
+                               "yo can you uh what was i gonna ask",
+                               ["note_for_claude"]), "")
+        self.assertEqual(pr.decline_recheck(LIVE_DECLINE, LIVE_DECLINE_ASK,
+                                            ["note_for_claude"]),
+                         pr.DECLINE_NOTE_OFFER)
+
 
 class FreeMemoryRoutingTests(unittest.TestCase):
     """2026-11-17: "clear the RAM" (live 2026-11-16 12:11:36 the model

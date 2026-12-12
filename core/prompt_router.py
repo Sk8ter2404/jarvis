@@ -736,6 +736,12 @@ _SECTION_KEYWORDS: Dict[str, List[str]] = {
         # 2026-10-01: "what's it like outside" named no weather word, so its
         # follow-up 'and what about tomorrow?' had nothing to inherit.
         "like outside",
+        # 2026-12-11: "do i need a jacket" (x4) loaded no weather section and
+        # the brain said it could not tell without the forecast; the action
+        # now answers jacket / umbrella questions yes or no. "is it gonna rain
+        # later" routed nothing either.
+        "jacket", "a coat", "need an umbrella", "bring an umbrella",
+        "gonna rain", "rain later",
     ],
     "PATTERN LEARNING": [
         "my patterns", "my habits", "learned about me", "my routine",
@@ -2358,6 +2364,11 @@ def decline_recheck(reply: str, user_text: str, action_names=()) -> str:
     anything; pure; never raises."""
     try:
         if not (user_text or "").strip() or not is_flat_decline(reply):
+            return ""
+        # 2026-12-11: a trailed-off line ("yo can you uh what was i gonna
+        # ask") is no request - live 14:04 it got the note-for-Claude offer.
+        from core import fast_paths
+        if fast_paths.is_trailing_off(user_text):
             return ""
         names = set(action_names or ())
         # Review of the live fix: a yes to "Shall I try shut down instead?"

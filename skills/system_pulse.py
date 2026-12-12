@@ -126,18 +126,22 @@ PULSE_CACHE_MAX_AGE_SECONDS = 20.0
 
 # ─── speech queue (mirrors the pattern used by sibling skills) ───────────
 
-def _enqueue_speech(message: str) -> None:
+def _enqueue_speech(message: str, urgent: bool = False) -> None:
     """Route a proactive pulse announcement through bobert_companion's public
     proactive_announce() API when available, falling back to a direct atomic
     write against pending_speech.json via the shared `_atomic_write_json`
     helper so this writer can't race with sibling skills that touch the same
-    queue file."""
+    queue file. ``urgent`` (_urgent_reason): queued urgent, so the drain's
+    status gate never drops it."""
     try:
         import importlib
         bc = importlib.import_module("bobert_companion")
         announcer = getattr(bc, "proactive_announce", None)
         if callable(announcer):
-            announcer(message, source="pulse")
+            if urgent:
+                announcer(message, source="pulse", urgent=True)
+            else:
+                announcer(message, source="pulse")
             return
     except Exception:
         pass
@@ -1916,6 +1920,40 @@ def _drop_owned_battery_reason(reasons):
     return [(k, lead) for k, lead in reasons if k != "battery"]
 
 
+def _status_quiet_reason() -> str:
+    """Why the companion says an unprompted status line must wait (bobert_
+    companion.status_speech_quiet_reason: he spoke within PROACTIVE_STATUS_
+    IDLE_S, or he sounds stressed), '' = speak. Only an already-loaded
+    companion is asked (never imported here). Never raises ('')."""
+    try:
+        bc = sys.modules.get("bobert_companion")
+        fn = getattr(bc, "status_speech_quiet_reason", None) if bc else None
+        return str(fn() or "") if callable(fn) else ""
+    except Exception:
+        return ""
+
+
+# Abnormal reasons that are never held for PROACTIVE_STATUS_IDLE_S and are
+# queued urgent (review 2026-12-11): the C drive nearly full and a failed
+# print; "ram" only at RAM_REALERT_CRITICAL_PCT or over (_urgent_reason).
+_URGENT_REASON_KEYS = frozenset({"disk", "bambu_fail"})
+
+
+def _urgent_reason(key: str, pulse) -> bool:
+    """True for an abnormal reason that must not wait for him to go idle.
+    Never raises (False)."""
+    try:
+        if key in _URGENT_REASON_KEYS:
+            return True
+        if key == "ram":
+            from core import config as _cfg
+            crit = float(getattr(_cfg, "RAM_REALERT_CRITICAL_PCT", 0) or 0)
+            return crit > 0 and float((pulse or {}).get("ram_pct") or 0) >= crit
+        return False
+    except Exception:
+        return False
+
+
 def _proactive_loop() -> None:
     time.sleep(INITIAL_PROACTIVE_DELAY_SECONDS)
     while True:
@@ -1932,6 +1970,18 @@ def _proactive_loop() -> None:
                     (k, lead) for (k, lead) in reasons
                     if (now - _last_abnormal_alert.get(k, 0.0)) > PROACTIVE_COOLDOWN_SECONDS
                 ]
+            _quiet = _status_quiet_reason() if fresh_reasons else ""
+            if _quiet:
+                # PROACTIVE_STATUS_IDLE_S (2026-12-11): not now, and the
+                # cool-down is NOT stamped, so a later tick can say it once
+                # he has been idle long enough - except the news that cannot
+                # wait (review 2026-12-11: the disk nearly full, a failed
+                # print, memory heading for out-of-memory).
+                urgent_only = [(k, lead) for k, lead in fresh_reasons
+                               if _urgent_reason(k, pulse)]
+                if len(urgent_only) < len(fresh_reasons):
+                    print(f"  [pulse] proactive held: {_quiet}")
+                fresh_reasons = urgent_only
             if fresh_reasons:
                 # Lead the report with the first abnormal item, then drop the
                 # full pulse sentence behind it so the user gets context.
@@ -1943,7 +1993,11 @@ def _proactive_loop() -> None:
                 else:
                     message = _format_report(pulse, lead=lead, lead_key=key,
                                              proactive=True)
-                _enqueue_speech(message)
+                if any(_urgent_reason(k, pulse) for k, _ in fresh_reasons):
+                    # Urgent: the drain's status gate never drops it.
+                    _enqueue_speech(message, urgent=True)
+                else:
+                    _enqueue_speech(message)
                 with _alert_lock:
                     for k, _ in fresh_reasons:
                         _last_abnormal_alert[k] = now

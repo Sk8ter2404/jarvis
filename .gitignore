@@ -106,6 +106,7 @@ unified_hud_geometry.json
 JARVIS_MANUAL.xlsx
 geo_cache.json
 weather_cache.json
+nws_points_cache.json
 notification_rules.json
 mcp_servers.json
 pending_speech.json

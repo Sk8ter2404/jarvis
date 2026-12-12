@@ -135,6 +135,64 @@ class LiveTurnsTests(unittest.TestCase):
         self.assertEqual(sorted(by_id.values()), ["c006", "c030", "c032"])
 
 
+class RecallAnchorRuleTests(unittest.TestCase):
+    """Rule 10 (2026-12-11, live 14:02:40): "the other one i mean", a
+    follow-up to the reply just given, ran session_memory_recall on the
+    literal phrase and an unrelated session was read out."""
+
+    def test_the_live_follow_up_is_refused(self):
+        rule, reason = af.check_rule("the other one i mean",
+                                     "session_memory_recall",
+                                     "the other one i mean",
+                                     recall_anchor=True)
+        self.assertEqual(rule, af.RULE_RECALL_NO_ANCHOR)
+        self.assertIn("conversation above", reason)
+        for text in ("that one", "I mean the second"):
+            with self.subTest(text=text):
+                self.assertEqual(af.check_rule(
+                    text, "session_memory_recall", text,
+                    recall_anchor=True)[0], af.RULE_RECALL_NO_ANCHOR)
+
+    def test_real_recalls_still_fit(self):
+        for text in ("what did we do yesterday",
+                     "summarize what we talked about",
+                     "what was I working on",
+                     "what do you remember about my truck",
+                     "recap our conversation",
+                     "where did we leave off this morning",
+                     "Jarvis, sum up what we've been chatting about today.",
+                     "what did I just ask you",
+                     "what have we discussed",
+                     "remind me what my last question was",
+                     # Review 2026-12-11 probes.
+                     "what did you say about the printer the other day",
+                     "what was that recipe from the other night",
+                     "what did you tell me about the printer",
+                     "that thing you mentioned a few days back",
+                     "what was the song from a while ago",
+                     "what did we look at last tuesday"):
+            with self.subTest(text=text):
+                self.assertEqual(af.check_rule(
+                    text, "session_memory_recall", text,
+                    recall_anchor=True), (0, None))
+        # An argument that names the time is enough on its own.
+        self.assertEqual(af.check_rule(
+            "and the other one", "session_memory_recall",
+            "what did we do last night", recall_anchor=True), (0, None))
+
+    def test_off_and_other_actions_untouched(self):
+        self.assertEqual(af.check_rule("the other one i mean",
+                                       "session_memory_recall",
+                                       "the other one i mean"), (0, None))
+        self.assertEqual(af.check_rule("the other one i mean",
+                                       "session_memory_recall",
+                                       "the other one i mean",
+                                       recall_anchor=False), (0, None))
+        self.assertEqual(af.check_rule("the other one i mean",
+                                       "web_search", "the other one",
+                                       recall_anchor=True), (0, None))
+
+
 class RuleEdgeTests(unittest.TestCase):
     def test_no_owner_words_never_flags(self):
         self.assertIsNone(af.check("", "game_mode_on"))

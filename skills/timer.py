@@ -8,7 +8,10 @@ Actions added:
   list_timers                         show what's pending
   cancel_timer[, <id|label|all>]      no arg → cancel the running/soonest one;
                                       a number → that id; "all" → clear all;
-                                      text → match a timer by its message
+                                      text → match a timer by its message.
+                                      In an owner turn, ids / "all" / "that"
+                                      are checked against his words
+                                      (TIMER_CANCEL_GROUNDING).
 
 When a timer fires it writes the reminder to pending_speech.json in the project
 root. The JARVIS main loop polls that file between listen cycles and speaks any
@@ -694,6 +697,175 @@ def _owner_utterance() -> str:
     return said
 
 
+# ── cancel / correction grounding (TIMER_CANCEL_GROUNDING, 2026-12-11) ─────
+# Live 2026-12-11: "cancel that timer" right after a 3-minute timer reached
+# cancel_timer as "3" (no timer #3; the real one kept running), "actually
+# never mind cancel that" after "remind me in 20 minutes to check the
+# laundry" reached it as "20 minutes | check the laundry" (no timer #20), and
+# "no wait I meant 5 minutes" reached it as "1" (an id the model cannot see).
+# The model's argument is checked against what he SAID this turn: a number is
+# an id only when he said it as one, a duration never is, and "that" / "it" /
+# "never mind" / a correction mean the timer set MOST RECENTLY.
+
+def _cancel_grounding_on() -> bool:
+    """TIMER_CANCEL_GROUNDING (core/config.py), read per call. Never raises."""
+    try:
+        from core import config as _cfg
+        return bool(getattr(_cfg, "TIMER_CANCEL_GROUNDING", True))
+    except Exception:
+        return True
+
+
+def _said_now() -> str:
+    """His words this turn (lower-cased), or "" outside an owner turn. Only
+    his own words: JARVIS's previous line (which _owner_utterance adds for an
+    accepted offer) may carry numbers and "that". Never raises."""
+    try:
+        from core.owner_turn import current_owner_utterance
+        return (current_owner_utterance() or "").strip().lower()
+    except Exception:
+        return ""
+
+
+def _said_tokens(said: str) -> list:
+    return re.findall(r"#?\d+|[a-z]+", (said or "").lower())
+
+
+# A leading "no / actually / wait" (after an optional wake word) is a
+# correction of what was just done.
+_CORRECTION_LEAD_RE = re.compile(
+    r"^(?:(?:hey|ok|okay|oh)\s+)?(?:jarvis\W*\s*)?"
+    r"(?:no|nope|nah|actually|wait(?!\s+for\b)|sorry|oops|scratch that)\b")
+# A bare "i mean" ("i mean it, set an egg timer") is no correction; "i mean"
+# followed by a duration is (_is_correction).
+_CORRECTION_ANY_RE = re.compile(
+    r"\b(?:i meant|make it|change it to|instead)\b")
+_I_MEAN_RE = re.compile(r"\bi mean\b")
+# "that" / "it" / "never mind": the one just set.
+_DEICTIC_RE = re.compile(
+    r"\b(?:that|this|it|never\s*mind|forget it|i meant|i mean)\b")
+# A second, separate timer, not a correction of the first.
+_ANOTHER_RE = re.compile(
+    r"\b(?:another|second|also|too|as well|extra|separate|more|new one)\b")
+# He asked for every timer to go.
+_SAID_ALL_RE = re.compile(
+    r"\b(?:all|every|everything|both|them|timers|reminders)\b")
+_TIME_UNIT_WORDS = frozenset(
+    "s m h d sec secs second seconds min mins minute minutes hr hrs hour "
+    "hours day days".split())
+# Words in a cancel request that never say WHICH timer it is.
+_CANCEL_STOP_WORDS = frozenset(
+    "one ones cancel stop kill delete remove clear never mind actually wait "
+    "meant mean nope number scratch forget instead".split())
+
+
+def _is_correction(said: str) -> bool:
+    s = (said or "").strip().lower()
+    if not s:
+        return False
+    if _CORRECTION_LEAD_RE.search(s) or _CORRECTION_ANY_RE.search(s):
+        return True
+    m = _I_MEAN_RE.search(s)
+    return bool(m) and _duration_in(s[m.end():]) is not None
+
+
+def _duration_in(text: str) -> int | None:
+    """Seconds of the duration ``text`` names ("cancel the 10 minute timer"
+    -> 600, "the ten minute one" -> 600), or None when it names none (a bare
+    number is no duration here). Never raises."""
+    try:
+        s = (text or "").strip().lower()
+        if not s:
+            return None
+        named = _HALF_UNIT_RE.search(s) is not None or any(
+            _word_to_num(m.group(1) if m.group(1) is not None
+                         else m.group(3)) is not None
+            for m in _DUR_UNIT_RE.finditer(s))
+        return _parse_duration(s) if named else None
+    except Exception:
+        return None
+
+
+# Ordinals name a timer NUMBER ("cancel the second timer" -> #2).
+_ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
+             "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10}
+_CANCEL_VERBS = frozenset("cancel stop kill delete remove clear".split())
+
+
+def _is_deictic(said: str) -> bool:
+    s = (said or "").strip().lower()
+    return bool(s) and bool(_DEICTIC_RE.search(s) or _is_correction(s))
+
+
+def _said_names_id(said: str, n: int) -> bool:
+    """True when he said ``n`` as a timer NUMBER: digits not followed by a
+    time unit ("cancel 9", "timer 9", "#9"), a number word right after
+    "timer" / "number" / "reminder" or a cancel verb ("timer nine", "number
+    nine", "cancel three"), or an ordinal before "timer" / "one" /
+    "reminder" or at the end ("the second timer", "the third one"). "a 3
+    minute timer", "a 30 second timer" and "20 minutes" never name an id."""
+    toks = _said_tokens(said)
+    for i, tok in enumerate(toks):
+        nxt = toks[i + 1] if i + 1 < len(toks) else ""
+        prev = toks[i - 1] if i else ""
+        if tok in _ORDINALS and nxt in ("timer", "one", "reminder", ""):
+            # Not after a number ("30 second timer") or "a" ("a second
+            # timer" asks for ANOTHER one); _WORD_NUMBERS holds a / an.
+            if (_ORDINALS[tok] == n and not prev.isdigit()
+                    and prev not in _WORD_NUMBERS):
+                return True
+            continue
+        if nxt in _TIME_UNIT_WORDS:
+            continue
+        if tok.lstrip("#").isdigit():
+            if int(tok.lstrip("#")) == n:
+                return True
+            continue
+        if (tok in _WORD_NUMBERS and tok not in ("a", "an")
+                and _WORD_NUMBERS[tok] == n
+                and prev in ("timer", "number", "reminder", *_CANCEL_VERBS)):
+            return True
+    return False
+
+
+def _is_duration_text(text: str) -> bool:
+    """True when ``text`` is a duration and nothing else ("3 minutes",
+    "20 minutes", "an hour and a half") - never a timer id or a label."""
+    raw = (text or "").strip().lower()
+    m = _DUR_UNIT_RE.search(raw)
+    if not m:
+        return False
+    num_tok = m.group(1) if m.group(1) is not None else m.group(3)
+    if _word_to_num(num_tok) is None:
+        return False
+    start, end = _duration_span(raw, m)
+    rest = (raw[:start] + " " + raw[end:]).strip(" ,.-")
+    rest = re.sub(r"\b(?:the|a|an|my|for|timer|reminder|of)\b", "", rest)
+    return not rest.strip(" ,.-")
+
+
+def _target_words(text: str) -> list:
+    return [w for w in _label_content_words(text)
+            if w not in _CANCEL_STOP_WORDS]
+
+
+# The last timer set in an owner turn - (id, monotonic time, his words) - and
+# the monotonic time of the last cancel, for set_timer's correction backstop.
+_last_set: list = [0, 0.0, ""]
+_last_cancel_at = [0.0]
+# The length each running timer was SET for (id -> seconds), so "cancel the
+# 10 minute timer" finds the 10-minute one (review 2026-12-11). Kept beside
+# _timers (whose 3-tuple shape the handoff / persist code relies on); a
+# restored timer has no entry and is matched by its time left. Guarded by
+# _lock; ids no longer in _timers are ignored and pruned on the next set.
+_set_secs: dict = {}
+# A correction replaces the timer set this long ago at most.
+_REPLACE_WINDOW_S = 120.0
+# A cancel this recent already handled the correction (the usual
+# "[ACTION: cancel_timer] [ACTION: set_timer, 5 minutes]" pair).
+_RECENT_CANCEL_S = 10.0
+
+
 def register(actions):
     def set_timer(args: str) -> str:
         secs, msg = _split_timer_args(args)
@@ -707,14 +879,28 @@ def register(actions):
             task = _untimed_task(args)
             add = actions.get("add_reminder")
             if task and callable(add):
-                return ("No time given, so no timer, sir. "
-                        + add(task))
+                listed = add(task)
+                # add_reminder set a timer after all (he said a time:
+                # skills/shopping_list._timed_reminder) - no "no timer" lead.
+                if str(listed or "").startswith("Timer "):
+                    return listed
+                return "No time given, so no timer, sir. " + listed
             return ("I couldn't tell how long, sir — try 'set a timer for "
                     "5 minutes' (or '5 minutes for tea').")
         # A label is optional; default to a generic reminder so a bare
         # "set a timer for 5 minutes" still fires a real, speakable timer.
         labelled = bool(msg.strip())
         msg = msg.strip() or "your timer is up"
+
+        # "No wait, I meant 5 minutes" reaching ONLY set_timer: replace the
+        # timer just set instead of leaving both running (live 2026-12-11).
+        said = _said_now() if _cancel_grounding_on() else ""
+        replaced = _replace_target(said, msg if labelled else "")
+        if replaced is not None:
+            if _cancel_one(replaced).startswith("cancelled"):
+                print(f"  [timer] correction: replacing timer #{replaced}")
+            else:
+                replaced = None
 
         with _lock:
             tid = _next_id[0]
@@ -732,7 +918,12 @@ def register(actions):
         t.start()
         with _lock:
             _timers[tid] = (t, msg, time.time() + secs)
+            for _k in [k for k in _set_secs if k not in _timers]:
+                del _set_secs[_k]
+            _set_secs[tid] = int(secs)
         _persist()
+        if said:
+            _last_set[:] = [tid, time.monotonic(), said]
 
         # Human-readable summary of when it'll fire
         if secs < 60:
@@ -741,9 +932,44 @@ def register(actions):
             when = f"{secs // 60}m {secs % 60}s" if secs % 60 else f"{secs // 60}m"
         else:
             when = f"{secs // 3600}h {(secs % 3600) // 60}m"
+        lead = (f"replaced timer #{replaced} with timer #{tid}"
+                if replaced is not None else f"timer #{tid} set")
         if labelled:
-            return f"timer #{tid} set — will remind you in {when}: '{msg}'"
-        return f"timer #{tid} set — will remind you in {when}"
+            return f"{lead} — will remind you in {when}: '{msg}'"
+        return f"{lead} — will remind you in {when}"
+
+    def _replace_target(said: str, new_label: str = ""):
+        """The id of the timer a correction ("no wait, I meant 5 minutes")
+        replaces, or None: the timer set by his PREVIOUS turn, still
+        running, set at most _REPLACE_WINDOW_S ago, with no cancel in the
+        last _RECENT_CANCEL_S (the model's own cancel already handled it).
+        "Actually, set another one" is a second timer, never a correction,
+        and so is a new LABEL that shares no word with the old one ("nope,
+        set a pasta timer" leaves the tea timer; review 2026-12-11)."""
+        try:
+            if not said or not _is_correction(said) or _ANOTHER_RE.search(said):
+                return None
+            tid, at, set_said = _last_set
+            now = time.monotonic()
+            if not tid or set_said == said:
+                return None   # nothing set, or set by THIS turn
+            if now - at > _REPLACE_WINDOW_S:
+                return None
+            if _last_cancel_at[0] and now - _last_cancel_at[0] <= _RECENT_CANCEL_S:
+                return None
+            with _lock:
+                entry = _timers.get(tid)
+            if entry is None:
+                return None
+            new_words = _label_content_words(new_label)
+            if new_words:
+                old = entry[1] if entry[1] != "your timer is up" else ""
+                have = set(re.findall(r"[a-z0-9]+", old.lower()))
+                if not any(_word_said(w, have) for w in new_words):
+                    return None
+            return tid
+        except Exception:
+            return None
 
     def list_timers(_: str = "") -> str:
         """The timers in this process's store, read out as ONE spoken line
@@ -758,20 +984,147 @@ def register(actions):
         timer, msg, _ = entry
         timer.cancel()
         _persist()
+        _last_cancel_at[0] = time.monotonic()
         return f"cancelled timer #{tid} ('{msg}'), sir."
+
+    def _match_label(text: str, strict: bool = False) -> list:
+        """Ids of the running timers whose label ``text`` names, by its
+        words ("the laundry one" / "laundry reminder" -> 'check the
+        laundry'; stem match, filler and cancel words ignored). Every word
+        of ``text`` must be in the label; when none is (and not
+        ``strict``), the labels naming the most of its words. A ``text``
+        with no content words matches by substring, as before (nothing when
+        ``strict``). Call with _lock held."""
+        words = _target_words(text)
+        labelled = [(tid, msg) for tid, (_, msg, _) in _timers.items()
+                    if msg and msg != "your timer is up"]
+        if not words:
+            if strict:
+                return []
+            needle = re.sub(r"\b(?:timer|reminder|for|the|my)\b", "",
+                            (text or "").lower()).strip()
+            return [tid for tid, msg in labelled
+                    if needle and needle in msg.lower()]
+        scores = {}
+        for tid, msg in labelled:
+            have = set(re.findall(r"[a-z0-9]+", msg.lower()))
+            scores[tid] = sum(1 for w in words if _word_said(w, have))
+        full = [tid for tid, s in scores.items() if s == len(words)]
+        if full or strict:
+            return full
+        best = max(scores.values(), default=0)
+        return [tid for tid, s in scores.items() if best and s == best]
+
+    def _several_line(needle: str, matches: list) -> str:
+        return (f"several timers match '{needle}', sir — "
+                f"say the number: {', '.join(f'#{t}' for t in sorted(matches))}.")
+
+    def _match_duration(secs: int) -> list:
+        """Ids of the running timers SET for ``secs`` (_set_secs); when none
+        is, the restored ones (no set length on record) with at most that
+        long left. Call with _lock held."""
+        exact = [tid for tid in _timers if _set_secs.get(tid) == secs]
+        if exact:
+            return exact
+        now = time.time()
+        return [tid for tid, (_, _, fire_at) in _timers.items()
+                if tid not in _set_secs and 0 < fire_at - now <= secs + 5]
+
+    def _cancel_loose(said: str = "", dur: "int | None" = None,
+                      unsure: bool = False) -> str:
+        """No usable target: the only running timer, else - when his words
+        point at the one just set ("cancel that", "never mind", "no wait")
+        - the one set MOST RECENTLY, else the one firing SOONEST (and say
+        which). A label he named himself ("cancel the laundry one") wins.
+
+        A duration in his words (or ``dur``, the argument's, outside an
+        owner turn) names the timer SET for that long ("cancel the 10 minute
+        timer"; review 2026-12-11: it cancelled the soonest one) - none such
+        is the honest 'no timer matching' line. Not in a correction ("no
+        wait, I meant 5 minutes"), where the duration is the NEW length.
+        ``unsure`` (the model gave a number or duration he did not say):
+        with several timers running and no better pointer, ask for the
+        number instead of guessing."""
+        if said:
+            if dur is not None:
+                unsure = True   # the model's duration counts only if he said one
+            # His own duration rules; a correction's duration is the new one.
+            dur = None if _is_correction(said) else _duration_in(said)
+        with _lock:
+            if not _timers:
+                return "there are no timers running, sir."
+            only = len(_timers) == 1
+            by_said = _match_label(said, strict=True) if said else []
+            by_dur = _match_duration(dur) if dur and len(by_said) != 1 else []
+            if len(by_said) == 1:
+                tid, why = by_said[0], ""
+            elif dur:
+                if len(by_dur) == 1:
+                    tid, why = by_dur[0], ""
+                elif by_dur:
+                    return _several_line(_spoken_remaining(dur), by_dur)
+                else:
+                    return (f"I don't see a timer matching "
+                            f"'{_spoken_remaining(dur)}', sir — say 'list "
+                            "timers' to hear them, or 'cancel all'.")
+            elif unsure and not only and not (said and _is_deictic(said)):
+                ids = ", ".join(f"#{t}" for t in sorted(_timers))
+                return (f"there are {len(_timers)} timers running, sir — "
+                        f"say the number: {ids}.")
+            elif said and _is_deictic(said):
+                tid, why = max(_timers), " (the one set last)"
+            else:
+                # soonest to fire = smallest fire_at
+                tid = min(_timers, key=lambda k: _timers[k][2])
+                why = " (the next one due; say 'cancel all' to clear the rest)"
+        res = _cancel_one(tid)
+        if only or not why or res.startswith("no timer"):
+            return res
+        return res + why
+
+    def _cancel_by_label(text: str = ""):
+        """The cancel line when ``text`` names exactly one running timer by
+        its label (every word of it), the 'several match' line when more
+        than one does, else None - for remove_reminder_item ("cancel the
+        laundry reminder" reaching the reminders LIST). Never raises."""
+        try:
+            if not _cancel_grounding_on() or not (text or "").strip():
+                return None
+            with _lock:
+                matches = _match_label(text, strict=True)
+            if len(matches) == 1:
+                return _cancel_one(matches[0])
+            if len(matches) > 1:
+                return _several_line(text.strip(), matches)
+        except Exception as e:
+            print(f"  [timer] label lookup failed: {type(e).__name__}")
+        return None
 
     def cancel_timer(args: str = "") -> str:
         """Cancel a timer from whatever the LLM emitted.
 
         '' / 'my timer' / 'the timer' → cancel the only running one (or, if
         several, the one firing SOONEST, and say which). 'all' → clear them
-        all. A bare number → that id. Any other text → match a timer whose
-        message contains it. Honest 'no timers' message when none exist."""
+        all. A bare number → that id. Any other text → match a timer by the
+        words of its message. Honest 'no timers' message when none exist.
+
+        TIMER_CANCEL_GROUNDING, during an owner turn: a number he did not say
+        as an id, a duration ("20 minutes"), or an "all" he did not say is
+        no target - "that" / "never mind" / a correction then mean the timer
+        set most recently. The 'duration | label' form targets the label."""
         args = (args or "").strip()
+        grounding = _cancel_grounding_on()
+        said = _said_now() if grounding else ""
+        if grounding and "|" in args:
+            dur_part, label_part = (s.strip() for s in args.split("|", 1))
+            args = label_part or dur_part
         low = args.lower()
 
         # Cancel-everything.
         if low in ("all", "everything", "them all", "all timers"):
+            if said and not _SAID_ALL_RE.search(said):
+                print(f"  [timer] 'all' not said ({said!r}): one timer only")
+                return _cancel_loose(said)
             with _lock:
                 count = len(_timers)
                 for _tid, (timer, _, _) in list(_timers.items()):
@@ -779,6 +1132,7 @@ def register(actions):
                 _timers.clear()
             if count:
                 _persist()
+                _last_cancel_at[0] = time.monotonic()
             if not count:
                 return "there are no timers running, sir."
             return f"cancelled {count} timer(s), sir."
@@ -786,7 +1140,17 @@ def register(actions):
         # Explicit id ("cancel timer 3").
         m = re.search(r"\d+", args)
         if m and m.group(0) == args.strip("#").strip():
-            return _cancel_one(int(m.group(0)))
+            n = int(m.group(0))
+            if said and not _said_names_id(said, n):
+                print(f"  [timer] #{n} not said as a timer number "
+                      f"({said!r}): not an id")
+                return _cancel_loose(said, unsure=True)
+            return _cancel_one(n)
+
+        # A duration is never an id ("20 minutes" -> not #20): it names the
+        # timer set for that long.
+        if grounding and _is_duration_text(args):
+            return _cancel_loose(said, dur=_parse_duration(args))
 
         # No specific target — pick the single running timer, or the soonest.
         loose = (not args) or low in (
@@ -795,35 +1159,35 @@ def register(actions):
             "current", "active",
         )
         if loose:
-            with _lock:
-                if not _timers:
-                    return "there are no timers running, sir."
-                # soonest to fire = smallest fire_at
-                tid = min(_timers, key=lambda k: _timers[k][2])
-                only = len(_timers) == 1
-            res = _cancel_one(tid)
-            if only or res.startswith("no timer"):
-                return res
-            return res + " (the next one due; say 'cancel all' to clear the rest)"
+            return _cancel_loose(said)
 
-        # Fall back to matching the timer message by substring
+        # Fall back to matching the timer message
         # ("cancel the tea timer" → the timer whose message mentions tea).
         with _lock:
             if not _timers:
                 return "there are no timers running, sir."
-            needle = re.sub(r"\b(?:timer|reminder|for|the|my)\b", "", low).strip()
-            matches = [tid for tid, (_, msg, _) in _timers.items()
-                       if needle and needle in msg.lower()]
+            if grounding:
+                matches = _match_label(args)
+                needle = args
+            else:
+                needle = re.sub(r"\b(?:timer|reminder|for|the|my)\b", "",
+                                low).strip()
+                matches = [tid for tid, (_, msg, _) in _timers.items()
+                           if needle and needle in msg.lower()]
         if len(matches) == 1:
             return _cancel_one(matches[0])
         if len(matches) > 1:
-            return (f"several timers match '{needle}', sir — "
-                    f"say the number: {', '.join(f'#{t}' for t in sorted(matches))}.")
-        # Bare number with stray chars, or unmatched label.
-        if m:
+            return _several_line(needle, matches)
+        # Bare number with stray chars (the old behaviour only: it read the
+        # "20" of "20 minutes | check the laundry" as timer #20).
+        if m and not grounding:
             return _cancel_one(int(m.group(0)))
         return (f"I don't see a timer matching '{args}', sir — "
                 "say 'list timers' to hear them, or 'cancel all'.")
+
+    # remove_reminder_item (skills/shopping_list.py) tries a running timer's
+    # label first through this - no new LLM action.
+    cancel_timer.by_label = _cancel_by_label
 
     actions["set_timer"]    = set_timer
     actions["list_timers"]  = list_timers
