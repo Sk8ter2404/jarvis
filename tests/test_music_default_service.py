@@ -54,7 +54,22 @@ class MusicDefaultServiceSettingTests(unittest.TestCase):
              contextlib.redirect_stderr(io.StringIO()):
             cfg._apply_user_settings()
 
-    def test_code_default_is_the_quiet_player(self):
+    def test_code_default_literal_is_the_quiet_player(self):
+        # The core/config.py LITERAL (read by AST: the live value may come
+        # from a saved setting). 'youtube_music' is the interim default -
+        # the Apple Music web flow comes to the front and is driven by
+        # clicks; Apple Music as the default awaits his decision.
+        import ast
+        import os
+        path = os.path.join(os.path.dirname(os.path.abspath(cfg.__file__)),
+                            "config.py")
+        with open(path, "r", encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        lits = {n.targets[0].id: n.value for n in tree.body
+                if isinstance(n, ast.Assign) and len(n.targets) == 1
+                and isinstance(n.targets[0], ast.Name)}
+        self.assertEqual(ast.literal_eval(lits["MUSIC_DEFAULT_SERVICE"]),
+                         "youtube_music")
         self.assertIn(cfg.MUSIC_DEFAULT_SERVICE, ("youtube_music",
                                                   "apple_music"))
         self.assertFalse(hasattr(cfg, "MUSIC_PHASE_A_YOUTUBE"))
@@ -102,6 +117,31 @@ class MusicDefaultServiceSettingTests(unittest.TestCase):
         self.assertIn("MUSIC_DEFAULT_SERVICE", sw.persisted_keys())
 
 
+class SaidClauseTests(unittest.TestCase):
+    """His words for ONE play in a chained turn (review 2026-12-12)."""
+
+    def test_said_clause_for(self):
+        f = A._said_clause_for
+        said = "play earth song and play humble on spotify"
+        self.assertEqual(f("earth song", said), "play earth song")
+        self.assertEqual(f("artist:Humble", said), "play humble on spotify")
+        self.assertEqual(f("humble on spotify", said),
+                         "play humble on spotify")
+        self.assertEqual(f("thriller", said), "")
+        self.assertEqual(f("", said), "")
+        self.assertEqual(f("x", "play x on spotify"), "play x on spotify")
+        self.assertEqual(f("anything", "play my gym playlist"),
+                         "play my gym playlist")      # one clause: whole
+        self.assertEqual(f("x", ""), "")
+
+    def test_service_asked_reads_only_the_clause(self):
+        said = "play earth song and play humble on spotify"
+        self.assertEqual(A._music_service_asked("earth song", said), "")
+        self.assertEqual(A._music_service_asked("humble", said), "spotify")
+        self.assertEqual(A._music_service_asked("earth song on youtube", said),
+                         "youtube_music")              # the arg itself
+
+
 class MusicDefaultServiceReaderTests(unittest.TestCase):
     def test_reads_the_setting(self):
         with mock.patch("core.config.MUSIC_DEFAULT_SERVICE", "apple_music"):
@@ -126,7 +166,9 @@ class MusicDefaultServiceReaderTests(unittest.TestCase):
 
 
 # ── both modes, every path ───────────────────────────────────────────────
-class _ModeBase(_BaseActTest):
+class _ModeMixin:
+    """Shared by both modes - a plain mixin, so the loader never collects
+    it as a third test class."""
     MODE = "youtube_music"
 
     def setUp(self):
@@ -162,7 +204,8 @@ class _ModeBase(_BaseActTest):
     def test_play_music_on_spotify_is_honest(self):
         out = _quiet(A._act_play_music, "humble on spotify")
         self.assertIn("don't use Spotify", out)
-        self.assertIn("put humble on YouTube Music", out)
+        self.assertIn("put humble on ", out)
+        self.assertNotIn("on spotify on", out.lower())
         self.said.return_value = "play humble on spotify"
         out = _quiet(A._act_play_music, "humble")
         self.assertIn("don't use Spotify", out)
@@ -234,8 +277,77 @@ class _ModeBase(_BaseActTest):
         self.assertIn("Which song", out)
         self.bc._streaming_auto_play.assert_not_called()
 
+    def test_a_monitor_only_ask_opens_nothing(self):
+        # youtube_monitor_arg("| monitor:left") -> ("", "left"): the search
+        # is empty, so the "which song" line - never a search for the text.
+        out = _quiet(A._act_youtube_music, "| monitor:left")
+        self.assertTrue(out.startswith(TFP), out)
+        self.assertIn("Which song", out)
+        self.bc._streaming_auto_play.assert_not_called()
 
-class YouTubeMusicDefaultTests(_ModeBase):
+    def test_spotify_line_never_reads_a_field_prefix(self):
+        self.said.return_value = "play drake on spotify"
+        for arg in ("artist:Drake", "song: Humble", "spotify: album:Views"):
+            with self.subTest(arg=arg):
+                out = _quiet(A._act_play_music, arg)
+                self.assertIn("don't use Spotify", out)
+                self.assertNotIn(":", out.replace(TFP, ""), out)
+        self.bc._streaming_auto_play.assert_not_called()
+
+    # ── a chained turn: a service named in ANOTHER clause ─────────────────
+    def _chain_acts(self, **extra):
+        acts = {"play_streaming": A._act_play_streaming,
+                "play_music": A._act_play_music,
+                "play_mood": A._act_play_mood,
+                "apple_music": A._act_apple_music,
+                "youtube_music": A._act_youtube_music,
+                "spotify": A._act_spotify}
+        acts.update(extra)
+        return acts
+
+    def test_chain_spotify_in_the_other_clause_never_takes_the_song(self):
+        said = "play earth song and play humble on spotify"
+        self.said.return_value = said
+        out = _quiet(d.resolve_and_dispatch, said, self._chain_acts())
+        calls = self.svc_calls()
+        self.assertEqual(len(calls), 1, calls)
+        self.assertEqual(calls[0][0], self.MODE)       # the default service
+        self.assertIn("earth song", calls[0][1].lower())
+        self.assertEqual(out.count("don't use Spotify"), 1, out)
+
+    def test_chain_youtube_in_the_other_clause_never_takes_the_song(self):
+        said = "play earth song and play the avengers trailer on youtube"
+        self.said.return_value = said
+        yt = mock.Mock(return_value="opened the trailer on YouTube")
+        _quiet(d.resolve_and_dispatch, said,
+               self._chain_acts(youtube_play=yt))
+        # The trailer is the video clause's own (YouTube, not the music
+        # player); the song is the default service's.
+        calls = [c for c in self.svc_calls() if c[0] != "youtube"]
+        self.assertEqual(len(calls), 1, self.svc_calls())
+        self.assertEqual(calls[0][0], self.MODE)       # the default service
+        self.assertIn("earth song", calls[0][1].lower())
+
+    def test_brain_actions_read_only_their_own_clause(self):
+        # The brain's two [ACTION: play_music, ...] for one chained turn.
+        self.said.return_value = "play earth song and play humble on spotify"
+        out = _quiet(A._act_play_music, "earth song")
+        self.assertNotIn("Spotify", out)
+        self.assertEqual(self.svc_calls()[0][0], self.MODE)
+        out = _quiet(A._act_play_music, "humble")
+        self.assertIn("don't use Spotify", out)
+        self.assertEqual(len(self.svc_calls()), 1)
+
+    def test_a_one_clause_turn_still_counts(self):
+        # The brain passed only the song; his words named the service.
+        self.said.return_value = "play humble on spotify"
+        self.assertIn("don't use Spotify", _quiet(A._act_play_music, "Humble"))
+        self.said.return_value = "play some chill music on spotify"
+        self.assertIn("don't use Spotify", _quiet(A._act_play_mood, "chill"))
+        self.bc._streaming_auto_play.assert_not_called()
+
+
+class YouTubeMusicDefaultTests(_ModeMixin, _BaseActTest):
     """MUSIC_DEFAULT_SERVICE 'youtube_music' (the quiet player)."""
     MODE = "youtube_music"
 
@@ -279,10 +391,23 @@ class YouTubeMusicDefaultTests(_ModeBase):
         self.bc._streaming_auto_play.assert_not_called()
         self.bc._apple_music_play_playlist.assert_not_called()
 
+    def test_spotify_line_offers_youtube_music_then_apple_later(self):
+        out = A._act_spotify("humble")
+        self.assertIn("put humble on YouTube Music, or on Apple Music once "
+                      "that's hooked up", out)
 
-class AppleMusicDefaultTests(_ModeBase):
+
+class AppleMusicDefaultTests(_ModeMixin, _BaseActTest):
     """MUSIC_DEFAULT_SERVICE 'apple_music' (the web player, his choice)."""
     MODE = "apple_music"
+
+    def test_spotify_line_offers_apple_music_first_and_true(self):
+        # Apple Music IS the player in this mode: never "once that's
+        # hooked up".
+        out = A._act_spotify("humble")
+        self.assertIn("don't use Spotify", out)
+        self.assertIn("put humble on Apple Music, or on YouTube Music", out)
+        self.assertNotIn("hooked up", out)
 
     def test_play_music_plain(self):
         out = _quiet(A._act_play_music, "Example Song")

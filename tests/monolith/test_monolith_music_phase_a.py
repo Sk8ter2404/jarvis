@@ -206,6 +206,18 @@ class MusicActionSetTests(MonolithGlobalsTestCase):
         self.assertIn("play_mood", bc.MUSIC_ACTION_NAMES)
         self.assertTrue(bc._pick_mid_task_status_line("play_mood"))
 
+    def test_apple_music_bridge_never_names_the_wrong_service(self):
+        # apple_music plays on the default service (YouTube Music by
+        # default): its bridge line is a neutral music line, early.
+        bc = self.bc
+        self.assertEqual(bc._MID_TASK_STATUS_BUCKET.get("apple_music"), "music")
+        self.assertEqual(bc._MID_TASK_DELAY_S.get("apple_music"), 2.5)
+        for line in bc._MID_TASK_STATUS_LINES["music"]:
+            with mock.patch.object(bc.random, "choice", return_value=line):
+                out = bc._pick_mid_task_status_line("apple_music")
+            self.assertNotIn("Apple Music", out)
+            self.assertNotIn("{service}", out)
+
 
 class _GwWin(_Win):
     def __init__(self, hwnd, title):
@@ -317,6 +329,40 @@ class AppleWebFlowStopsQuietPlayerTests(MonolithGlobalsTestCase):
         self.assertTrue(order)
         self.assertEqual(order[0], ("stop", ("youtube_music",)))
 
+    def test_playlist_flow_stops_the_youtube_music_player_first(self):
+        # "play my gym playlist" in 'apple_music' mode goes straight to
+        # _apple_music_play_playlist, not _streaming_auto_play.
+        bc = self.bc
+        order = []
+
+        class _Stop(Exception):
+            pass
+
+        def stop(keys=None):
+            order.append(("stop", keys))
+            return 1
+
+        def opened(*a, **k):
+            order.append(("open", None))
+            raise _Stop
+        with mock.patch.object(bc, "_stop_jarvis_music_players",
+                               side_effect=stop), \
+             mock.patch.object(bc, "_apple_music_playlist_link",
+                               return_value=None), \
+             mock.patch.object(bc, "_open_url_in_browser",
+                               side_effect=opened), \
+             mock.patch.object(bc, "_window_handles_snapshot",
+                               return_value=set()), \
+             mock.patch.object(bc, "_JARVIS_MEDIA_WINDOW_HWND",
+                               {"youtube_music": 22}), \
+             mock.patch.object(bc.time, "sleep"):
+            try:
+                bc._apple_music_play_playlist("gym")
+            except _Stop:
+                pass
+        self.assertEqual(order, [("stop", ("youtube_music",)),
+                                 ("open", None)])
+
     def test_youtube_video_flow_does_not_stop_music(self):
         bc = self.bc
 
@@ -336,6 +382,76 @@ class AppleWebFlowStopsQuietPlayerTests(MonolithGlobalsTestCase):
             except _Stop:
                 pass
         stop.assert_not_called()
+
+
+@requires_monolith
+class ReusedMusicWindowSurvivesOpenTests(MonolithGlobalsTestCase):
+    """Review 2026-12-12: the reuse-close inside _open_url_in_browser (every
+    Apple play / playlist / home page) closes JARVIS's recorded music window
+    only while its title is still that service's - never a window he took
+    over for his own page."""
+
+    def _open(self, windows, **kw):
+        import sys as _sys
+        import types
+        gw = types.SimpleNamespace(getAllWindows=lambda: list(windows))
+        bc = self.bc
+        with mock.patch.dict(_sys.modules, {"pygetwindow": gw}), \
+             mock.patch.object(bc, "_find_chrome", return_value=None), \
+             mock.patch.object(bc, "_find_edge", return_value=None,
+                               create=True), \
+             mock.patch.object(bc.webbrowser, "open", return_value=True), \
+             mock.patch.object(bc.subprocess, "Popen"), \
+             mock.patch.object(bc.time, "sleep"):
+            return bc._open_url_in_browser(
+                "https://music.apple.com/x", close_matching=["apple music"],
+                close_hwnd=33, **kw)
+
+    def test_a_window_he_reused_is_not_closed(self):
+        reused = _GwWin(33, "Inbox - Mail - Google Chrome")
+        self._open([reused], close_title_must_match=True)
+        self.assertFalse(reused.closed)
+
+    def test_jarvis_own_player_is_still_closed(self):
+        mine = _GwWin(33, "Song - Apple Music - Google Chrome")
+        self._open([mine], close_title_must_match=True)
+        self.assertTrue(mine.closed)
+
+    def test_music_callers_ask_for_the_title_check(self):
+        bc = self.bc
+        seen = []
+
+        class _Stop(Exception):
+            pass
+
+        def opened(*a, **k):
+            seen.append(k.get("close_title_must_match"))
+            raise _Stop
+        common = [mock.patch.object(bc, "_open_url_in_browser",
+                                    side_effect=opened),
+                  mock.patch.object(bc, "_stop_jarvis_music_players",
+                                    return_value=0),
+                  mock.patch.object(bc, "_apple_music_resolve_track",
+                                    return_value=None),
+                  mock.patch.object(bc, "_apple_music_playlist_link",
+                                    return_value=None),
+                  mock.patch.object(bc, "_foreground_now", return_value=None),
+                  mock.patch.object(bc, "_window_handles_snapshot",
+                                    return_value=set()),
+                  mock.patch.object(bc, "_JARVIS_MEDIA_WINDOW_HWND",
+                                    {"apple_music": 33}),
+                  mock.patch.object(bc.time, "sleep")]
+        for p in common:
+            p.start()
+            self.addCleanup(p.stop)
+        for call in (lambda: bc._streaming_auto_play("apple_music", "x"),
+                     lambda: bc._streaming_auto_play("apple_music", ""),
+                     lambda: bc._apple_music_play_playlist("gym")):
+            try:
+                call()
+            except _Stop:
+                pass
+        self.assertEqual(seen, [True, True, True])
 
 
 @requires_monolith

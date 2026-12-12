@@ -1113,10 +1113,14 @@ def _act_spotify(query: str) -> str:
     and offer YouTube Music / Apple Music - never a silent fallback to
     another service, never a second play. Whatever MUSIC_DEFAULT_SERVICE
     says (2026-12-12): Spotify is never opened from the voice chain."""
-    what = _MUSIC_SVC_TAIL_RE.sub(
-        "", re.sub(r"(?i)^\s*spotify\s*[:|]\s*", "", str(query or "")))
-    what = " ".join(what.split()) or "it"
-    return _terminal(_NO_SPOTIFY_LINE.format(what=what))
+    what = re.sub(r"(?i)^\s*spotify\s*[:|]\s*", "", str(query or ""))
+    # A field prefix is the brain's ("artist:Drake"), never read out.
+    what = re.sub(r"(?i)^\s*(?:artist|song|album|track|library|playlist|"
+                  r"mood)\s*:\s*", "", what)
+    what = " ".join(_MUSIC_SVC_TAIL_RE.sub("", what).split()) or "it"
+    line = (_NO_SPOTIFY_LINE_APPLE if _music_default_service() == "apple_music"
+            else _NO_SPOTIFY_LINE)
+    return _terminal(line.format(what=what))
 
 
 # ── youtube_play's monitor argument (v3.0.6 B6) ─────────────────────────
@@ -1268,10 +1272,11 @@ def _act_youtube_music(query: str) -> str:
     and took over the left monitor). A monitor piece in the argument is taken
     out of the search the same way youtube_play does it."""
     q, _monitor = youtube_monitor_arg(query)
-    if not str(q or query or "").strip():
-        # 2026-12-12: an empty ask never opens a maximized home page.
+    if not str(q or "").strip():
+        # 2026-12-12: an empty ask (a monitor piece alone included) never
+        # opens a maximized home page or searches the raw text.
         return _terminal(_MUSIC_WHAT_LINE)
-    return _bc()._streaming_auto_play("youtube_music", q or query)
+    return _bc()._streaming_auto_play("youtube_music", q)
 
 
 # ─── HUD visibility toggles (Phase 4B) ─────────────────────────────────
@@ -6071,6 +6076,10 @@ _LIBRARY_NOT_HOOKED = ("Your Apple Music library isn't hooked up yet, sir, "
 _NO_SPOTIFY_LINE = ("You don't use Spotify, sir, so I haven't played "
                     "anything there. I can put {what} on YouTube Music, or "
                     "on Apple Music once that's hooked up - just say which.")
+# MUSIC_DEFAULT_SERVICE 'apple_music': Apple Music IS the player there.
+_NO_SPOTIFY_LINE_APPLE = ("You don't use Spotify, sir, so I haven't played "
+                          "anything there. I can put {what} on Apple Music, "
+                          "or on YouTube Music - just say which.")
 _MUSIC_WHAT_LINE = ("Which song, artist or mood should I play, sir?")
 # A trailing "on <music service>" names where, not what (2026-12-12).
 _MUSIC_SVC_TAIL_RE = re.compile(
@@ -6102,15 +6111,60 @@ def _music_phase_a_on() -> bool:
     return _music_default_service() == "youtube_music"
 
 
-def _music_service_asked(arg: str, said: str = "") -> str:
+_CLAUSE_FIELD_RE = re.compile(
+    r"(?i)^\s*(?:spotify\s*[:|]\s*)?"
+    r"(?:artist|song|album|track|library|playlist|mood)\s*:\s*")
+_CLAUSE_SKIP_WORDS = frozenset(
+    ("a", "an", "the", "my", "some", "on", "by", "play", "me", "please"))
+
+
+def _clause_words(text: str) -> set:
+    """The words that identify a play request ("artist:Drake" -> {drake})."""
+    t = _CLAUSE_FIELD_RE.sub("", str(text or "")).lower()
+    return {w for w in re.findall(r"[a-z0-9']+", t)
+            if w not in _CLAUSE_SKIP_WORDS}
+
+
+def _said_clause_for(arg: str, said: str) -> str:
+    """His words for THIS play (review 2026-12-12). A one-clause turn is
+    returned whole. In a chained turn ("play earth song and play humble on
+    spotify") only the clause holding ``arg`` (the dispatcher's own chain
+    splitter; at least half of the arg's words), so a service or a playlist
+    named in ANOTHER clause never takes over this song; '' when no clause
+    holds it. Never raises."""
+    said = str(said or "")
+    if not said.strip():
+        return ""
+    try:
+        from core import dispatcher as _d
+        segs = _d._split_chain(said)
+    except Exception:
+        return said
+    if len(segs) <= 1:
+        return said
+    want = _clause_words(arg)
+    if not want:
+        return ""
+    best, best_score = "", 0.0
+    for seg in segs:
+        score = len(want & _clause_words(seg)) / len(want)
+        if score > best_score:
+            best, best_score = seg, score
+    return best if best_score >= 0.5 else ""
+
+
+def _music_service_asked(arg: str, said: str = "", cover: str = None) -> str:
     """The music service the request names: 'spotify' | 'youtube_music' |
     'apple_music' | ''. The argument first ("X on youtube music",
-    "spotify: X"), then his words this turn. Plain "on YouTube" in a MUSIC
-    request is YouTube Music (the quiet player). Never raises."""
+    "spotify: X"), then his words this turn - in a chained turn only the
+    clause that holds ``cover`` (default ``arg``; _said_clause_for). Plain
+    "on YouTube" in a MUSIC request is YouTube Music (the quiet player).
+    Never raises."""
     try:
         from core import music_intent as _mi
         if re.match(r"(?i)^\s*spotify\s*[:|]", str(arg or "")):
             return "spotify"
+        said = _said_clause_for(arg if cover is None else cover, said)
         for text in (arg, said):
             svc = _mi.service_named(text or "")
             if svc:
@@ -6144,10 +6198,12 @@ def _music_request(arg: str, service: str = "") -> str:
     """One play request through core.music_intent (see the section above).
     ``arg``: the play_* argument. His words this turn are read too: a
     "my gym playlist" turn is a playlist even when the brain passed only
-    "gym". ``service``: the service the request named ('youtube_music' ->
-    no "Apple Music isn't hooked up yet" lead). Never raises."""
+    "gym". In a chained turn only the clause holding ``arg`` counts
+    (_said_clause_for). ``service``: the service the request named
+    ('youtube_music' -> no "Apple Music isn't hooked up yet" lead). Never
+    raises."""
     from core import music_intent as _mi
-    said = _turn_said() or ""
+    said = _said_clause_for(arg, _turn_said() or "")
     asked = _music_service_asked(arg, said)
     if asked == "spotify":
         return _act_spotify(arg)
@@ -6230,7 +6286,7 @@ def _act_play_mood(arg: str = "") -> str:
         mood = intent.mood
     else:
         mood = re.sub(r"(?i)\s+(?:music|mix|vibes?|beats|radio)$", "", mood)
-    asked = _music_service_asked("", _turn_said() or "")
+    asked = _music_service_asked(arg, _turn_said() or "")
     if asked == "spotify":
         return _act_spotify(f"{mood} music")
     if not _music_phase_a_on() and asked != "youtube_music":

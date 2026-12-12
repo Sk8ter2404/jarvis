@@ -1020,13 +1020,15 @@ SCHEMA: dict[str, dict] = {
         "tab": "hearing", "label": "Default music service", "type": "enum",
         "choices": ["youtube_music", "apple_music"],
         "default": "youtube_music",
-        "help": "Where a plain 'play <song>' plays. youtube_music = in the "
-                "background: never focused, never full screen, minimized "
-                "once it plays. apple_music = the Apple Music web player, "
-                "which comes to the front and is driven by mouse clicks "
-                "until the Apple Music app is hooked up. 'on YouTube Music' "
-                "/ 'on Apple Music' still picks that one. Applies on the "
-                "next start.",
+        "help": "Where a plain 'play <song>' plays. youtube_music (the "
+                "interim default) = in the background: never focused, never "
+                "full screen, minimized once it plays; a plain play opens "
+                "with 'Apple Music isn't hooked up yet'. apple_music = the "
+                "signed-out Apple Music web player until the Apple Music "
+                "app is hooked up - the trade-off: it comes to the front, "
+                "is maximized, can go full screen and is driven by mouse "
+                "clicks. 'on YouTube Music' / 'on Apple Music' still picks "
+                "that one. Applies on the next start.",
     },
     # Listening over videos (core/listen_media.py, 2026-10-05).
     "WAKE_REANCHOR_MODE": {

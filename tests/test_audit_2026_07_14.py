@@ -1704,9 +1704,11 @@ class ApplePlaylistMediaWindowContractTests(unittest.TestCase):
         bc = self.bc
         opened = {}
 
-        def _fake_open(url, close_matching=None, close_hwnd=None):
+        def _fake_open(url, close_matching=None, close_hwnd=None, **kw):
             opened["url"] = url
             opened["close_hwnd"] = close_hwnd
+            # 2026-12-12: closed only while it is still Apple Music's.
+            opened["title_check"] = kw.get("close_title_must_match")
             return "chrome"
 
         fake_win = mock.Mock()
@@ -1714,6 +1716,7 @@ class ApplePlaylistMediaWindowContractTests(unittest.TestCase):
         bc._JARVIS_MEDIA_WINDOW_HWND["apple_music"] = 111   # a prior window
 
         with mock.patch.object(bc, "_open_url_in_browser", side_effect=_fake_open), \
+             mock.patch.object(bc, "_stop_jarvis_music_players", return_value=0), \
              mock.patch.object(bc, "_find_browser_window_matching", return_value=fake_win), \
              mock.patch.object(bc, "_ensure_window_visible_maximized", return_value=True), \
              mock.patch.object(bc, "SCREEN_VISION_ENABLED", False), \
@@ -1724,6 +1727,8 @@ class ApplePlaylistMediaWindowContractTests(unittest.TestCase):
 
         self.assertEqual(opened.get("close_hwnd"), 111,
                          "must close the window JARVIS opened last time")
+        self.assertIs(opened.get("title_check"), True,
+                      "never a window he took over for his own page")
         self.assertEqual(bc._JARVIS_MEDIA_WINDOW_HWND.get("apple_music"), 4242,
                          "must record the freshly-opened window's hwnd so the "
                          "confirm + fullscreen target it, not a stale sibling")
