@@ -63,7 +63,6 @@ NEVER_VOICED = frozenset((
     'pull_up_file', 'quit_jarvis', 'rag_search_quiet',
     'refresh_smart_home_router', 'reload_skills', 'replay_last_action',
     'reset_kernel', 'reset_llm_cache', 'reset_memory', 'restart',
-    'restore_volume',
     'resume_diagnostics', 'resume_phone_bridge', 'run_shell',
     'run_smoke_test', 'say_aloud', 'scroll', 'search', 'session_resume',
     'set_timer', 'set_tts_backend', 'set_volume', 'setup_bambu',
