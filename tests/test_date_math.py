@@ -249,7 +249,8 @@ _NEGATIVE = (
     "how long until my timer ends",
     "how many days until my birthday",
     "how long until christmas break",
-    "how long until 5 pm",
+    # "how long until 5 pm" is answered since v3.0.36 (a clock time from
+    # ``now``; see test_time_schedule_v3036.TillClockTests).
     "how long until tomorrow",
     "how long until the weekend",
     "how many weeks until christmas",

@@ -10,6 +10,8 @@ start, HOURS_REMINDER_ANCHOR, so the same maths answers "is it hours week?" and
 
 Actions added:
   hours_status            "is it hours week?" / "when do I put in my hours"
+  hours_submitted         "my hours are in": this period is turned in, so
+                          the status and the reminder skip it
   hours_reminder_fire     say the reminder now (the Monday job runs this; the
                           job speaks only in an hours week, and only once per
                           period, so a restart never repeats it)
@@ -35,7 +37,7 @@ from datetime import datetime, timedelta
 
 from core import hours_calendar as _cal
 
-SPEAK_VERBATIM_ACTIONS = ("hours_status",)
+SPEAK_VERBATIM_ACTIONS = ("hours_status", "hours_submitted")
 
 _CRON_JOB_ID = "hours_reminder_monday"
 _CATCHUP_JOB_ID = "hours_reminder_catchup"
@@ -79,20 +81,38 @@ def _state_path() -> str:
     return paths.data_file(_STATE_NAME)
 
 
-def _last_reminded() -> str:
+def _state() -> dict:
     try:
         with open(_state_path(), "r", encoding="utf-8") as f:
-            return str(json.load(f).get("last_reminded", ""))
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
     except Exception:
-        return ""
+        return {}
+
+
+def _last_reminded() -> str:
+    return str(_state().get("last_reminded", ""))
+
+
+def _submitted() -> str:
+    """The hours day (ISO) whose hours he said are in, or ""."""
+    return str(_state().get("submitted", ""))
+
+
+def _save_state(**changes) -> bool:
+    try:
+        from core.atomic_io import _atomic_write_json
+        data = _state()
+        data.update(changes)
+        _atomic_write_json(_state_path(), data)
+        return True
+    except Exception as e:
+        print(f"  [hours] could not save reminder state ({e})")
+        return False
 
 
 def _mark_reminded(day_iso: str) -> None:
-    try:
-        from core.atomic_io import _atomic_write_json
-        _atomic_write_json(_state_path(), {"last_reminded": day_iso})
-    except Exception as e:
-        print(f"  [hours] could not save reminder state ({e})")
+    _save_state(last_reminded=day_iso)
 
 
 def _due_now(now: datetime):
@@ -105,8 +125,8 @@ def _due_now(now: datetime):
     h, m = _clock()
     if (now.hour, now.minute) < (h, m) or now.hour >= max(_LATEST_HOUR, h + 1):
         return None
-    if _last_reminded() == monday.isoformat():
-        return None
+    if monday.isoformat() in (_last_reminded(), _submitted()):
+        return None                 # said already, or his hours are in
     return monday
 
 
@@ -230,12 +250,28 @@ def _arm_when_ready(actions: dict) -> None:
 
 def register(actions: dict) -> None:
     def hours_status(_: str = "") -> str:
-        return _cal.status_line(_now().date(), _anchor())
+        return _cal.status_line(_now().date(), _anchor(), _submitted())
+
+    def hours_submitted(_: str = "") -> str:
+        """"my hours are in": the period due now (or due most recently) is
+        marked turned in, so hours_status and the Monday reminder skip it
+        until the next period (owner 2026-12-11 16:52). Saved in
+        data/hours_reminder.json; a failed save says so."""
+        today = _now().date()
+        monday = _cal.latest_hours_day(today, _anchor())
+        if not _save_state(submitted=monday.isoformat()):
+            return ("I couldn't save that, sir - I may still remind you "
+                    "about these hours.")
+        nxt = _cal.next_hours_day(today, _anchor(), include_today=False)
+        return (f"Noted, sir: your hours for "
+                f"{_cal.span_words(_cal.period_due(monday))} are in. Your "
+                f"next hours day is {_cal.date_words(nxt)}.")
 
     def hours_reminder_fire(arg: str = "") -> str:
         return _fire(actions, arg)
 
     actions["hours_status"] = hours_status
+    actions["hours_submitted"] = hours_submitted
     actions["hours_reminder_fire"] = hours_reminder_fire
     threading.Thread(target=_arm_when_ready, args=(actions,),
                      name="hours-reminder-arm", daemon=True).start()

@@ -582,6 +582,86 @@ _UNTIL_FRAMES = tuple(re.compile(p) for p in (
 ))
 
 
+# ── "how long till 5 o'clock" (v3.0.36) ──────────────────────────────────
+# Live 2026-12-11 "how long till 5 o clock" went to the brain, which used a
+# stale clock ("it is 4:37" at 4:38:27, "twenty-three minutes" with 22
+# left), 2 of 2 tries. A clock time after "until / till / before" is
+# answered from ``now``, to the minute the clock shows.
+_MIN_UNTIL_FRAMES = tuple(re.compile(p) for p in (
+    rf"how many (?:more )?(?:minutes|hours)(?: {_FILL})? "
+    rf"(?:until|till|til|to|before) {_W}",
+    rf"how much (?:longer|more time|time)(?: {_FILL})? "
+    rf"(?:until|till|til|before) {_W}",
+))
+_CLOCK_W_RE = re.compile(
+    r"(?:(?P<noon>noon|midday|midnight)|(?P<h>\d{1,2})(?: (?P<m>[0-5]\d))?"
+    r"(?: ?(?P<ap>am|pm|a m|p m))?(?P<oc> oclock| o clock)?)"
+    r"(?: (?:today|tonight|this (?:afternoon|evening|morning)))?")
+
+
+def _clock_words(h: int, m: int) -> str:
+    return f"{h % 12 or 12}:{m:02d} {'AM' if h < 12 else 'PM'}"
+
+
+def _clock_until(w: str, now) -> Optional[DateAnswer]:
+    """The answer to "how long until <clock time>" at ``now`` (a
+    datetime), or None when ``w`` is no clock time. A bare hour is the next
+    time the clock reads it (morning or evening)."""
+    if not isinstance(now, _dt.datetime):
+        return None
+    m = _CLOCK_W_RE.fullmatch((w or "").strip())
+    if not m:
+        return None
+    base = now.replace(second=0, microsecond=0)
+    if m.group("noon"):
+        hours = [0] if m.group("noon") == "midnight" else [12]
+        minute, said = 0, m.group("noon")
+    else:
+        h, minute = int(m.group("h")), int(m.group("m") or 0)
+        ap = (m.group("ap") or "").replace(" ", "")
+        if not (ap or m.group("oc") or m.group("m")):
+            return None              # "until 5" alone: maybe a date
+        if ap:
+            if not 1 <= h <= 12:
+                return None
+            hours = [h % 12 + (12 if ap == "pm" else 0)]
+        elif h > 12:
+            if h > 23:
+                return None
+            hours = [h]
+        elif 1 <= h <= 12:
+            hours = [h % 12, h % 12 + 12]
+        else:
+            return None
+        said = (f"{h} o'clock" if m.group("oc") and not m.group("m")
+                and not ap else None)
+    cands = []
+    for hh in hours:
+        t = base.replace(hour=hh, minute=minute)
+        if t <= base:
+            t += _dt.timedelta(days=1)
+        cands.append(t)
+    target = min(cands)
+    mins = int((target - base).total_seconds() // 60)
+    label = said if isinstance(said, str) and said not in (
+        "noon", "midday", "midnight") else (
+        said if said else _clock_words(target.hour, target.minute))
+    hrs, rem = divmod(mins, 60)
+    if hrs and rem:
+        span = (f"{hrs} hour{'' if hrs == 1 else 's'} and {rem} "
+                f"minute{'' if rem == 1 else 's'}")
+    elif hrs:
+        span = f"{hrs} hour{'' if hrs == 1 else 's'}"
+    else:
+        span = f"{rem} minute{'' if rem == 1 else 's'}"
+    tomorrow = (" tomorrow" if target.date() != base.date()
+                and target.hour != 0 else "")
+    return DateAnswer(
+        "time-until",
+        f"It's {_clock_words(base.hour, base.minute)}, so {label}{tomorrow} "
+        f"is {span} away, sir.")
+
+
 def _resolve_date_question(w: Optional[str], today: _dt.date,
                            qual: Optional[str],
                            targets_only: bool = False,
@@ -622,10 +702,14 @@ def _answer(text, now) -> Optional[DateAnswer]:
         t, qual = m.group(1), m.group(2)
     past = bool(_PAST_RE.search(t))
 
-    for rx in _UNTIL_FRAMES:
+    for rx in _UNTIL_FRAMES + _MIN_UNTIL_FRAMES:
         m = rx.fullmatch(t)
         if m:
-            tgt = _parse_target(m.group("w"), today, qual)
+            got = _clock_until(m.group("w"), now) if not qual else None
+            if got is not None:
+                return got
+            tgt = (_parse_target(m.group("w"), today, qual)
+                   if rx in _UNTIL_FRAMES else None)
             if tgt is not None:
                 return _until_answer(tgt, today)
     for rx in _POSS_FRAMES:

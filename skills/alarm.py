@@ -69,6 +69,11 @@ ALARM_VOLUME = 0.50          # rises to this cap, never above it
 ALARM_RAMP_S = 45.0          # from the start level to the cap over this long
 ALARM_RAMP_STEP_S = 3.0      # one volume step this often
 ALARM_MAX_RING_S = 600.0     # give up after ten minutes with no answer
+# An alarm made from a REMINDER ("remind me at 9 tonight to take the trash
+# out"). Owner 2026-12-11 16:29: "if it's a reminder, just make it stop after
+# like 5 minutes or so" - it rings at most this long, then stops for good: no
+# retry round. A wake-up alarm keeps ALARM_MAX_RING_S and the retries.
+REMINDER_MAX_RING_S = 300.0
 ALARM_SNOOZE_MIN = 9         # default snooze
 ALARM_INPUT_GRACE_S = 3.0    # input in the first seconds does not dismiss
 ALARM_LATE_RING_S = 2 * 3600.0
@@ -714,20 +719,29 @@ def _persist() -> None:
     try:
         with _persist_lock:
             with _lock:
-                rows = [_row(aid, a["at"], a["label"], a.get("saved"))
+                rows = [_row(aid, a["at"], a["label"], a.get("saved"),
+                             a.get("source"))
                         for aid, a in sorted(_alarms.items())]
                 me = _ringing[0]
                 if me is not None and me.get("at") is not None \
                         and not me["why"]:
                     rows.append(_row(me["id"], me["at"], me["label"],
-                                     _ring_saved(me)))
+                                     _ring_saved(me), me.get("source")))
             _atomic_write_json(_data_file(_ALARMS_FILE_NAME), rows)
     except Exception as e:
         print(f"  [alarm] could not save alarms ({e})")
 
 
-def _row(aid, at, label, saved) -> dict:
+def _source(value) -> str:
+    """An alarm's source as stored: "reminder" or "alarm" (the default; an
+    old row without one is an alarm)."""
+    return "reminder" if value == "reminder" else "alarm"
+
+
+def _row(aid, at, label, saved, source=None) -> dict:
     row = {"id": aid, "at": at, "label": label}
+    if _source(source) == "reminder":
+        row["source"] = "reminder"
     if saved:
         row["before"] = [float(saved["before"][0]), bool(saved["before"][1])]
         row["ring_level"] = float(saved["ring_level"])
@@ -872,7 +886,7 @@ def restore_persisted_alarms() -> int:
             wait = ALARM_RESTORE_LATE_S
         else:
             still.append(at)
-        _arm(wait, label, at=at, saved=saved)
+        _arm(wait, label, at=at, saved=saved, source=_source(row.get("source")))
         n += 1
     _persist()
     if still:
@@ -886,10 +900,13 @@ def restore_persisted_alarms() -> int:
 
 # ── arming and ringing ───────────────────────────────────────────────────
 def _arm(secs: float, label: str, at: float | None = None,
-         tries: int = 0, kind: str = "", saved: dict | None = None) -> int:
+         tries: int = 0, kind: str = "", saved: dict | None = None,
+         source: str = "alarm") -> int:
     """Arm one alarm. ``kind`` is how it was asked for ("clock" /
     "relative", _parse_when_kind; "" for a snooze, a retry or a restored
-    one), read only by set_alarm's same-ask check."""
+    one), read only by set_alarm's same-ask check. ``source`` is "reminder"
+    for one made from a remind-me ask (REMINDER_MAX_RING_S, no retries),
+    else "alarm"."""
     with _lock:
         aid = _next_id[0]
         _next_id[0] += 1
@@ -899,7 +916,7 @@ def _arm(secs: float, label: str, at: float | None = None,
     with _lock:
         _alarms[aid] = {"at": fire_at, "label": label, "timer": t,
                         "tries": int(tries), "kind": str(kind or ""),
-                        "saved": saved}
+                        "saved": saved, "source": _source(source)}
     t.start()
     return aid
 
@@ -910,8 +927,10 @@ def _fire(aid: int) -> None:
     if a is None:
         return
     tries = int(a.get("tries") or 0)
+    source = _source(a.get("source"))
     try:
-        ring(aid, a["label"], at=a["at"], tries=tries, saved=a.get("saved"))
+        ring(aid, a["label"], at=a["at"], tries=tries, saved=a.get("saved"),
+             source=source)
     except Exception as e:
         # ring() is written never to raise. If it does, the alarm must not
         # vanish and must not leave "ringing" set (which drops every later
@@ -923,7 +942,7 @@ def _fire(aid: int) -> None:
                 _ringing[0] = None
         if tries < ALARM_MAX_RETRIES:
             _arm(ALARM_BUSY_RETRY_S, a["label"], at=a["at"], tries=tries + 1,
-                 saved=a.get("saved"))
+                 saved=a.get("saved"), source=source)
         _persist()
 
 
@@ -932,7 +951,8 @@ def is_ringing() -> bool:
 
 
 def _ring_while_busy(aid: int, label: str, at, tries: int, cur: dict,
-                     saved: dict | None = None) -> None:
+                     saved: dict | None = None,
+                     source: str = "alarm") -> None:
     """An alarm came due while another rings. It used to be dropped without
     a word, so a 7:05 backup behind a still-ringing 7:00 never rang. A true
     duplicate (same label, same minute) is one alarm; anything else waits
@@ -946,7 +966,8 @@ def _ring_while_busy(aid: int, label: str, at, tries: int, cur: dict,
     else:
         print(f"  [alarm] #{aid} came due while #{cur['id']} rings; trying "
               f"again in {int(ALARM_BUSY_RETRY_S)} s")
-        _arm(ALARM_BUSY_RETRY_S, label, at=at, tries=tries, saved=saved)
+        _arm(ALARM_BUSY_RETRY_S, label, at=at, tries=tries, saved=saved,
+             source=source)
     _persist()
 
 
@@ -1027,7 +1048,8 @@ def _volume_step(box: dict, level: float) -> None:
 
 
 def ring(aid: int, label: str = "", at: float | None = None,
-         tries: int = 0, saved: dict | None = None) -> None:
+         tries: int = 0, saved: dict | None = None,
+         source: str = "alarm") -> None:
     """Ring until answered. Blocks its own thread; never raises.
 
     ``saved``: the row-451 pair of a ring that was cut off (his level from
@@ -1036,8 +1058,14 @@ def ring(aid: int, label: str = "", at: float | None = None,
     box = {"before": None, "raised": False, "done": False, "level": None,
            "stepping": False, "closed": False, "lock": threading.Lock(),
            "saved": saved}
+    source = _source(source)
+    # A reminder rings at most REMINDER_MAX_RING_S (never longer than an
+    # alarm would).
+    max_ring = (min(ALARM_MAX_RING_S, REMINDER_MAX_RING_S)
+                if source == "reminder" else ALARM_MAX_RING_S)
     me = {"id": aid, "label": label, "at": at, "stop": stop, "why": "",
-          "since": time.monotonic(), "box": box, "saved": saved}
+          "since": time.monotonic(), "box": box, "saved": saved,
+          "source": source}
     with _lock:
         cur = _ringing[0]
         if cur is not None and (time.monotonic() - cur.get("since", 0.0)
@@ -1050,7 +1078,7 @@ def ring(aid: int, label: str = "", at: float | None = None,
         if cur is None:
             _ringing[0] = me
     if cur is not None:
-        _ring_while_busy(aid, label, at, tries, cur, saved)
+        _ring_while_busy(aid, label, at, tries, cur, saved, source)
         return
     unproven = 0          # input seen but not counted as his (_input_is_his)
     try:
@@ -1087,7 +1115,7 @@ def ring(aid: int, label: str = "", at: float | None = None,
                          >= ALARM_RESTORE_MATCH)):
                 saved_level = box["level"]
                 _persist()
-            if age >= ALARM_MAX_RING_S:
+            if age >= max_ring:
                 with _lock:
                     me["why"] = me["why"] or "timeout"
                 break
@@ -1170,17 +1198,25 @@ def ring(aid: int, label: str = "", at: float | None = None,
             print(f"  [alarm] #{aid} ignored {unproven} input change(s) "
                   "it could not prove were yours")
     try:
-        _after_ring(aid, label, me["why"] or "voice", tries, at)
+        _after_ring(aid, label, me["why"] or "voice", tries, at, source)
     except Exception as e:
         print(f"  [alarm] after-ring step failed ({e})")
     _persist()
 
 
 def _after_ring(aid: int, label: str, why: str, tries: int,
-                at: float | None = None) -> None:
+                at: float | None = None, source: str = "alarm") -> None:
     print(f"  [alarm] #{aid} stopped ({why})")
     mins = int(ALARM_MAX_RING_S // 60)
-    if why == "timeout" and tries < ALARM_MAX_RETRIES:
+    if why == "timeout" and _source(source) == "reminder":
+        # A reminder stops for good after REMINDER_MAX_RING_S: no retry
+        # round (owner 2026-12-11 16:29).
+        rmins = max(1, int(min(ALARM_MAX_RING_S, REMINDER_MAX_RING_S) // 60))
+        what = f" to {label}" if label else ""
+        _say(f"Sir, your reminder{what} rang for {rmins} minute"
+             f"{'' if rmins == 1 else 's'} with no answer, so I have "
+             "stopped it.", key=f"alarm-timeout#{aid}")
+    elif why == "timeout" and tries < ALARM_MAX_RETRIES:
         # A heavy sleeper who slept through it gets another go, not silence
         # for the rest of the morning.
         gap = max(1, int(round(ALARM_RETRY_GAP_S / 60.0)))
@@ -1197,7 +1233,8 @@ def _after_ring(aid: int, label: str, why: str, tries: int,
     elif why.startswith("error") and tries < ALARM_MAX_RETRIES:
         # Neither the tone nor the beeps would sound (the audio stack was not
         # ready). One spoken line needs that same audio: try the ring again.
-        _arm(ALARM_BUSY_RETRY_S, label, at=at, tries=tries + 1)
+        _arm(ALARM_BUSY_RETRY_S, label, at=at, tries=tries + 1,
+             source=source)
     elif why.startswith("error"):
         _say("Sir, your alarm is due, and I could not ring it.",
              key=f"alarm-error#{aid}")
@@ -1325,6 +1362,30 @@ def _same_ask(a: dict, at: float, label: str, kind: str) -> bool:
     return gap < ALARM_DUP_S
 
 
+def _said_now() -> str:
+    """His own words this turn (lower-cased), or "" outside an owner turn
+    (core/owner_turn). Never raises."""
+    try:
+        from core.owner_turn import current_owner_utterance
+        return (current_owner_utterance() or "").strip().lower()
+    except Exception:
+        return ""
+
+
+_REMIND_RE = re.compile(r"\bremind(?:er|ers|ing)?\b")
+
+
+def _asked_source(args: str) -> str:
+    """"reminder" when his words this turn (or, outside a turn, the
+    argument) ask to be reminded, else "alarm". A reminder rings at most
+    REMINDER_MAX_RING_S and is not retried."""
+    said = _said_now()
+    if said and re.search(r"\b(?:alarm|wake)\b", said):
+        return "alarm"
+    return "reminder" if _REMIND_RE.search(said or (args or "").lower()) \
+        else "alarm"
+
+
 def set_alarm(args: str = "") -> str:
     secs, label, kind = _split_when(args)
     if secs is None or secs <= 0:
@@ -1343,12 +1404,26 @@ def set_alarm(args: str = "") -> str:
     if same is not None:
         # The same ask heard twice is one alarm.
         return f"That alarm is already set for {_clock_day(same['at'])}, sir."
-    aid = _arm(secs, label, kind=kind)
+    aid = _arm(secs, label, kind=kind, source=_asked_source(args))
     _persist()
     tail = f" for {label}" if label else ""
     return (f"Alarm #{aid} set for {_clock_day(at)}{tail}, {_span(secs)} "
             "from now, sir. It rings until you say stop or touch the "
             "keyboard.")
+
+
+def reminder_items() -> list:
+    """The pending alarms made from a remind-me ask, soonest first, as
+    spoken parts: "take the trash out at 9:00 PM". Read by the reminders
+    overview (skills/shopping_list.list_reminders). Never raises."""
+    try:
+        with _lock:
+            rows = sorted((a["at"], a["label"]) for a in _alarms.values()
+                          if _source(a.get("source")) == "reminder")
+        return [(f"{label} at {_clock_day(at)}" if label
+                 else f"one at {_clock_day(at)}") for at, label in rows]
+    except Exception:
+        return []
 
 
 def list_alarms(_: str = "") -> str:
@@ -1373,6 +1448,16 @@ _CANCEL_ALL_RE = re.compile(
 _CANCEL_ID_RE = re.compile(r"(?:the\s+)?(?:alarm\s*)?(?:#|number\s*)?(\d{1,3})")
 _CANCEL_NEXT_RE = re.compile(
     r"(?:(?:the|my|that|this)\s+)?(?:next\s+)?(?:alarm|one|it|that)?")
+# His own words name more than one alarm (live 2026-12-11: "cancel an alarm"
+# reached cancel_alarm as "all", which would have wiped his wake-up alarm).
+_SAID_ALL_RE = re.compile(r"\b(?:all|every|everything|both)\b")
+# "at 6", "for 9", "the 6 one", "the 9 tonight" - a bare hour the brain kept
+# its lead word for (live 2026-12-11: "cancel the 6 am alarm" reached
+# cancel_alarm as "at 6" and was answered "Which alarm, sir?").
+_CANCEL_HOUR_RE = re.compile(
+    r"(?:(?:at|for|the|my)\s+)+(\d{1,2})"
+    r"((?:\s+(?:tonight|today|tomorrow|this|morning|evening|afternoon|in|"
+    r"at|night|one|alarm|reminder))*)")
 
 
 def _clock_targets(low: str):
@@ -1392,7 +1477,31 @@ def _clock_targets(low: str):
     m = re.search(r"\b(\d{1,2})\s*o'?clock\b", t)
     if m and 1 <= int(m.group(1)) <= 12:
         return {(h, 0) for h in _half_hours(t, int(m.group(1)))}
+    m = _CANCEL_HOUR_RE.fullmatch(t.strip())
+    if m and 1 <= int(m.group(1)) <= 12:
+        return {(h, 0) for h in _half_hours(t, int(m.group(1)))}
     return None
+
+
+def _hour_only(targets) -> set:
+    """The hours of ``targets`` when every one is on the hour ("at 6",
+    "7 am"), else an empty set: an alarm at 6:15 answers "the 6 one" only
+    when none is at 6:00."""
+    if not targets or any(mi for _h, mi in targets):
+        return set()
+    return {h for h, _mi in targets}
+
+
+def _which_line() -> str:
+    """The which-alarm question, naming what is set. Call with _lock held."""
+    rows = sorted(_alarms.items(), key=lambda kv: kv[1]["at"])
+    if not rows:
+        return "No alarms are set, sir."
+    parts = [f"#{i} at {_clock_day(a['at'])}"
+             + (f" for {a['label']}" if a["label"] else "") for i, a in rows]
+    have = (parts[0] if len(parts) == 1
+            else ", ".join(parts[:-1]) + " or " + parts[-1])
+    return f"Which alarm, sir? {have}. Say its time or its number."
 
 
 def _hm(epoch) -> tuple:
@@ -1410,18 +1519,42 @@ def cancel_alarm(args: str = "") -> str:
     low = (args or "").strip().lower().rstrip(".!?")
     norm = _normalise(low)
     want_all = bool(_CANCEL_ALL_RE.fullmatch(low))
+    # "all" only when HIS words this turn say all / every / both: "cancel an
+    # alarm" is one alarm, and which one is asked (live 2026-12-11).
+    said = _said_now() if want_all else ""
+    if want_all and said and not _SAID_ALL_RE.search(said):
+        print(f"  [alarm] 'all' not said ({said!r}): asking which")
+        with _lock:
+            if _alarms or _ringing[0] is None:
+                return _which_line()
+        want_all = False
+        low = ""                           # the one ringing
     by_id = None if want_all else _CANCEL_ID_RE.fullmatch(norm)
-    targets = None if want_all else _clock_targets(low)
+    # A bare number is an id first; the id branch below falls back to the
+    # alarm AT that hour.
+    targets = None if (want_all or by_id) else _clock_targets(low)
     plain = bool(_CANCEL_NEXT_RE.fullmatch(low))
     with _lock:
         me = _ringing[0]
         if by_id and int(by_id.group(1)) in _alarms:
             targets = None                 # a live id is an id
         elif by_id and targets is None:
-            if me is not None and me["id"] == int(by_id.group(1)):
+            n = int(by_id.group(1))
+            # Only a bare number: "#9" / "alarm number 9" is an id.
+            hours = ({n % 12, n % 12 + 12}
+                     if 1 <= n <= 12 and re.fullmatch(r"(?:the\s+)?\d{1,2}",
+                                                     norm.strip())
+                     else set())
+            if me is not None and me["id"] == n:
                 pass                       # the one ringing, by number
+            elif hours and any(_hm(a["at"])[0] in hours
+                               for a in _alarms.values()):
+                # No alarm #9, but one AT 9 (live 2026-12-11: "cancel the
+                # trash alarm" reached cancel_alarm as "9"): that time.
+                targets = {(h, 0) for h in hours}
+                by_id = None
             elif _alarms:
-                return f"There is no alarm #{int(by_id.group(1))}, sir."
+                return f"There is no alarm #{n}, sir."
         if me is not None and not want_all and (
                 plain or (targets and me.get("at") is not None
                           and _hm(me["at"]) in targets)
@@ -1436,6 +1569,9 @@ def cancel_alarm(args: str = "") -> str:
             ids = list(_alarms)
         elif targets:
             hits = [i for i, a in _alarms.items() if _hm(a["at"]) in targets]
+            if not hits and _hour_only(targets):
+                hits = [i for i, a in _alarms.items()
+                        if _hm(a["at"])[0] in _hour_only(targets)]
             if not hits:
                 return "There is no alarm at that time, sir."
             # "7:00" with a 7 AM and a 7 PM set: the next one, not both.
@@ -1450,7 +1586,7 @@ def cancel_alarm(args: str = "") -> str:
             ids = [i for i, a in _alarms.items() if key and a["label"] and (
                 key in a["label"].lower() or a["label"].lower() in key)][:1]
             if not ids:
-                return "Which alarm, sir? Say its time or its number."
+                return _which_line()
         gone = [(i, _alarms.pop(i)) for i in ids]
         left = sorted(a["at"] for a in _alarms.values())
     for _i, a in gone:
@@ -1482,9 +1618,10 @@ def snooze(args: str = "") -> str:
     with _lock:
         me = _ringing[0]
         label = me["label"] if me else ""
+        source = _source(me.get("source")) if me else "alarm"
     if not _stop_ringing("snooze"):
         return "No alarm is ringing, sir."
-    _arm(mins * 60.0, label)
+    _arm(mins * 60.0, label, source=source)
     _persist()
     return f"Snoozed, sir. It rings again in {mins} minutes."
 
@@ -1493,6 +1630,9 @@ def register(actions):
     _actions_ref[0] = actions
     actions["set_alarm"] = set_alarm
     actions["list_alarms"] = list_alarms
+    # The reminders overview (skills/shopping_list.list_reminders) reads the
+    # alarms made from a remind-me ask through this, with no new action.
+    list_alarms.reminder_items = reminder_items
     actions["cancel_alarm"] = cancel_alarm
     actions["stop_alarm"] = stop_alarm
     actions["snooze_alarm"] = snooze

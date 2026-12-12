@@ -125,11 +125,31 @@ def reminder_line(hours_day) -> str:
             f"{span_words(period_due(hours_day))}.")
 
 
-def status_line(today, anchor) -> str:
+def latest_hours_day(day, anchor) -> date:
+    """The hours day on or before ``day``: the period whose hours are due
+    now, or were due most recently."""
+    d = _as_date(day)
+    nxt = next_hours_day(d, anchor)
+    return nxt if nxt == d else nxt - timedelta(days=14)
+
+
+def status_line(today, anchor, submitted=None) -> str:
     """The spoken answer to "is it hours week?" / "when do I put in my
-    hours" as of ``today``."""
+    hours" as of ``today``. ``submitted``: the hours day (a date or its ISO
+    text) whose hours he said are in - that period is never called due."""
     t = _as_date(today)
     monday = hours_week_monday(t, anchor)
+    sub = _as_date(submitted)
+    if sub is None and submitted:
+        try:
+            sub = datetime.strptime(str(submitted)[:10], "%Y-%m-%d").date()
+        except Exception:
+            sub = None
+    if monday is not None and sub == monday:
+        nxt = next_hours_day(t, anchor, include_today=False)
+        return (f"Your hours for {span_words(period_due(monday))} are in, "
+                f"sir. Your next hours day is {date_words(nxt)}, for "
+                f"{span_words(period_due(nxt))}.")
     if monday is not None:
         due = span_words(period_due(monday))
         if t == monday:
@@ -165,6 +185,40 @@ _HOURS_Q_RES = tuple(re.compile(p) for p in (
     rf"^what(?:s| is) the next {_H} (?:week|day)$",
     rf"^when(?:s| is) {_H} (?:week|day)$",
 ))
+
+
+# "my hours are in" (v3.0.36; owner 2026-12-11 16:52: "All my hours are
+# in." - JARVIS still called the period due). A statement, whole utterance.
+_HOURS_IN_RES = tuple(re.compile(p) for p in (
+    rf"^(?:all )?(?:of )?(?:my|the) {_H} (?:are|is|were|have been|got) "
+    rf"(?:all )?(?:in|done|submitted|turned in|entered|put in|logged|sent)"
+    rf"(?: already| now| for (?:this|the) (?:period|week|pay period))?$",
+    rf"^i (?:already |just |have |ve )?(?:put|turned|handed|sent) in "
+    rf"(?:all )?(?:my|the) {_H}(?: already| for (?:this|the) (?:period|week|"
+    rf"pay period))?$",
+    rf"^i (?:already |just |have |ve )?(?:put|turned|handed|sent) (?:all )?"
+    rf"(?:my|the) {_H} in(?: already)?$",
+    rf"^i (?:already |just |have |ve )?(?:submitted|entered|did|done|"
+    rf"logged|finished) (?:all )?(?:my|the) {_H}(?: already)?$",
+    rf"^(?:mark|set) (?:my|the) {_H} (?:as )?(?:in|done|submitted)$",
+    rf"^{_H} (?:are|is) (?:in|done|submitted)$",
+))
+
+
+def is_hours_submitted(text) -> bool:
+    """True for a whole-utterance "my hours are in" / "I put in my hours"
+    statement. A question ("are my hours in?") never matches. Never
+    raises."""
+    if not isinstance(text, str) or not text.strip() or "?" in text:
+        return False
+    try:
+        from core.date_math import normalize
+        t = re.sub(r"\s+", " ", normalize(text)).strip()
+        t = re.sub(r"^(?:ok(?:ay)? |so |hey |yeah |yes |sir |jarvis )+", "",
+                   t)
+        return any(rx.match(t) for rx in _HOURS_IN_RES)
+    except Exception:
+        return False
 
 
 def is_hours_question(text) -> bool:

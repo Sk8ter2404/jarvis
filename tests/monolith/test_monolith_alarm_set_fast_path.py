@@ -49,7 +49,7 @@ class AlarmSetFastPathTests(MonolithGlobalsTestCase):
             self.alarm, _acts = load_skill_isolated("alarm", register=False)
         self.armed = []
 
-        def arm(secs, label, at=None, tries=0, kind=""):
+        def arm(secs, label, at=None, tries=0, kind="", **_kw):
             self.armed.append((int(secs), label))
             return len(self.armed)
 

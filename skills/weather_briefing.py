@@ -613,6 +613,8 @@ def _resolve_when(text: str, today: date):
     Returns one of
         ("now", None)                    today / now / currently: current conditions
         ("tonight", None)                tonight / this evening / overnight
+        ("later", None)                  later / this afternoon / the rest of
+                                         today: the hours left today
         ("days", (label, [date, ...]))   tomorrow, the weekend, a weekday
         None                             no day reference at all
     The most specific phrase wins: 'the day after tomorrow' before 'tomorrow',
@@ -628,6 +630,12 @@ def _resolve_when(text: str, today: date):
         return ("days", ("tomorrow", [today + timedelta(days=1)]))
     if re.search(r"\b(?:tonight|this evening|overnight)\b", t):
         return ("tonight", None)
+    # v3.0.36, live 2026-12-11: "is it gonna rain later" read the current
+    # conditions. Later today is the hours left today.
+    if re.search(r"\b(?:later(?: on| today)?|this afternoon|"
+                 r"(?:the )?rest of (?:the day|today)|"
+                 r"in a (?:bit|while|few hours)|this arvo)\b", t):
+        return ("later", None)
     if re.search(r"\bweekend\b", t):
         wd = today.weekday()
         if wd == 5:                                    # Saturday
@@ -862,6 +870,43 @@ def _tonight_window(hourly: list) -> list:
     return [h for h in hourly if start <= h["dt"] < end]
 
 
+def _later_window(hourly: list) -> list:
+    """The hours left today (from this hour to midnight). Late in the
+    evening, with under three hours left, tonight's window instead."""
+    now = datetime.now()
+    top = now.replace(minute=0, second=0, microsecond=0)
+    end = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0,
+                                            microsecond=0)
+    if (end - top) < timedelta(hours=3):
+        return _tonight_window(hourly)
+    return [h for h in hourly if top <= h["dt"] < end]
+
+
+def _later_line() -> str:
+    """"What's the weather later": the rest of today from the hourly
+    forecast - the worst conditions, the temperature range and the rain
+    chance, ending with a plain rain yes or no."""
+    window = _later_window(_fetch_hourly_forecast())
+    if not window:
+        return "I couldn't reach the forecast for later today, sir."
+    worst = max(window, key=lambda h: (_SEVERITY.get(h.get("category"), -1),
+                                       h.get("precip_prob") or 0))
+    prob = max((h.get("precip_prob") or 0) for h in window)
+    desc = _sky_desc(worst.get("desc"), worst.get("category"), prob)
+    bits = [desc] if desc else []
+    temps = [h["temp_c"] for h in window if h.get("temp_c") is not None]
+    if temps:
+        lo, hi = _f(min(temps)), _f(max(temps))
+        bits.append(f"between {lo} and {hi}" if lo != hi else f"around {lo}")
+    word = _precip_word(worst.get("category", ""))
+    wet = prob >= _read_config()["umbrella_prob"]
+    verb = "are" if word.endswith("s") else "is"
+    rain = (f"{word.capitalize()} {verb} likely" if wet
+            else f"No {word} expected")
+    head = f"Later today, sir: {', '.join(bits)}." if bits else "Later today, sir."
+    return f"{head} {rain}, a {prob}% chance."
+
+
 def _today_line() -> str:
     """The rest of today in one sentence: "Today's high is 58 and the low 41,
     with a 20% chance of rain." Live 2026-12-11: "what's the weather today"
@@ -948,9 +993,15 @@ def _when_for_this_turn(arg: str):
     for this turn, then 'now'. The argument wins so a two-day question the
     model split into two tokens ('today' and 'tomorrow') gets both answers."""
     today = datetime.now().date()
-    return (_resolve_when(arg, today)
-            or _resolve_when(current_owner_utterance(), today)
-            or ("now", None))
+    said = _resolve_when(current_owner_utterance(), today)
+    got = _resolve_when(arg, today)
+    # His "later" beats a bare "today" / "now" the model passed (v3.0.36).
+    # Only "later": a day he named next to "today" is a two-day question the
+    # model split into two tokens, each answered for its own day.
+    if got is not None and got[0] == "now" and said is not None \
+            and said[0] == "later":
+        return said
+    return got or said or ("now", None)
 
 
 # ─── "do I need a jacket" / "should I bring an umbrella" ────────────────
@@ -1028,6 +1079,8 @@ def _advice_hours(when_kind: str) -> list:
         return []
     if when_kind == "tonight":
         return _tonight_window(hourly)
+    if when_kind == "later":
+        return _later_window(hourly)
     now = datetime.now()
     start = now.replace(minute=0, second=0, microsecond=0)
     end = start + timedelta(hours=_ADVICE_WINDOW_HOURS)
@@ -1111,7 +1164,9 @@ def _advice_line(kind: str, when_kind: str, detail) -> str:
                         lo_f = _f(day["lo_c"])
                     prob = day.get("precip_prob")
                     category = day.get("category") or "rain"
-        label = on_label = "tonight" if when_kind == "tonight" else ""
+        label = on_label = ("tonight" if when_kind == "tonight" else
+                            "for the rest of today" if when_kind == "later"
+                            else "")
 
     wet = prob is not None and prob >= threshold
 
@@ -1170,10 +1225,13 @@ def register(actions):
             # A plain "is it going to rain" on a named day keeps that day's
             # forecast (it already carries the chance); jacket / umbrella
             # questions are answered yes / no for any window.
-            if advice and not (advice == "rain" and kind != "now"):
+            if advice and not (advice == "rain"
+                               and kind not in ("now", "later")):
                 return _advice_line(advice, kind, detail)
             if kind == "tonight":
                 return _tonight_line()
+            if kind == "later":
+                return _later_line()
             if kind == "days":
                 label, dates = detail
                 return _days_line(label, dates)

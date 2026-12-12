@@ -293,8 +293,11 @@ def load_items(name: str = SHOPPING_LIST) -> list:
     out = []
     for r in rows or []:
         if isinstance(r, dict) and str(r.get("text", "")).strip():
-            out.append({"text": str(r["text"]).strip(),
-                        "added": str(r.get("added", ""))})
+            row = {"text": str(r["text"]).strip(),
+                   "added": str(r.get("added", ""))}
+            if r.get("via"):
+                row["via"] = str(r["via"])
+            out.append(row)
     return out
 
 
@@ -319,9 +322,11 @@ def _key(s: str) -> str:
     return " ".join(out)
 
 
-def add_items(texts: list, name: str = SHOPPING_LIST) -> tuple:
+def add_items(texts: list, name: str = SHOPPING_LIST, via: str = "") -> tuple:
     """Add items. Returns (added, already_there) as lists of the spoken text.
-    Raises OSError if the list cannot be saved (the caller says so)."""
+    ``via`` ("reminder") marks items a remind-me ask filed here, so the
+    reminders readout can name them. Raises OSError if the list cannot be
+    saved (the caller says so)."""
     with _lock:
         items = load_items(name)
         have = {_key(i["text"]) for i in items}
@@ -336,8 +341,11 @@ def add_items(texts: list, name: str = SHOPPING_LIST) -> tuple:
                 continue
             have.add(k)
             added.append(text)
-            items.append({"text": text,
-                          "added": datetime.now().isoformat(timespec="seconds")})
+            row = {"text": text,
+                   "added": datetime.now().isoformat(timespec="seconds")}
+            if via:
+                row["via"] = str(via)
+            items.append(row)
         if added:
             _save(items, name)
         return added, dup

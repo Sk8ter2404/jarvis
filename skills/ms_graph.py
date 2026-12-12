@@ -803,8 +803,20 @@ def action_calendar_today(arg: str = "") -> str:
     suitable for the orchestrator worker to fold into a briefing, or read aloud
     directly. Degrades gracefully: a friendly 'calendar isn't set up' line when
     Graph has no credentials, and a clear 'nothing scheduled' line when the
-    window is empty — never raises, never invents events."""
+    window is empty — never raises, never invents events.
+
+    No argument in an owner turn: the window comes from his own words (live
+    2026-12-11 "do I have anything tomorrow" ran with no argument, which
+    would have read today's events as tomorrow's)."""
     when = _normalise_when(arg)
+    if not (arg or "").strip():
+        try:
+            from core.owner_turn import current_owner_utterance
+            said = current_owner_utterance() or ""
+        except Exception:
+            said = ""
+        if said:
+            when = _normalise_when(said)
     # Distinguish "no creds" (tell the user how to fix) from "configured but
     # empty" (nothing scheduled) so the summary is honest either way.
     try:
