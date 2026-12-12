@@ -1098,8 +1098,11 @@ class RestartTests(unittest.TestCase):
             A._act_restart("")
 
         fake._hard_exit.side_effect = SystemExit
+        # The native release (voice_clone.unload -> NVML) is faked: on a
+        # CUDA machine the real one reached libnvidia-ml (probe-guard).
         with _no_sleep(), \
                 mock.patch("threading.Timer"), \
+                mock.patch.object(A, "_release_native_resources"), \
                 mock.patch.object(A.subprocess, "Popen",
                                   side_effect=OSError("spawn fail")), \
                 mock.patch("builtins.print") as mprint:

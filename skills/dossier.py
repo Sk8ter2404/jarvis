@@ -129,6 +129,64 @@ def _gather_memory(topic: str) -> list[str]:
     return out
 
 
+# ── The owner as the subject (2026-12-11, live daily test) ─────────────────
+# "what do you know about me" ran the dossier on the owner's first name: the
+# name went to the DuckDuckGo instant-answer API (an outside service) and a
+# town that shares it was read out as his bio. Owner decision: what JARVIS
+# knows about HIM comes from local memory only. A subject that is the owner
+# ("me", "myself", "the owner", or his configured name / first name) never
+# reaches _gather_web, and its facts are the whole stored fact list (every
+# stored fact is about him) - not a substring match on "me".
+_OWNER_PRONOUNS = frozenset({
+    "me", "myself", "i", "mine", "my", "me myself", "the owner", "owner",
+    "your owner", "sir", "the user", "user", "my file", "my dossier",
+    "your boss", "the boss", "you know who",
+})
+
+
+def _owner_names() -> set:
+    """The configured owner name (core.config.USER_NAME) and its first
+    word, lower-cased; empty when unset. Never raises."""
+    try:
+        from core import config as _cfg
+        name = " ".join(str(getattr(_cfg, "USER_NAME", "") or "").split())
+    except Exception:
+        name = ""
+    if not name:
+        return set()
+    low = name.lower()
+    return {low, low.split()[0]}
+
+
+def is_owner_subject(topic: str) -> bool:
+    """True when the dossier subject is the owner himself. Never raises."""
+    try:
+        t = " ".join(re.sub(r"[^\w\s']", " ", str(topic or "")).lower()
+                     .split())
+        t = re.sub(r"'s$", "", t).strip()
+        if not t:
+            return False
+        return t in _OWNER_PRONOUNS or t in _owner_names()
+    except Exception:
+        return False
+
+
+def _gather_owner_facts() -> list[str]:
+    """Every stored fact and project, newest first - the owner's file.
+    Local only. Never raises ([])."""
+    if not os.path.exists(_MEMORY_FILE):
+        return []
+    try:
+        with open(_MEMORY_FILE, "r", encoding="utf-8") as f:
+            mem = json.load(f)
+    except Exception:
+        return []
+    out = [i for i in reversed(mem.get("facts") or []) if isinstance(i, str)]
+    out += [f"(project) {i}" for i in reversed(mem.get("projects") or [])
+            if isinstance(i, str)]
+    return out
+
+
 def _gather_tasks(topic: str) -> list[str]:
     """Return task lines mentioning the topic (both open and completed),
     open ones first so the card highlights what's still pending."""
@@ -646,10 +704,18 @@ def compile_dossier(topic_raw: str) -> dict:
             "web":   "",
             "summary": "I need a subject for the dossier, sir.",
         }
-    facts = _gather_memory(topic)
-    tasks = _gather_tasks(topic)
-    logs  = _gather_logs(topic)
-    web   = _gather_web(topic)
+    if is_owner_subject(topic):
+        # The owner: local memory only, never the web (see is_owner_subject).
+        topic = "you"
+        facts = _gather_owner_facts()
+        tasks, logs, web = [], [], ""
+        print("  [dossier] subject is the owner - local memory only, "
+              "no web lookup")
+    else:
+        facts = _gather_memory(topic)
+        tasks = _gather_tasks(topic)
+        logs  = _gather_logs(topic)
+        web   = _gather_web(topic)
     summary = _build_spoken_summary(topic, facts, tasks, logs, web)
     return {
         "topic": topic,
@@ -714,6 +780,9 @@ def _act_dossier(arg: str) -> str:
         lines.append("  recent log mentions: (none)")
     if data["web"]:
         lines.append("  web abstract: " + _shorten_sentence(data["web"], 280))
+    elif topic == "you":
+        lines.append("  web abstract: (not looked up - the file on sir is "
+                     "local memory only)")
     else:
         lines.append("  web abstract: (unavailable)")
     lines.append("  HUD card displayed on the top monitor.")

@@ -2489,6 +2489,8 @@ def _routing_history():
 # _media_key_with_focus() — no circular-import problem because the
 # late-bind doesn't fire until an action is actually dispatched.
 from core.actions import *  # noqa: F401,F403
+# Named, so pyflakes can see it (2026-12-11): "put it back" for the volume.
+from core.actions import _act_restore_volume  # noqa: E402
 
 # CREATE_NO_WINDOW safety net (2026-07-10): the ghost-window class came BACK
 # hours after v2.0.32 fixed the 9 audited spawn sites — the HUD's ~3s
@@ -19575,7 +19577,7 @@ _TURN_FLAG_KEYS = (
     # 2026-12-11: a bare stop never reaches the robot; "put it back" undoes
     # the last simple change, and the file undo needs file words.
     "ACTION_FIT_ROBOT_MOTION_ENFORCE", "BARE_STOP_SHORTCUT",
-    "ACTION_FIT_RECALL_ANCHOR_ENFORCE",
+    "ACTION_FIT_RECALL_ANCHOR_ENFORCE", "ACTION_FIT_OWNER_MEMORY_ENFORCE",
     "UNDO_LAST_CHANGE_ROUTE", "ACTION_FIT_FILE_UNDO_ENFORCE",
     "CAMERA_CLAIM_CHECK", "CHAIN_LEAD_DEDUPE", "REPEAT_LAST_LINE",
     # v3.0.10 lane F: print finish / milestone lines, media AEC bounds, the
@@ -39593,6 +39595,8 @@ def maybe_replay_last_action(utterance: str) -> str | None:
 _UNDO_DONE_LINE = "Put it back, sir."
 _UNDO_ALREADY_LINE = "It's already back, sir."
 _UNDO_FAILED_LINE = "I couldn't put that back, sir."
+_UNDO_NO_VOLUME_LINE = ("I couldn't put the volume back, sir - I have no "
+                        "record of where it was before.")
 
 
 def _undo_history_snapshot() -> list:
@@ -39633,8 +39637,66 @@ def maybe_undo_last_change(utterance: str) -> "str | None":
         if plan[0] == "already":
             print("  [route] undo last change -> already back")
             return _UNDO_ALREADY_LINE
+        steps = list(plan[1])
+        if plan[0] == "volume":
+            # 2026-12-11: the level from before JARVIS's first volume change
+            # of the run (live: two nudges up, then "that's too loud put it
+            # back to where it was" undid only one). No level on record:
+            # the last turn's plain inverse, as before.
+            restore = ACTIONS.get("restore_volume")
+            res = None
+            if restore is not None:
+                try:
+                    res = restore("")
+                except Exception as _e:
+                    print(f"  [route] undo restore_volume raised: "
+                          f"{type(_e).__name__}")
+                    res = "restore_volume failed"
+                print(f"  [action] restore_volume: {res}")
+            from core.actions import NO_EARLIER_VOLUME as _no_earlier
+            if res is not None and not str(res).startswith(_no_earlier):
+                record_action_history("restore_volume", "", res, undo=True)
+                print("  [route] undo last change -> restore_volume")
+                if _action_result_failed(res, "restore_volume"):
+                    return _UNDO_FAILED_LINE
+                _m = re.search(r"(\d+)\s+percent", str(res))
+                vol_line = (f"Put it back, sir. The volume's at "
+                            f"{_m.group(1)} percent." if _m
+                            else _UNDO_DONE_LINE)
+                # The same turn's other inverses (a pause_music next to the
+                # volume_down) still run - restore_volume covers only the
+                # level. Verifier 2026-12-11: they were dropped silently.
+                others = [(n, a) for n, a in steps
+                          if n not in _stop_undo.VOLUME_CHANGES]
+                if not others:
+                    return vol_line
+                if any(n not in ACTIONS for n, _a in others):
+                    print("  [route] undo last change -> other inverse "
+                          "not registered")
+                    return (f"{vol_line} I couldn't undo the rest of that "
+                            f"change, sir.")
+                ok = True
+                for name, arg in others:
+                    try:
+                        r2 = ACTIONS[name](arg)
+                    except Exception as _e:
+                        print(f"  [route] undo {name} raised: "
+                              f"{type(_e).__name__}")
+                        r2 = f"{name} failed"
+                    print(f"  [action] {name}: {r2}")
+                    record_action_history(name, arg, r2, undo=True)
+                    if _action_result_failed(r2, name):
+                        ok = False
+                print("  [route] undo last change -> also "
+                      + ", ".join(n for n, _a in others))
+                return (vol_line if ok else
+                        f"{vol_line} I couldn't undo the rest of that "
+                        f"change, sir.")
+            if not steps or any(n not in ACTIONS for n, _a in steps):
+                print("  [route] undo last change -> no earlier volume")
+                return _UNDO_NO_VOLUME_LINE
         ok = True
-        for name, arg in plan[1]:
+        for name, arg in steps:
             try:
                 res = ACTIONS[name](arg)
             except Exception as _e:
@@ -39645,7 +39707,7 @@ def maybe_undo_last_change(utterance: str) -> "str | None":
             if _action_result_failed(res, name):
                 ok = False
         print("  [route] undo last change -> "
-              + ", ".join(n for n, _a in plan[1]))
+              + ", ".join(n for n, _a in steps))
         return _UNDO_DONE_LINE if ok else _UNDO_FAILED_LINE
     except Exception as _e:
         print(f"  [route] undo last change failed: {type(_e).__name__}")
@@ -40271,6 +40333,10 @@ ACTIONS = {
     # Absolute volume ("set the volume to 30 percent") — up/down alone made
     # the local model nudge volume_down for set-to-value requests. 2026-07-10.
     "set_volume":      _act_set_volume,
+    # "Put it back" after JARVIS changed the volume: the level before his
+    # first change of the run (core.actions.remembered_volume_before). Run
+    # by the undo route (maybe_undo_last_change). 2026-12-11.
+    "restore_volume":  _act_restore_volume,
     # READ the sound state (volume, mute, output device, per-app mixer) -
     # "why can't I hear X" / "is it muted". Read-only. 2026-10-09.
     "audio_check":     _act_audio_check,
@@ -47582,6 +47648,7 @@ _MISSION_NARRATION_CUES = {
     "volume_down":      "Volume down",
     "volume_mute":      "Muting",
     "volume_unmute":    "Unmuting",
+    "restore_volume":   "Putting the volume back",
 }
 
 # Spelled-out small numbers for the opening line. >9 falls through to digits.
@@ -49306,6 +49373,10 @@ def _action_fit_refusal(name: str, arg: str, reply_names=()) -> "str | None":
         # 2026-12-11 (ACTION_FIT_RECALL_ANCHOR_ENFORCE, rule 10): a session
         # recall needs a time or a recap ask, enforced in shadow too.
         recall_on = _action_fit_flag("ACTION_FIT_RECALL_ANCHOR_ENFORCE")
+        # 2026-12-11 (ACTION_FIT_OWNER_MEMORY_ENFORCE, rule 11): a question
+        # about sir himself is answered from the stored facts, never a
+        # dossier / web search / session lookup; enforced in shadow too.
+        owner_on = _action_fit_flag("ACTION_FIT_OWNER_MEMORY_ENFORCE")
         prior = _action_fit_prior_actions()
         fit_name, fit_arg = name, arg
         if ack_on:
@@ -49327,7 +49398,7 @@ def _action_fit_refusal(name: str, arg: str, reply_names=()) -> "str | None":
             offer_open=ack_on and _turn_offer_open(),
             offer_text=_turn_taken_offer_text() if robot_on else "",
             camera_ask=camera_on, robot_motion=motion_on,
-            recall_anchor=recall_on)
+            recall_anchor=recall_on, owner_memory=owner_on)
         if not reason:
             return None
         shown = f"{name}({arg})" if arg else name
@@ -49345,7 +49416,9 @@ def _action_fit_refusal(name: str, arg: str, reply_names=()) -> "str | None":
                     or (camera_on and rule == _action_fit.RULE_CAMERA_ASK)
                     or (motion_on and rule == _action_fit.RULE_ROBOT_MOTION)
                     or (recall_on
-                        and rule == _action_fit.RULE_RECALL_NO_ANCHOR))
+                        and rule == _action_fit.RULE_RECALL_NO_ANCHOR)
+                    or (owner_on
+                        and rule == _action_fit.RULE_OWNER_MEMORY))
         if mode != "on" and not enforced:
             _shadow_count("action-fit", "would")
             print(f"  [action-fit] would block {shown}: {reason}")
@@ -56147,6 +56220,21 @@ def _seed_session_opening(turns, stamps, lost=False, tail=None) -> int:
         return 0
 
 
+def _fast_path_facts():
+    """The stored fact list (bobert_memory.json, oldest first) for the
+    fast paths' memory questions, or None when the file could not be read -
+    an unreadable store must not be told as "no facts". Never raises."""
+    try:
+        from core.legacy_memory import _LOAD_FAILED_KEY
+        mem = load_memory()
+        if not isinstance(mem, dict) or mem.get(_LOAD_FAILED_KEY):
+            return None
+        facts = mem.get("facts")
+        return list(facts) if isinstance(facts, list) else None
+    except Exception:
+        return None
+
+
 def _run_fast_paths(text: str) -> bool:
     """Deterministic answers with no LLM (core/fast_paths.py, 2026-09-29):
     relative-date math ("what's the date tomorrow", "how many days until
@@ -56174,6 +56262,10 @@ def _run_fast_paths(text: str) -> bool:
             owner_name=globals().get("USER_NAME", "") or "",
             session_turns=list(_session_opening_turns),
             session_start_lost=bool(_session_opening_lost[0]),
+            # 2026-12-11: "is your memory full" / "the most recent thing you
+            # learned" answer from the real fact list (read only on a match).
+            memory_facts=_fast_path_facts,
+            max_facts=MAX_FACTS,
         )
     except Exception as _e:
         print(f"  [fast-path] failed: {_e}")

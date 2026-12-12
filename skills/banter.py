@@ -365,6 +365,41 @@ def _looks_like_question(text: str) -> bool:
     return bool(_QUESTION_LEAD_RE.match(raw.lower()))
 
 
+# A STATUS READ (2026-12-11, live): "how long is left on my timer" asked a
+# few times got "That's the 2nd time you've asked me that today, sir." A
+# timer, an alarm, the weather, the volume, the time - the answer changes, so
+# checking it again is normal and never a repeated question.
+# Phrase-level (verifier 2026-12-11): a bare "the time" / "print" / "score"
+# / "rain" exempted "do you remember the time we ...", "how do I print a
+# pdf", "what's a good credit score".
+_STATUS_READ_RE = re.compile(
+    r"\b(?:timers?|alarms?|reminders?|countdown|time left|how long (?:is )?"
+    r"left|weather|forecast|temperature|"
+    r"(?:is it|will it|going to|gonna) (?:rain|snow)|raining|snowing|"
+    r"volume|how loud|what time is it|time is it|"
+    r"what(?:'?s| is) the (?:time|date)|the (?:time|date) (?:now|today)|"
+    r"what day is it|today'?s date|battery|printer|printing|print job|"
+    r"(?:my|the) print (?:done|finished|ready|going)|"
+    r"(?:my|the) downloads?|downloading|download (?:status|progress)|"
+    r"eta|what(?:'?s| is) the score|traffic)\b")
+
+
+def _is_status_read(text: str) -> bool:
+    """True for a status check whose answer changes (timers, alarms,
+    weather, volume, the time ...). Never raises."""
+    try:
+        return bool(_STATUS_READ_RE.search(
+            (text or "").lower().replace("\u2019", "'")))
+    except Exception:
+        return False
+
+
+def _counts_as_repeat_question(text: str) -> bool:
+    """A question that may earn the repeat tell: a question, not a request,
+    and not a status read."""
+    return _looks_like_question(text) and not _is_status_read(text)
+
+
 def _retry_suppress_on() -> bool:
     """BANTER_REPEAT_RETRY_SUPPRESS (core/config.py), read at call time. Never
     raises."""
@@ -403,7 +438,7 @@ def _detect_spaced_repeat_question(entries: list[dict], now: float) -> dict | No
     buckets: dict[str, list[float]] = defaultdict(list)
     for ts, text in rows:
         norm = _normalize_text(text)
-        if len(norm.split()) >= 3 and _looks_like_question(text):
+        if len(norm.split()) >= 3 and _counts_as_repeat_question(text):
             buckets[norm].append(ts)
     best_norm = ""
     best_ts: list[float] = []
@@ -447,7 +482,8 @@ def _detect_repeat_question(entries: list[dict]) -> dict | None:
     buckets: dict[str, list[float]] = defaultdict(list)
     for e in recent:
         norm = _normalize_text(e.get("text", ""))
-        if len(norm.split()) < 3 or not _looks_like_question(e.get("text", "")):
+        if (len(norm.split()) < 3
+                or not _counts_as_repeat_question(e.get("text", ""))):
             continue
         buckets[norm].append(float(e["ts"]))
     best_norm = ""

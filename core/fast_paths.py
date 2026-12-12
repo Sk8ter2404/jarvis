@@ -84,6 +84,8 @@ class FastAnswer(NamedTuple):
     #              "arithmetic" | "capabilities" | "capabilities-more" |
     #              "memory-users" | "memory-free" | "timer-ask-duration" |
     #              "self-identity" | "trail-off" |
+    #              "memory-capacity" | "memory-newest" | "subnet-hosts" |
+    #              "prime" | "arithmetic-followup" | "percent" |
     #              a date_math kind
     reply: str
 
@@ -1392,8 +1394,110 @@ def memory_users_reply(text) -> Optional[str]:
         return None
 
 
+# ── JARVIS's own fact list (2026-12-11 live daily test) ────────────────────
+# "is your memory full" got "I don't have a capacity limit for my memory" -
+# wrong: the fact list holds at most MAX_FACTS and the oldest drop off when
+# it is full. "Which of those is the most recent thing you learned" got a
+# flat "no way to check" - the list is stored oldest first, so the newest is
+# simply the last. Both are read from the real list; the cap POLICY (warn,
+# raise, merge) is a separate, parked decision, so this only says the truth.
+_MEM_SELF = (r"(?:your (?:memory|fact list|facts|memory bank|long term memory)"
+             r"|the (?:fact list|memory bank))")
+_MEMORY_CAPACITY_RES = tuple(re.compile(p) for p in (
+    rf"(?:is|are) {_MEM_SELF} (?:full|nearly full|almost full|maxed out|"
+    rf"at (?:the |its )?(?:limit|capacity|max))(?: yet)?",
+    rf"how full is {_MEM_SELF}",
+    r"(?:do|does) (?:you|your memory) have a (?:memory )?(?:limit|cap|"
+    r"capacity|maximum)",
+    r"is there a (?:limit|cap|maximum) (?:to|on) (?:your memory|how much you "
+    r"can remember|how many facts you (?:can )?(?:keep|hold|store|remember))",
+    r"how many (?:facts|things) (?:can you|do you) (?:remember|hold|keep|"
+    r"store|know)(?: about me)?",
+    r"how (?:much|many things) can you remember",
+    rf"how much (?:room|space) (?:is )?(?:left )?in {_MEM_SELF}",
+    r"(?:is|are) you(?:r memory)? running out of (?:memory|room|space)",
+))
+_MEMORY_NEWEST_RES = tuple(re.compile(p) for p in (
+    r"(?:(?:which|what) (?:of (?:those|these|them) )?(?:is|was|is the|was "
+    r"the) |what is |whats )?(?:the )?(?:most recent|latest|newest|last) "
+    r"(?:thing|fact|one|thing that) (?:you (?:have |ve )?"
+    r"(?:learned|learnt|picked up|found out|remembered|stored))"
+    r"(?: about me)?(?: of (?:those|these|them))?",
+    r"what (?:did|have) you (?:learn|learned|learnt) (?:about me )?"
+    r"(?:most recently|last)",
+    r"which of (?:those|these|them) (?:did you learn|is) (?:the )?"
+    r"(?:most recent(?:ly)?|latest|newest|last)",
+))
+
+
+def is_memory_capacity_question(text) -> bool:
+    """"Is your memory full?" and kin - JARVIS's own fact list, not the
+    PC's RAM. Whole utterance. Never raises."""
+    try:
+        t = re.sub(r"\s+", " ", normalize(text)).strip()
+        return bool(t) and len(t) <= 90 and any(
+            rx.fullmatch(t) for rx in _MEMORY_CAPACITY_RES)
+    except Exception:
+        return False
+
+
+def is_newest_fact_question(text) -> bool:
+    """"What's the most recent thing you learned (about me)?" / "which of
+    those is the most recent thing you learned". Whole utterance. Never
+    raises."""
+    try:
+        t = re.sub(r"\s+", " ", normalize(text)).strip()
+        return bool(t) and len(t) <= 90 and any(
+            rx.fullmatch(t) for rx in _MEMORY_NEWEST_RES)
+    except Exception:
+        return False
+
+
+def _fact_list(memory_facts):
+    """The fact list from ``memory_facts`` (a list, or a callable returning
+    one; None = unknown). None when unknown or unreadable. Never raises."""
+    try:
+        got = memory_facts() if callable(memory_facts) else memory_facts
+        if not isinstance(got, (list, tuple)):
+            return None
+        return [str(f).strip() for f in got
+                if isinstance(f, str) and f.strip()]
+    except Exception:
+        return None
+
+
+def memory_capacity_reply(facts, max_facts) -> Optional[str]:
+    """The truthful count-and-cap line, or None when either is unknown."""
+    try:
+        cap = int(max_facts)
+    except (TypeError, ValueError):
+        return None
+    if facts is None or cap <= 0:
+        return None
+    n = len(facts)
+    head = (f"I'm holding {n} fact{'s' if n != 1 else ''} about you, sir, "
+            f"out of a maximum of {cap}.")
+    if n >= cap:
+        return (head + " It's full: each new fact pushes the oldest one "
+                "out.")
+    return (head + f" Room for {cap - n} more before the oldest start "
+            f"dropping off.")
+
+
+def newest_fact_reply(facts) -> Optional[str]:
+    """The newest stored fact (the list is kept oldest first), or None when
+    the list is unknown."""
+    if facts is None:
+        return None
+    if not facts:
+        return "I haven't stored any facts about you yet, sir."
+    newest = facts[-1].rstrip(" .")
+    return f"The most recent thing I learned, sir: {newest}."
+
+
 def match(text, *, now=None, history=(), owner_name="",
-          session_turns=None, session_start_lost=False
+          session_turns=None, session_start_lost=False,
+          memory_facts=None, max_facts=None
           ) -> Optional[FastAnswer]:
     """A deterministic answer for ``text``, or None to let the LLM answer.
 
@@ -1404,10 +1508,21 @@ def match(text, *, now=None, history=(), owner_name="",
     this session's opening owner utterances, oldest first (None = unknown:
     "what was the first thing I asked" then falls through),
     ``session_start_lost`` True when the start of the session is no longer
-    on record (see first_utterance_reply). Never raises."""
+    on record (see first_utterance_reply). ``memory_facts`` is JARVIS's
+    stored fact list, oldest first (or a callable returning it, read only
+    when a memory question matches; None = unknown, those questions fall
+    through) and ``max_facts`` its cap (MAX_FACTS). Never raises."""
     if not isinstance(text, str) or not text.strip():
         return None
     try:
+        if is_memory_capacity_question(text):
+            reply = memory_capacity_reply(_fact_list(memory_facts), max_facts)
+            if reply:
+                return FastAnswer("memory-capacity", reply)
+        if is_newest_fact_question(text):
+            reply = newest_fact_reply(_fact_list(memory_facts))
+            if reply:
+                return FastAnswer("memory-newest", reply)
         if is_name_question(text):
             reply = name_reply(owner_name)
             return FastAnswer("owner-name", reply) if reply else None
@@ -1474,6 +1589,21 @@ def match(text, *, now=None, history=(), owner_name="",
         calc = spoken_math.answer(text)
         if calc is not None:
             return FastAnswer("arithmetic", calc.reply)
+        # 2026-12-11 (live daily test): "add that to 84" on the last answer,
+        # "15 percent of 84", usable hosts in a /22, "is 1447 prime" - each
+        # guessed by the brain before, now exact.
+        got = spoken_math.followup_answer(text, history)
+        if got is not None:
+            return FastAnswer("arithmetic-followup", got.reply)
+        got = spoken_math.percent_answer(text)
+        if got is not None:
+            return FastAnswer("percent", got.reply)
+        got = spoken_math.subnet_answer(text)
+        if got is not None:
+            return FastAnswer("subnet-hosts", got.reply)
+        got = spoken_math.prime_answer(text)
+        if got is not None:
+            return FastAnswer("prime", got.reply)
     except Exception:
         return None
     return None

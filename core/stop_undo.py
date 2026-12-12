@@ -24,6 +24,14 @@ This module only RECOGNISES; bobert_companion acts on what it returns
       ('files',)                 the file-move undo (its own yes/no question);
       ('inverse', [(name, arg)]) the inverse of every simple change the last
                                  turn made (volume_down -> volume_up ...);
+      ('volume', [(name, arg)])  the newest change was a volume change
+                                 (volume_up / volume_down / set_volume):
+                                 restore_volume puts back the level from
+                                 before JARVIS's first change of the run; the
+                                 list is the last turn's plain inverse, the
+                                 fallback when no level is on record
+                                 (2026-12-11, live "ok that's too loud put it
+                                 back to where it was" after two nudges);
       ('already',)               the last thing JARVIS did WAS an undo;
       None                       not an undo, or nothing simple to undo -
                                  the turn goes to the routes / the brain.
@@ -38,8 +46,8 @@ from typing import Iterable, Optional
 from core.failure_markers import FAILURE_MARKERS
 from core.lead_fillers import strip_lead_filler
 
-__all__ = ["INVERSE", "UNDO_WINDOW_S", "is_bare_stop", "is_undo_request",
-           "mentions_files", "plan_undo"]
+__all__ = ["INVERSE", "UNDO_WINDOW_S", "VOLUME_CHANGES", "is_bare_stop",
+           "is_undo_request", "mentions_files", "plan_undo"]
 
 # ── Bare stop ──────────────────────────────────────────────────────────────
 # The shared stop vocabulary (core.dialogue.STOP_PHRASES / core.
@@ -108,7 +116,19 @@ _THING = (r"(?:it|that|this|them|those|everything|things|the\s+(?:file|folder|"
           r"photo|picture)s?)")
 _HOW = (r"(?:\s+(?:the\s+way\s+it\s+was|how\s+it\s+was|to\s+how\s+it\s+was|"
         r"where\s+it\s+was|to\s+where\s+it\s+was|like\s+it\s+was|"
-        r"to\s+what\s+it\s+was|to\s+normal|again))?")
+        r"to\s+what\s+it\s+was|to\s+normal|again)(?:\s+before)?)?")
+# A complaint said in front of the undo ("ok that's too loud put it back to
+# where it was", live 2026-12-11): peeled off like a lead word. Only a short
+# fixed clause - "too loud" / "too quiet" / "not right" / "wrong" - so a line
+# that asks something else first is still not an undo.
+_COMPLAINT_RE = re.compile(
+    r"^(?:(?:that'?s|that\s+is|it'?s|it\s+is|this\s+is|its)\s+)?"
+    r"(?:(?:way|much|far|a\s+(?:bit|little)(?:\s+bit)?|kind\s+of|kinda|"
+    r"really|still)\s+)?"
+    r"(?:too\s+(?:loud|quiet|soft|low|high|much|bright|dim|dark|fast|slow)"
+    r"|not\s+(?:right|it|good|what\s+i\s+(?:wanted|meant|asked\s+for))"
+    r"|wrong|worse)"
+    r"\s+")
 _UNDO_RE = re.compile(
     r"^(?:"
     r"(?:put|set|change|turn|switch|move)\s+" + _THING + r"\s+back"
@@ -126,6 +146,13 @@ def _undo_core(text) -> str:
     words = _norm(text).split()
     while words and words[0] in _UNDO_LEAD:
         words = words[1:]
+    # One complaint clause, then any lead words after it ("that's too loud,
+    # so put it back").
+    m = _COMPLAINT_RE.match(" ".join(words) + " ")
+    if m:
+        words = " ".join(words)[m.end():].split()
+        while words and words[0] in _UNDO_LEAD:
+            words = words[1:]
     while words and words[-1] in ("please", "sir", "jarvis", "now", "for",
                                   "me", "thanks", "thank", "you"):
         words = words[:-1]
@@ -164,6 +191,9 @@ INVERSE = {
     "pause_music": "resume_music",
     "resume_music": "pause_music",
 }
+# Changes of the volume LEVEL: "put it back" after one of these restores the
+# level from before JARVIS's first change of the run (restore_volume).
+VOLUME_CHANGES = frozenset({"volume_up", "volume_down", "set_volume"})
 # Actions that only read (they change nothing, so they never block an undo
 # of a change made in the same turn).
 _READ_ONLY = frozenset({"audio_check", "system_pulse", "get_time",
@@ -205,7 +235,8 @@ def plan_undo(text, history: Iterable, now: float,
         name = str(newest.get("action") or "").strip().lower()
         if name == "move_file":
             return ("files",)
-        if name not in INVERSE:
+        volume = name in VOLUME_CHANGES
+        if name not in INVERSE and not volume:
             return None
         turn = newest.get("turn")
         steps = []
@@ -216,10 +247,15 @@ def plan_undo(text, history: Iterable, now: float,
             if n in INVERSE:
                 if not _changed_nothing(e.get("result")):
                     steps.append((INVERSE[n], ""))
+            elif volume and n == "set_volume":
+                # No one-step inverse: restore_volume covers it.
+                continue
             elif n not in _READ_ONLY:
                 # A turn that also changed something with no simple inverse:
                 # the brain decides.
                 return None
+        if volume:
+            return ("volume", steps)
         return ("inverse", steps) if steps else None
     except Exception:
         return None

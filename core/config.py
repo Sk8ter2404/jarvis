@@ -2494,6 +2494,17 @@ ACTION_FIT_ROBOT_MOTION_ENFORCE = True
 # conversation. ACTION_FIT_MODE 'off' still turns every rule off. False: no
 # rule 10. Applies on the next start.
 ACTION_FIT_RECALL_ANCHOR_ENFORCE = True
+# ACTION_FIT_OWNER_MEMORY_ENFORCE (bool, 2026-12-11; core/action_fit rule 11)
+# - live "what do you know about me" ran the dossier on sir's first name: the
+# name went to an outside web lookup and a town's blurb came back as his bio.
+# True (default): on a question about sir himself (core.prompt_router.
+# is_owner_memory_request) the dossier, a web search, session_resume and a
+# session recall that names no time do not run, even while ACTION_FIT_MODE is
+# 'shadow'; the follow-up round answers from the stored facts. The dossier
+# itself never looks sir up on the web either way (skills/dossier.
+# is_owner_subject). ACTION_FIT_MODE 'off' still turns every rule off.
+# False: no rule 11. Applies on the next start.
+ACTION_FIT_OWNER_MEMORY_ENFORCE = True
 # BARE_STOP_SHORTCUT (bool, 2026-12-11; core/stop_undo.is_bare_stop) - the same
 # live turn. True (default): a WHOLE line that is only a stop ("stop", "stop
 # it", "shut up", "quiet", "that's enough") never reaches the brain: it cuts

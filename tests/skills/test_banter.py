@@ -292,15 +292,17 @@ class BanterRepeatQuestionTests(_BanterTestBase):
 
     def test_detects_near_duplicate_within_window(self):
         entries = [
-            _entry("What's the weather today", 60),
-            _entry("Whats the weather today!", 30),
+            # v3.0.36: not a status read (weather, timers, the time ... are
+            # exempt - their answer changes).
+            _entry("What's the capital of Peru", 60),
+            _entry("Whats the capital of Peru!", 30),
         ]
         tell = self.mod._detect_repeat_question(entries)
         self.assertIsNotNone(tell)
         self.assertEqual(tell["tell"], "repeat_question")
         self.assertEqual(tell["n"], 2)
-        self.assertEqual(tell["text"], "whats the weather today")
-        self.assertEqual(tell["key"], "repeat_question:whats the weather today")
+        self.assertEqual(tell["text"], "whats the capital of peru")
+        self.assertEqual(tell["key"], "repeat_question:whats the capital of peru")
         self.assertGreaterEqual(tell["minutes"], 1)
 
     def test_ignores_short_commands(self):
@@ -357,9 +359,9 @@ class BanterRepeatQuestionTests(_BanterTestBase):
                 self.assertIsNone(self.mod._detect_repeat_question(entries))
 
     def test_questions_count_with_or_without_a_question_mark(self):
-        for text in ("Jarvis, what time is it in London",
+        for text in ("Jarvis, who wrote the Dune novels",
                      "remind me what's on tomorrow?",
-                     "how long until the print finishes"):
+                     "how tall is the Eiffel Tower"):
             with self.subTest(text=text):
                 entries = [_entry(text, 60), _entry(text, 30)]
                 self.assertIsNotNone(self.mod._detect_repeat_question(entries))
