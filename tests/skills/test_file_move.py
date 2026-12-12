@@ -768,12 +768,17 @@ class RegistrationTests(unittest.TestCase):
         self.assertEqual([" ".join(q.split()) for q in quoted],
                          ["<file> to <folder>", "move my resume to documents",
                           "take the invoice from downloads to the desktop",
-                          "undo that move", "put the file back",
-                          "move it back"])
-        # 2026-12-11: never the generic "put it back" (live 14:00:26 it ran
-        # the file undo after a volume step) - only FILE words.
-        self.assertNotIn("'put it back'", FM.PROMPT_EXAMPLES)
-        self.assertIn("never for the volume", FM.PROMPT_EXAMPLES)
+                          "undo that move", "put the file back"])
+        # 2026-12-11: never a generic give-back phrase ("put it back" ran the
+        # file undo after a volume step live 14:00:26; "move it back" let the
+        # brain undo on "give it back!" after a lights change, scorecard
+        # nfj-08) - only FILE words, and short.
+        for generic in ("'put it back'", "'move it back'", "give"):
+            with self.subTest(generic=generic):
+                self.assertNotIn(generic, FM.PROMPT_EXAMPLES)
+        h9 = FM.PROMPT_EXAMPLES[FM.PROMPT_EXAMPLES.index("  undo_last_move"):]
+        self.assertIn("FILE", h9)
+        self.assertLessEqual(len(h9.splitlines()), 2)
         other = "WEATHER (skills/weather.py):\n  weather_now - fire on 'rain today'"
         texts = [FM.PROMPT_EXAMPLES.strip(), other]
         parts = pr.split_skill_examples(
