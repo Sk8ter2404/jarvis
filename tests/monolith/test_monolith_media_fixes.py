@@ -138,6 +138,9 @@ class YouTubeMusicServiceTests(_MediaBase):
         self.assertEqual(self.bc._yt_json_text("plain"), "plain")
 
     def test_auto_play_opens_the_music_watch_page_and_remembers_it(self):
+        # Music Phase A (2026-12-11): the quiet player - opened in its own
+        # window (media=True), never adopted / activated / maximized, the
+        # media session confirms it (see test_monolith_music_phase_a).
         bc = self.bc
         titles = self.started_titles()
         self.p(bc, "_youtube_resolve_video", return_value={
@@ -145,18 +148,26 @@ class YouTubeMusicServiceTests(_MediaBase):
             "video_id": "abcdefghijk", "title": "Band - Song (Official Video)"})
         opened = self.p(bc, "_open_url_in_browser", return_value="chrome")
         self.p(bc, "_window_handles_snapshot", return_value=set())
-        self.p(bc, "_foreground_now", return_value=(None, ""))
+        self.p(bc, "_find_browser_window_matching", return_value=None)
         self.p(bc.time, "sleep")
         adopt = self.p(bc, "_adopt_media_window")
-        self.p(bc, "_streaming_page_wall", return_value="WALL")
         self.p(bc, "_JARVIS_MEDIA_WINDOW_HWND", {})
+        from core import media_now_playing as mnp
+        playing = {"app": "Chrome", "title": "Band - Song (Official Video)",
+                   "artist": "Band", "status": "playing"}
+
+        def fake_op(kind, arg=None, runner=None):
+            return [playing] if kind == "list" else 0
+        self.p(mnp, "session_op", side_effect=fake_op)
+        self.p(mnp, "note_last_player")
         out = bc._streaming_auto_play("youtube_music", "song by band")
-        self.assertEqual(out, "WALL")
+        self.assertEqual(out, "playing Song by Band on YouTube Music, sir")
         self.assertEqual(opened.call_args[0][0],
                          "https://music.youtube.com/watch?v=abcdefghijk")
-        cfg = adopt.call_args[0][0]
-        self.assertTrue(cfg.get("music"))
-        self.assertEqual([t for t, _ in titles], ["Band - Song (Official Video)"])
+        self.assertTrue(opened.call_args[1].get("media"))
+        adopt.assert_not_called()
+        self.assertEqual([t for t, _ in titles][0],
+                         "Band - Song (Official Video)")
 
     def test_media_session_confirms_the_song(self):
         bc = self.bc

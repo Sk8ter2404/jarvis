@@ -29,7 +29,7 @@ RECALL_MAX_AGE_S = 6 * 3600.0
 # Actions whose argument IS the thing to play again.
 PLAY_ACTIONS = frozenset({
     "play_music", "apple_music", "spotify", "youtube_play", "youtube_music",
-    "play_streaming",
+    "play_streaming", "play_mood",
     "youtube_search_direct", "youtube_direct", "yt_direct",
 })
 # Searches the owner meant as "play this": replayed as youtube_play.

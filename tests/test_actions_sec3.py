@@ -1312,7 +1312,13 @@ class LatencyBenchmarkTests(unittest.TestCase):
 class PlayMusicTests(unittest.TestCase):
     # The local iTunes library/COM is GONE: play_music now routes to the
     # browser apple_music action (music.apple.com). The dead _play_music_core
-    # is never the primary path.
+    # is never the primary path. These pin that pre-Phase-A path
+    # (MUSIC_PHASE_A_YOUTUBE False); Phase A is tests/test_music_phase_a.py.
+    def setUp(self):
+        p = mock.patch("core.config.MUSIC_PHASE_A_YOUTUBE", False, create=True)
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_empty_arg_prompts(self):
         bc = _base_bc()
         with _patch_bc(bc):

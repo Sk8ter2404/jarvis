@@ -259,15 +259,18 @@ class CloseOutTests(_ChainBase):
         self.assertEqual(self.spoken[-1], bc._CLOSE_OUT_GENERIC)
 
     def test_a_reported_success_then_a_guard_stop_gets_no_close_out(self):
-        self.bc.ACTIONS["play_music"] = (
-            lambda a="": "Playing Thriller by Michael Jackson.")
+        # resume_music, not play_music: play_music left INFORMATIVE_ACTIONS
+        # (Music Phase A, 2026-12-11) and is spoken verbatim with no
+        # follow-up round, so it can no longer stand in for "informative".
+        self.bc.ACTIONS["resume_music"] = (
+            lambda a="": "resumed Thriller by Michael Jackson in Chrome")
         printed = self._dispatch(
-            "[ACTION: play_music, thriller]",
-            ["Playing it now, sir. [ACTION: play_music, thriller]"],
-            text="play thriller")
+            "[ACTION: resume_music]",
+            ["Resuming it now, sir. [ACTION: resume_music]"],
+            text="resume the music")
         self.assertIn("[follow-up] informative result(s) repeating", printed)
         self.assertNotIn("[close-out]", printed)
-        self.assertEqual(self.spoken, ["Playing it now, sir."])
+        self.assertEqual(self.spoken, ["Resuming it now, sir."])
 
     def test_a_single_action_turn_is_untouched(self):
         printed = self._dispatch("[ACTION: volume_up] Louder, sir.", [])

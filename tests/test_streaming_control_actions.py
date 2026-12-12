@@ -200,13 +200,18 @@ class LedgerFeedTests(_Base):
                          ("open_url", 0x11, "tab", "left",
                           "Some Page - Example" + SUFFIX))
 
-    def test_nothing_new_in_front_records_nothing(self):
+    def test_nothing_new_in_front_records_a_url_only_tab(self):
+        # v3.0.36 (LIVE 131/132): the tab landed in his window without
+        # coming to the front. It is still JARVIS's tab - recorded by its
+        # url with NO window, so "close the google tab" is answered
+        # honestly; his window is never on record.
         same = (0x11, "His Page" + SUFFIX, (0, 0, 2560, 1400))
         self.bc._read_focused_window.side_effect = [same, same]
         with mock.patch.object(A, "_loaded_bc", return_value=self.bc), \
                 mock.patch.object(A.webbrowser, "open"):
             A._act_web_search("anything")
-        self.assertIsNone(L.last_opened())
+        e = L.last_opened()
+        self.assertEqual((e.kind, e.hwnd, e.title), ("tab", None, ""))
 
     def test_his_own_tab_changing_title_is_not_recorded_as_mine(self):
         # Review 2026-10-02: the open landed nowhere visible, and in those 3 s
@@ -220,7 +225,8 @@ class LedgerFeedTests(_Base):
         with mock.patch.object(A, "_loaded_bc", return_value=self.bc), \
                 mock.patch.object(A.webbrowser, "open"):
             A._act_web_search("some show streaming")
-        self.assertIsNone(L.last_opened())
+        # Recorded only as a url (v3.0.36) - never with HIS window's handle.
+        self.assertIsNone(L.last_opened().hwnd)
 
     def test_the_search_page_jarvis_opened_is_recorded(self):
         self.bc._read_focused_window.side_effect = [
@@ -239,7 +245,7 @@ class LedgerFeedTests(_Base):
         with mock.patch.object(A, "_loaded_bc", return_value=self.bc), \
                 mock.patch.object(A.webbrowser, "open"):
             A._act_open_url("https://example.com")
-        self.assertIsNone(L.last_opened())
+        self.assertIsNone(L.last_opened().hwnd)
 
 
 class CloseLastOpenedTests(_Base):
@@ -255,15 +261,17 @@ class CloseLastOpenedTests(_Base):
         self.assertEqual(out, "closed the YouTube page I opened")
         self.assertIsNone(L.last_opened())
 
-    def test_a_tab_closes_only_while_it_is_still_in_front(self):
+    def test_a_tab_in_his_window_is_never_closed_with_his_keyboard(self):
+        # v3.0.36 owner rule: closing a tab in HIS window means taking his
+        # keyboard (Ctrl+W into the focused window). Never: an honest line.
         win = _Win("Some Page" + SUFFIX, 0x11)
         self.windows[:] = [win]
         L.note_opened("open_url", "https://example.com/page", hwnd=0x11,
                       kind="tab", title="Some Page" + SUFFIX)
         with mock.patch.object(A, "_close_browser_tab", return_value=True) as ct:
             out = A._act_close_last_opened("")
-        ct.assert_called_once_with(self.bc, win)
-        self.assertIn("just that tab", out)
+        ct.assert_not_called()
+        self.assertIn("without taking your keyboard", out)
         self.assertFalse(win.closed)          # the WINDOW stays
 
     def test_his_tab_in_front_is_left_alone(self):
@@ -275,7 +283,7 @@ class CloseLastOpenedTests(_Base):
             out = A._act_close_last_opened("")
         ct.assert_not_called()
         self.assertFalse(win.closed)
-        self.assertTrue(out.startswith("didn't close it"))
+        self.assertIn("left it open", out)
 
     def test_no_record_closes_nothing_and_says_so(self):
         his = _Win("His Stream" + SUFFIX, 0x100)

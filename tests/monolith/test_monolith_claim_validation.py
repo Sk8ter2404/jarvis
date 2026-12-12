@@ -293,12 +293,16 @@ class PreemptiveDetectorPredicateTests(_Base):
 
 class ReactiveGroundingTests(_Base):
     def test_followup_summary_of_the_action_is_not_a_claim(self):
-        self._stub("play_music", "playing Blue Horizon by the Example Quartet")
-        self._dispatch("play some jazz", "[ACTION: play_music, jazz]",
-                       ["Playing Blue Horizon by the Example Quartet, sir.",
-                        "I can't play that, sir."])
+        # resume_music, not play_music: play_music left INFORMATIVE_ACTIONS
+        # (Music Phase A, 2026-12-11) and is spoken verbatim with no
+        # follow-up round, so it has no follow-up summary to check.
+        self._stub("resume_music",
+                   "resumed Blue Horizon by the Example Quartet in Chrome")
+        self._dispatch("resume the music", "[ACTION: resume_music]",
+                       ["Resumed Blue Horizon by the Example Quartet, sir.",
+                        "I can't resume that, sir."])
         self.gfr.assert_called_once()
-        self.assertEqual(len(self.calls["play_music"]), 1)
+        self.assertEqual(len(self.calls["resume_music"]), 1)
 
     def test_followup_claiming_a_different_action_is_still_caught(self):
         self._stub("get_time", TIME_RESULT)

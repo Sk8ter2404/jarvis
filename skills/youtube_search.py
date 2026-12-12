@@ -303,6 +303,59 @@ def _close_prior_youtube_windows() -> int:
     return closed
 
 
+# ── JARVIS's own media, through the media session (2026-12-11) ────────────
+# LIVE 119: a video this action opened (through webbrowser.open: a TAB in
+# his window, no handle to record) kept auto-playing under every later song.
+# Before a new one starts, the media JARVIS himself started is PAUSED
+# through the media session (SMTC: no window, no focus, no key, and nothing
+# for a page to raise "Leave site?" about); after the open, the video now
+# playing is remembered as JARVIS's, and the tab is noted in the opened
+# ledger so "close the youtube tab" gets an honest answer (LIVE 132).
+
+def _pause_prior_media() -> int:
+    """Pause the player JARVIS started last (media session). Never raises."""
+    try:
+        from core.media_now_playing import pause_jarvis_media
+        return int(pause_jarvis_media() or 0)
+    except Exception:
+        return 0
+
+
+def _media_sessions() -> list:
+    """The media sessions now (for telling the new video apart). [] when
+    unreadable. Never raises."""
+    try:
+        from core.media_now_playing import session_op
+        return list(session_op("list") or [])
+    except Exception:
+        return []
+
+
+def _note_started_video(before) -> str:
+    """Remember the video that started playing since ``before`` (the session
+    list taken before the open) as JARVIS's media. Its title, or ''."""
+    try:
+        from core.media_now_playing import confirm_playing, note_started_media
+        sess = confirm_playing("", before=before, wait_s=0.0)
+        title = (sess or {}).get("title") or ""
+        if title:
+            note_started_media(title)
+        return title
+    except Exception:
+        return ""
+
+
+def _note_opened_tab(url: str) -> None:
+    """Record the tab JARVIS opened (core.opened_ledger, by url). Never
+    raises."""
+    try:
+        from core import opened_ledger
+        opened_ledger.note_opened("youtube_search_direct", url, hwnd=None,
+                                  kind="tab", title="")
+    except Exception:
+        pass
+
+
 def youtube_search_direct(query: str) -> str:
     """Action: resolve `query` to a YouTube watch URL and open it.
 
@@ -315,9 +368,12 @@ def youtube_search_direct(query: str) -> str:
     if not query:
         return "no query given, sir"
 
-    # Don't play over the last video: close the YouTube window JARVIS himself
-    # opened for it (by its recorded handle, never by title, never with focus
-    # or keys) before opening this one.
+    # Don't play over the last video: pause JARVIS's previous player through
+    # the media session FIRST (a paused page has nothing to ask "Leave
+    # site?" about), then close the YouTube window JARVIS himself opened for
+    # it (by its recorded handle, never by title, never with focus or keys)
+    # before opening this one.
+    _pause_prior_media()
     _close_prior_youtube_windows()
 
     cmd = _probe_ytdlp()
@@ -349,14 +405,17 @@ def youtube_search_direct(query: str) -> str:
             f"opened the YouTube results page instead."
         )
 
+    before = _media_sessions()
     try:
         webbrowser.open(url)
     except Exception as e:
         return f"resolved {url} but couldn't open the browser: {e}"
+    _note_opened_tab(url)
 
     # Brief settle so any follow-up see_screen captures the player and not
     # a blank tab. Mirrors the timing used by _act_web_search / _act_youtube.
     time.sleep(3.0)
+    _note_started_video(before)
     # State only what actually happened — this fast-path deliberately does NO
     # playback verification (that's youtube_play's job), so it must not assert
     # the video is playing or that nothing more is needed; that phrasing

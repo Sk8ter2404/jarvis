@@ -1060,16 +1060,19 @@ class AppleMusicDataTests(unittest.TestCase):
 
     # ── skip_track ───────────────────────────────────────────────────────
     def test_skip_track_records_and_skips_media_key(self):
-        # No current track; sampling returns one. media_next is the fallback.
+        # No current track; sampling returns one. Music Phase A (2026-12-11):
+        # the skip is next_song's media-session transport, NEVER the global
+        # media key, and its own line is read back.
         bc = mock.MagicMock()
-        del bc._act_next_song  # force the media-key fallback branch
+        bc._act_next_song.return_value = "skipped to Baz by Foo in Chrome, sir"
         with mock.patch.object(self.mod, "_bobert", return_value=bc), \
              mock.patch.object(self.mod, "_sample_now_playing",
                                return_value={"artist": "Foo", "title": "Bar",
                                              "source": "web_apple"}):
             out = self.actions["skip_track"]("")
         self.assertIn("set 'Bar' by Foo aside", out)
-        self.assertIn("via media key", out)
+        self.assertIn("Skipped to Baz by Foo in Chrome, sir.", out)
+        bc._act_media_next.assert_not_called()
         self.assertIn("foo|bar", self.mod._session_skipped_keys())
         # A synthetic skip event was logged.
         skips = self.mod._read_jsonl(self.mod._SKIPS_FILE)
@@ -1096,10 +1099,11 @@ class AppleMusicDataTests(unittest.TestCase):
                              "album": "", "genre": "Pop", "source": "itunes",
                              "since": time.time()}
         bc = mock.MagicMock()
+        bc._act_next_song.return_value = "skipped to the next track in iTunes, sir"
         with mock.patch.object(self.mod, "_bobert", return_value=bc):
             out = self.actions["skip_track"]("")
         bc._act_next_song.assert_called_once()
-        self.assertIn("via iTunes", out)
+        self.assertIn("in iTunes", out)
         self.assertIn("mj|beat it", self.mod._session_skipped_keys())
 
     def test_skip_track_itunes_next_raises_falls_back_to_media(self):
@@ -1110,8 +1114,9 @@ class AppleMusicDataTests(unittest.TestCase):
         bc._act_next_song.side_effect = Exception("itunes boom")
         with mock.patch.object(self.mod, "_bobert", return_value=bc):
             out = self.actions["skip_track"]("")
-        bc._act_media_next.assert_called_once()
-        self.assertIn("via media key", out)
+        # Never the global media key (Music Phase A); the failure is said.
+        bc._act_media_next.assert_not_called()
+        self.assertIn("skip itself failed", out)
 
     def test_skip_track_unknown_track_still_skips(self):
         # No _current and sampling yields nothing → generic "current track".

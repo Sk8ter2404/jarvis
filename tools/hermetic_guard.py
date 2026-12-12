@@ -315,6 +315,7 @@ _BLOCKED_MESSAGES.update({m: "WM_MOUSE" for m in range(0x0200, 0x020F)})
 # cost every run the comtypes import. (module, class or None, attribute)
 _EFFECT_TARGETS = (
     ("core.media_now_playing", None, "_default_transport"),
+    ("core.media_now_playing", None, "_default_session_op"),
     ("pycaw.utils", "AudioUtilities", "GetSpeakers"),
     # A REAL microphone or loopback capture (2026-10-05, listening over
     # media): a unit test must never open the owner's mic or record what his

@@ -230,16 +230,21 @@ def _note_browser_tab_open(via: str, url: str, before, page=None) -> None:
             hwnd, title, rect = page[0], page[1], page[2]
         else:
             hwnd, title, rect = _foreground_snapshot()
-        if not isinstance(hwnd, int) or not title:
-            return
-        if (hwnd, title) == (before[0], before[1]):
+        from core import opened_ledger as _ol
+        if (not isinstance(hwnd, int) or not title
+                or (hwnd, title) == (before[0], before[1])):
+            # 2026-12-11 (LIVE 44/131/132): the tab landed in one of his
+            # windows without coming to the front. It is still JARVIS's
+            # tab: recorded by its url (no window), so "close the google
+            # tab" answers honestly instead of "no record".
+            _ol.note_opened(via, url, hwnd=None, kind="tab", title="")
             return
         page_title = _browser_page_title(bc, title)
         if page_title is None or not _title_fits_url(page_title, url):
+            _ol.note_opened(via, url, hwnd=None, kind="tab", title="")
             return
         from core.config import MONITORS
         from core import monitor_geometry as _mg
-        from core import opened_ledger as _ol
         mon = _mg.monitor_for_rect(*rect, MONITORS) if rect else None
         _ol.note_opened(via, url, hwnd=hwnd, kind="tab", monitor=mon,
                         title=title)
@@ -537,6 +542,53 @@ def _act_open_url(url: str) -> str:
     return _opened_line(url, _found, _fix_note)
 
 
+# His words asking to SEE a page: only then does web_search open a tab.
+_QUIET_SEARCH_SHOW_RE = re.compile(
+    r"\b(?:open|show|pull\s+up|bring\s+up|tab|browser|page|window|"
+    r"look\s+at|let\s+me\s+see|on\s+screen)\b", re.IGNORECASE)
+_DDG_TITLE_RE = re.compile(r'class="result__a"[^>]*>(.*?)</a>', re.S)
+_DDG_SNIPPET_RE = re.compile(r'class="result__snippet"[^>]*>(.*?)</a>', re.S)
+_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _quiet_search_fetch(query: str) -> str:
+    """The results page HTML for ``query`` fetched in the background (no
+    browser, no tab). The network boundary - tests patch it. '' on any
+    failure."""
+    try:
+        import requests
+        r = requests.get(
+            "https://html.duckduckgo.com/html/",
+            params={"q": query},
+            headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"},
+            timeout=5)
+        return r.text if r.status_code == 200 else ""
+    except Exception:
+        return ""
+
+
+def _quiet_search(query: str, limit: int = 3) -> list:
+    """Up to ``limit`` "title: snippet" strings for ``query`` from a
+    background fetch (_quiet_search_fetch). [] when nothing came back.
+    Never raises."""
+    try:
+        import html as _html
+        page = _quiet_search_fetch(query) or ""
+        titles = _DDG_TITLE_RE.findall(page)
+        snippets = _DDG_SNIPPET_RE.findall(page)
+        out = []
+        for i, sn in enumerate(snippets[:limit]):
+            def _txt(s):
+                return " ".join(_html.unescape(_TAG_RE.sub("", s)).split())
+            t = _txt(titles[i]) if i < len(titles) else ""
+            s = _txt(sn)
+            if s:
+                out.append(f"{t}: {s}" if t else s)
+        return out
+    except Exception:
+        return []
+
+
 def _act_web_search(query: str) -> str:
     """Google search. Video-intent shortcut: if the query mentions
     YouTube/video/watch/etc., fetch the SERP programmatically, pull the
@@ -544,6 +596,11 @@ def _act_web_search(query: str) -> str:
     old loop where JARVIS would screenshot the Google results page and
     then guess at a video URL."""
     bc = _bc()
+    # "play something like this" is music, never a search of the words
+    # (LIVE 112).
+    _mi_turn = _turn_music_intent()
+    if _mi_turn is not None and _mi_turn.kind == "similar":
+        return _play_similar()
     q_lower = query.lower()
     video_intent = any(hint in q_lower for hint in bc._VIDEO_QUERY_HINTS)
     if video_intent:
@@ -551,12 +608,30 @@ def _act_web_search(query: str) -> str:
         if yt_url:
             _before = _foreground_snapshot()
             _webbrowser_open(yt_url)
-            _await_opened_page(yt_url, _before)
+            _found = _await_opened_page(yt_url, _before)
+            _note_browser_tab_open("web_search", yt_url, _before,
+                                   page=_found[:3] if _found else None)
             return (
                 f"opened {yt_url} (extracted from Google results for '{query}') — "
                 f"video is now playing, no further action needed"
             )
         # Extraction failed (network, rate-limit, parse miss). Fall through.
+
+    # Quiet lookup (owner rule 2026-12-11, LIVE 43/131): a question is
+    # answered from results fetched in the background; a Google tab opens
+    # only when his words ask to see it.
+    said = _turn_said() or ""
+    if said and not _QUIET_SEARCH_SHOW_RE.search(said):
+        hits = _quiet_search(query)
+        today = time.strftime("%B %d, %Y")
+        _last_search.update(query=query, found=None, at=time.monotonic(),
+                            hits=tuple(hits))
+        if hits:
+            return (f"searched quietly for '{query}' (no tab opened; today "
+                    f"is {today}) — top results: " + " | ".join(hits))
+        return (f"couldn't fetch results for '{query}' in the background "
+                f"(no tab opened; today is {today}) — answer from what "
+                f"you know, or offer to open the Google page")
 
     url = "https://www.google.com/search?q=" + urllib.parse.quote(query)
     _before = _foreground_snapshot()
@@ -565,7 +640,8 @@ def _act_web_search(query: str) -> str:
     _note_browser_tab_open("web_search", url, _before,
                            page=_found[:3] if _found else None)
     where = f" on the {_found[3]} monitor" if _found and _found[3] else ""
-    _last_search.update(query=query, found=_found, at=time.monotonic())
+    _last_search.update(query=query, found=_found, at=time.monotonic(),
+                        hits=())
     results = _search_results_line(_found)
     if results:
         return (f"opened Google search for '{query}'{where} \u2014 top "
@@ -640,6 +716,11 @@ def _act_read_search_results(_: str = "") -> str:
     age = time.monotonic() - float(_last_search.get("at") or 0.0)
     if not query or age > _LAST_SEARCH_MAX_AGE_S:
         return "No web search is open for me to read, sir."
+    hits = list(_last_search.get("hits") or ())
+    if hits:   # a quiet lookup (no page): its fetched results
+        said = " ".join(f"{_COUNT_WORDS[i]}: {t}."
+                        for i, t in enumerate(hits[:_SPOKEN_RESULTS]))
+        return f"The top results for '{query}', sir. {said}"
     found = _last_search.get("found")
     line = _search_results_line(found) if found else ""
     if not line:
@@ -932,7 +1013,13 @@ def _act_max(query: str) -> str:
 
 
 def _act_spotify(query: str) -> str:
-    return _bc()._streaming_auto_play("spotify", query)
+    """The owner doesn't use Spotify (decision 2026-12-11, LIVE 120): say so
+    and offer YouTube Music / Apple Music - never a silent fallback to
+    another service, never a second play."""
+    if not _music_phase_a_on():
+        return _bc()._streaming_auto_play("spotify", query)
+    what = " ".join(str(query or "").split()) or "it"
+    return _terminal(_NO_SPOTIFY_LINE.format(what=what))
 
 
 # ── youtube_play's monitor argument (v3.0.6 B6) ─────────────────────────
@@ -1576,7 +1663,15 @@ def _act_apple_music(query: str) -> str:
     first match in search results, opens it, then clicks play/shuffle.
     Playlist requests ('X playlist', 'my X playlist', 'playlist:X',
     'playlist called X') route to Library > Playlists directly instead of
-    search."""
+    search.
+
+    Music Phase A (2026-12-11, MUSIC_PHASE_A_YOUTUBE): the signed-out web
+    flow is OUT of the voice chain (LIVE 87/113/115/117: previews of the
+    wrong track, vision clicks, "Leave site?" dialogs). A request goes
+    through the same intent parser as play_music: a playlist gets an honest
+    line, anything else plays quietly on YouTube Music and says so."""
+    if _music_phase_a_on() and str(query or "").strip():
+        return _music_request(str(query).strip())
     bc = _bc()
     is_playlist, name = bc._looks_like_playlist_request(query)
     if is_playlist and name:
@@ -1977,11 +2072,50 @@ def _music_session_titles(bc) -> tuple:
     Never raises."""
     out = _web_player_titles(bc)
     try:
-        from core.media_now_playing import recent_started_titles
+        from core.media_now_playing import recent_started_titles, last_player
         out += tuple(recent_started_titles(_started_media_window_s(bc)))
+        # The player JARVIS last started, kept across restarts (Phase A
+        # step 7, data/music_last_player.json).
+        lp = last_player()
+        if lp.get("title"):
+            out += (lp["title"],)
     except Exception:
         pass
     return out
+
+
+# His words this turn name the music (Phase A step 7, LIVE 93/109/136):
+# "skip this song" / "next track" / "previous song" - then a browser
+# session counts as the music for next / previous even with no marker.
+_MUSIC_WORDS_RE = re.compile(r"\b(?:song|songs|track|tracks|tune|music)\b",
+                             re.IGNORECASE)
+
+
+def _turn_names_music() -> bool:
+    """True when the owner's words this turn say song / track / music."""
+    try:
+        return bool(_MUSIC_WORDS_RE.search(_turn_said() or ""))
+    except Exception:
+        return False
+
+
+def _turn_music_intent():
+    """core.music_intent.parse of the owner's words this turn, or None."""
+    try:
+        from core import music_intent as _mi
+        return _mi.parse(_turn_said() or "")
+    except Exception:
+        return None
+
+
+# "like this song" is not transport (LIVE 111: it fired previous_song).
+_CANT_LIKE_LINE = ("I can't favourite songs yet, sir - that isn't hooked up "
+                   "to any of your players. I've left the music as it is.")
+
+
+def _terminal(line: str) -> str:
+    from core.failure_markers import TERMINAL_FAILURE_PREFIX
+    return TERMINAL_FAILURE_PREFIX + line
 
 
 def _smtc_transport_reply(op: str) -> "str | None":
@@ -1996,9 +2130,20 @@ def _smtc_transport_reply(op: str) -> "str | None":
     on "next song". transport() picks the session by its real state and calls
     the idempotent TryPause / TryPlay / TrySkip* on it — and it never focuses
     a window just to send a key."""
+    _intent = _turn_music_intent()
+    if _intent is not None and _intent.kind == "like":
+        print(f"  [music] '{op}' for a 'like this song' turn - not transport",
+              flush=True)
+        return _terminal(_CANT_LIKE_LINE)
     try:
         from core.media_now_playing import transport as _smtc_transport
-        res = _smtc_transport(op, web_player_titles=_music_session_titles(_bc()))
+        from core.media_now_playing import _last_transport as _lt0
+        _lt0.update(title="", artist="", op=op)   # this call's title only
+        _kw = {}
+        if op in ("next", "prev") and _turn_names_music():
+            _kw["assume_music"] = True
+        res = _smtc_transport(op, web_player_titles=_music_session_titles(_bc()),
+                              **_kw)
     except Exception:
         return None
     if res is None:
@@ -2007,6 +2152,44 @@ def _smtc_transport_reply(op: str) -> "str | None":
     app = app or "the media player"
     if outcome == "none":
         return _NOTHING_PLAYING_MSG
+    if outcome == "stuck":
+        # LIVE 123: the session took the call and nothing changed. Never
+        # "paused" on faith; TERMINAL so no follow-up round "fixes" it with
+        # the opposite action.
+        want = {"pause": "pause", "play": "resume", "next": "skip",
+                "prev": "go back"}.get(op, op)
+        still = {"pause": "it's still playing", "play": "it's still paused",
+                 }.get(op, "the track didn't change")
+        return _terminal(f"I asked {app} to {want}, sir, but {still}.")
+    if outcome == "no_next":
+        return _terminal(f"That's a live stream in {app}, sir, there's no "
+                         f"{'next' if op == 'next' else 'previous'} track.")
+    if outcome == "restarted":
+        # A verified restart (the timeline went back to the start), never
+        # "went back to" the same title as if the track changed.
+        try:
+            from core.media_now_playing import (last_transport_title,
+                                                clean_now_playing)
+            from core.media_now_playing import _last_transport as _lt
+            raw = last_transport_title()
+            t, a = clean_now_playing(raw, _lt.get("artist") or "")
+            now = (f"{t} by {a}" if a else t) or "the track"
+        except Exception:
+            now = "the track"
+        return f"started {now} over in {app}, sir"
+    if outcome == "done" and op in ("next", "prev"):
+        try:
+            from core.media_now_playing import (last_transport_title,
+                                                clean_now_playing)
+            from core.media_now_playing import _last_transport as _lt
+            raw = last_transport_title()
+            if raw:
+                t, a = clean_now_playing(raw, _lt.get("artist") or "")
+                now = f"{t} by {a}" if a else t
+                verb = ("skipped to" if op == "next" else "went back to")
+                return f"{verb} {now} in {app}, sir"
+        except Exception:
+            pass
     if outcome == "not_music":
         # next/prev with only a browser VIDEO to skip (2026-10-01 review):
         # skipping it would jump the HBO / YouTube video to its next episode.
@@ -2170,9 +2353,12 @@ def _act_music_status(_: str = "") -> str:
         snap, _is_web = None, None
     playing = None
     if snap and snap.get("title"):
-        what = snap["title"]
-        if snap.get("artist"):
-            what = f"{what} by {snap['artist']}"
+        try:  # LIVE 32: no "(Official 4K Video) by xVEVO" read aloud
+            from core.media_now_playing import clean_now_playing as _cnp
+            _t, _a = _cnp(snap["title"], snap.get("artist") or "")
+        except Exception:
+            _t, _a = snap["title"], snap.get("artist") or ""
+        what = f"{_t} by {_a}" if _a else _t
         verb = "playing" if snap.get("playing") else "paused"
         playing = f"{what} is {verb} in {snap.get('app') or 'your media player'}"
 
@@ -2196,14 +2382,11 @@ def _act_music_status(_: str = "") -> str:
     if head:
         if snap_web:
             return f"{head} — {playing}."
-        for reader in ("_apple_music_title_now_playing",
-                       "_apple_music_loaded_track_from_title"):
-            try:
-                track = getattr(bc, reader)()
-            except Exception:
-                track = None
-            if track:
-                return f"{head} — now playing {track}."
+        # 2026-12-11 (LIVE 100/104/105): a page TITLE is not playback. The
+        # signed-out web page kept a track name in its tab title while no
+        # media session existed for it, and this read it as "now playing".
+        # Only the media session says what plays; the title is named as
+        # what the page shows.
         other = f" — {playing}" if playing else ""
         return f"{head}, but nothing is playing in it right now{other}."
     if snap_web:
@@ -3908,6 +4091,14 @@ def _act_close_last_opened(_arg: str = "") -> str:
                 "it is - ask which one he means")
     bc = _bc()
     label = _ol.describe(entry)
+    if entry.kind == "tab":
+        # 2026-12-11 (owner rule; LIVE 131/132): a tab JARVIS added to one
+        # of HIS browser windows can only be closed by taking his keyboard
+        # (Ctrl+W into the focused window). Never: say so plainly.
+        from core.failure_markers import TERMINAL_FAILURE_PREFIX
+        return (TERMINAL_FAILURE_PREFIX + f"The {label} I opened is a tab in "
+                "your own browser window, sir, and I can't close a tab there "
+                "without taking your keyboard, so I've left it open.")
     try:
         import pygetwindow as gw
         wins = gw.getAllWindows()
@@ -3935,17 +4126,6 @@ def _act_close_last_opened(_arg: str = "") -> str:
         return (f"didn't close it: '{title}' isn't the browser window I "
                 f"opened the {label} in, so I left it; ask him to name the "
                 "window")
-    if entry.kind == "tab":
-        if (_browser_page_title(bc, title) is None
-                or not _same_page_title(bc, title, entry.title)):
-            return (f"didn't close it: the tab in front of that browser "
-                    f"window is no longer the {label} I opened, so it may be "
-                    "his own - I left it; ask him to name the tab")
-        if not _close_browser_tab(bc, win):
-            return (f"couldn't bring the {label} I opened to the front, so "
-                    "I left it open")
-        _ol.forget(entry)
-        return f"closed the {label} I opened (just that tab)"
     try:
         win.close()
     except Exception as e:
@@ -5652,23 +5832,176 @@ def _act_play_music(args: str) -> str:
         print("  [play_music] a transport word, not a song -> next_song")
         return _act_next_song()
 
-    # `library:` used to FORCE the local iTunes library. That library is gone,
-    # so say so honestly, strip the prefix, and stream it via Apple Music.
-    m = re.match(r"^library:\s*(.+)$", stripped, re.IGNORECASE)
-    if m:
-        query = m.group(1).strip()
-        am_reply = _act_apple_music(query)
-        return (
-            "Your local iTunes library is no longer available, sir — playing "
-            f"it via Apple Music instead. {am_reply}"
-        )
+    if not _music_phase_a_on():
+        # The pre-Phase-A path (MUSIC_PHASE_A_YOUTUBE False): Apple Music web.
+        m = re.match(r"^library:\s*(.+)$", stripped, re.IGNORECASE)
+        if m:
+            query = m.group(1).strip()
+            am_reply = _act_apple_music(query)
+            return (
+                "Your local iTunes library is no longer available, sir — "
+                f"playing it via Apple Music instead. {am_reply}"
+            )
+        m = re.match(r"^(?:artist|song|album|track):\s*(.+)$", stripped,
+                     re.IGNORECASE)
+        query = m.group(1).strip() if m else stripped
+        return _act_apple_music(query)
+    return _music_request(stripped)
 
-    # Strip an artist/song/album/track field prefix (the browser action
-    # searches all fields anyway) and route to music.apple.com.
-    m = re.match(r"^(?:artist|song|album|track):\s*(.+)$", stripped,
-                 re.IGNORECASE)
-    query = m.group(1).strip() if m else stripped
-    return _act_apple_music(query)
+
+# ─── Music Phase A (2026-12-11): the quiet interim player ──────────────────
+# The Apple Music web player is signed out and only drivable by vision
+# clicks (LIVE 87/113/115/117: 30-second previews of the wrong track, the
+# mouse moved, "Leave site?" dialogs). Until the Apple Music app rung lands
+# (Phase B), music plays on YouTube Music: opened unfocused, never full
+# screen, confirmed by the media session, then minimized without
+# activation. core.music_intent decides what a request IS, so a mood plays a
+# mix and "my X playlist" is never downgraded to a song.
+
+_PLAYLIST_NOT_HOOKED = ("Your Apple Music playlists aren't hooked up yet, "
+                        "sir, so I can't start {name}. I can play a mix "
+                        "on YouTube Music instead if you like.")
+_LIBRARY_NOT_HOOKED = ("Your Apple Music library isn't hooked up yet, sir, "
+                       "so I can't shuffle it. I can play a mix on YouTube "
+                       "Music instead if you like.")
+_NO_SPOTIFY_LINE = ("You don't use Spotify, sir, so I haven't played "
+                    "anything there. I can put {what} on YouTube Music, or "
+                    "on Apple Music once that's hooked up - just say which.")
+
+
+def _music_phase_a_on() -> bool:
+    """MUSIC_PHASE_A_YOUTUBE (default True; core.config may override)."""
+    try:
+        from core import config as _cfg
+        return bool(getattr(_cfg, "MUSIC_PHASE_A_YOUTUBE", True))
+    except Exception:
+        return True
+
+
+def _music_play_query(query: str, label: str = "") -> str:
+    """Play ``query`` on the interim player (YouTube Music, the monolith's
+    quiet music path) and phrase the result. Failures come back TERMINAL
+    from the player itself. Never raises."""
+    try:
+        res = _bc()._streaming_auto_play("youtube_music", query)
+    except Exception as e:
+        return _terminal(f"I couldn't start {label or query} on YouTube "
+                         f"Music, sir ({type(e).__name__}).")
+    text = str(res or "")
+    m = re.match(r"^playing (?P<t>.+?) on YouTube Music, sir\.?$", text)
+    if m:
+        return (f"Apple Music isn't hooked up yet, sir, so it's on YouTube "
+                f"Music: {m.group('t')}.")
+    return text
+
+
+def _music_request(arg: str) -> str:
+    """One play request through core.music_intent (see the section above).
+    ``arg``: the play_* argument. His words this turn are read too: a
+    "my gym playlist" turn is a playlist even when the brain passed only
+    "gym". Never raises."""
+    from core import music_intent as _mi
+    said = _turn_said() or ""
+    if _mi.service_named(said) == "spotify" or re.match(
+            r"(?i)^\s*spotify\s*:", arg):
+        what = re.sub(r"(?i)^\s*spotify\s*:\s*", "", arg).strip() or "it"
+        return _terminal(_NO_SPOTIFY_LINE.format(what=what))
+    m = re.match(r"^(artist|song|album|track|library|playlist|mood):\s*(.+)$",
+                 arg, re.IGNORECASE)
+    field, value = (m.group(1).lower(), m.group(2).strip()) if m else ("", arg)
+    turn = _mi.parse(said) if said else None
+    if field == "library" or (turn is not None
+                              and turn.kind == "library_shuffle"):
+        return _terminal(_LIBRARY_NOT_HOOKED)
+    if field == "playlist" or (turn is not None and turn.kind == "my_playlist"):
+        name = value if field == "playlist" else turn.query
+        return _terminal(_PLAYLIST_NOT_HOOKED.format(
+            name=f"your {name} playlist"))
+    if turn is not None and turn.kind == "like":
+        return _terminal(_CANT_LIKE_LINE)
+    if turn is not None and turn.kind == "similar":
+        return _play_similar()
+    if field == "mood":
+        intent = _mi.MusicIntent("mood", _mi.mood_query(value), mood=value)
+    elif field == "artist":
+        intent = _mi.MusicIntent("artist", value, artist=value)
+    elif field in ("song", "track"):
+        intent = _mi.MusicIntent("song", value)
+    elif field == "album":
+        intent = _mi.MusicIntent("album", value)
+    else:
+        intent = _mi.parse(value, have_play_verb=False)
+        if (turn is not None and turn.kind == "mood"
+                and (intent is None or intent.kind != "mood")):
+            intent = turn       # "play some lofi" whatever the brain passed
+    if intent is None:
+        intent = _mi.MusicIntent("song", value)
+    playlist_tail = bool(not field
+                         and re.search(r"(?i)\bplay\s*list$", value))
+    bare = re.sub(r"(?i)^(?:my|the)\s+|\s*\bplay\s*list$", "",
+                  value).strip()
+    if (turn is not None and turn.kind == "artist"
+            and _mi.same_name(bare, turn.query)):
+        # His words this turn are the request: "play some skrillex on
+        # shuffle" is an artist mix, whether the brain passed "skrillex"
+        # (play_music) or play_playlist turned it into "skrillex playlist"
+        # (LIVE 113).
+        intent = turn
+    elif playlist_tail and (not said or _mi.says_playlist(said)):
+        # play_playlist hands "<name> playlist" here: a playlist he asked
+        # for is never downgraded to a song or a mix (LIVE 113/117).
+        intent = _mi.MusicIntent("my_playlist", bare or value)
+    elif playlist_tail:
+        # The "playlist" is play_playlist's, not his (he never said it):
+        # the name is music - an artist mix, as "shuffle <name>" means.
+        intent = _mi.MusicIntent("artist", bare or value, artist=bare or value,
+                                 shuffle=True)
+    if intent.kind == "my_playlist":
+        return _terminal(_PLAYLIST_NOT_HOOKED.format(
+            name=f"your {intent.query} playlist"))
+    if intent.kind == "library_shuffle":
+        return _terminal(_LIBRARY_NOT_HOOKED)
+    if intent.kind == "like":
+        return _terminal(_CANT_LIKE_LINE)
+    if intent.kind == "similar":
+        return _play_similar()
+    query = _mi.play_query(intent) or value
+    print(f"  [music] {intent.kind}: {value!r} -> {query!r}", flush=True)
+    return _music_play_query(query, label=value)
+
+
+def _act_play_mood(arg: str = "") -> str:
+    """play_mood, <mood>: a MIX for a mood / genre ("lofi", "jazz",
+    "christmas"), never a song that happens to share its name (LIVE 88)."""
+    from core import music_intent as _mi
+    mood = " ".join(str(arg or "").split())
+    if not mood:
+        return "format: play_mood, <mood or genre>"
+    intent = _mi.parse(mood, have_play_verb=False)
+    if intent is not None and intent.kind == "mood":
+        mood = intent.mood
+    else:
+        mood = re.sub(r"(?i)\s+(?:music|mix|vibes?|beats|radio)$", "", mood)
+    if not _music_phase_a_on():
+        return _act_apple_music(mood)
+    return _music_play_query(_mi.mood_query(mood), label=f"{mood} music")
+
+
+def _play_similar() -> str:
+    """"play something like this" (LIVE 112): a mix from the CURRENT track's
+    artist on the quiet player - never a web search of the words."""
+    try:
+        from core.media_now_playing import get_now_playing, clean_now_playing
+        snap = get_now_playing()
+    except Exception:
+        snap = None
+    if not snap or not snap.get("title"):
+        return _terminal("Nothing is playing for me to match, sir - tell me "
+                         "an artist or a mood and I'll put a mix on.")
+    t, a = clean_now_playing(snap["title"], snap.get("artist") or "")
+    seed = a or t
+    print(f"  [music] something like {t!r} -> a {seed!r} mix", flush=True)
+    return _music_play_query(f"{seed} radio mix", label=f"music like {t}")
 
 
 # ─── Webcam awareness (Phase 4H) ───────────────────────────────────────
@@ -8709,6 +9042,7 @@ __all__ = [
     "_act_latency_benchmark",
     # Phase 4H — music routing, webcam, vision, replay, shell
     "_act_play_music",
+    "_act_play_mood",
     "_act_where_is_user",
     "_act_see_screen",
     "_act_replay_last_action",

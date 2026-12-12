@@ -181,6 +181,10 @@ class AcceptedSongOfferTests(_TransportFitBase):
         super().setUp()
         import core.actions as A
         self._actions["play_music"] = A._act_play_music
+        # The offer rules on the pre-Phase-A search seam (v3.0.36: Phase A's
+        # player is tests/test_music_phase_a.py).
+        import core.config as _cfg
+        self._p(_cfg, "MUSIC_PHASE_A_YOUTUBE", False, create=True)
         self.search = self._p(A, "_act_apple_music",
                               return_value="streamed via apple music")
         self.resume = self._p(A, "_act_resume_music",
