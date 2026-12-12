@@ -312,8 +312,19 @@ class _FakeLeaveRoot:
         self.uia, self.hwnd = uia, hwnd
 
     def FindFirst(self, scope, cond):
-        if (self.uia.has_button and scope == 4
-                and cond == ("and", (30003, 50000), (30005, "Leave"))):
+        # The "Leave site?" prompt first; the button only inside it.
+        if self.uia.has_button and scope == 4 and cond == (30005,
+                                                           "Leave site?"):
+            return _FakeLeavePrompt(self.uia, self.hwnd)
+        return _FakeNull()
+
+
+class _FakeLeavePrompt:
+    def __init__(self, uia, hwnd):
+        self.uia, self.hwnd = uia, hwnd
+
+    def FindFirst(self, scope, cond):
+        if scope == 4 and cond == ("and", (30003, 50000), (30005, "Leave")):
             return _FakeLeaveButton(self.uia, self.hwnd)
         return _FakeNull()
 

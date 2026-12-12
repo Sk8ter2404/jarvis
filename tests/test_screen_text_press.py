@@ -157,12 +157,35 @@ class BackAndCloseTabTests(_Base):
         self.assertIs(T.close_tab(101, "A tab"), False)
 
 
+class _Prompt:
+    """Chrome's "Leave site?" prompt element: the button is inside it."""
+
+    def __init__(self, button):
+        self.button = button
+
+    def FindFirst(self, scope, cond):
+        return self.button
+
+
+class _PageOnlyRoot:
+    """A window whose only "Leave" button is on the web page: no prompt."""
+
+    def __init__(self, button):
+        self.button = button
+
+    def FindFirst(self, scope, cond):
+        if cond == (T.P_NAME, T.LEAVE_SITE_PROMPT):
+            return _Null()
+        return self.button
+
+
 class AcceptLeaveSiteTests(_Base):
     """(2026-12-12 LIVE retest) Chrome's "Leave site?" prompt on JARVIS's
-    own player window: the "Leave" button's InvokePattern.Invoke."""
+    own player window: the "Leave" button's InvokePattern.Invoke - only
+    inside the prompt (review 2026-12-12)."""
 
     def test_the_leave_button_is_invoked(self):
-        self.root.found = _El(self.log)
+        self.root.found = _Prompt(_El(self.log))
         self.assertIs(T.accept_leave_site(55), True)
         self.assertEqual(self.log, ["invoke"])         # never the legacy path
 
@@ -170,13 +193,19 @@ class AcceptLeaveSiteTests(_Base):
         self.assertIs(T.accept_leave_site(55), False)   # NULL from FindFirst
         self.assertEqual(self.log, [])
 
+    def test_a_page_leave_button_without_the_prompt_is_never_pressed(self):
+        self.root = _PageOnlyRoot(_El(self.log))
+        uia_host.set_backend(lambda: _Uia(self.root))
+        self.assertIs(T.accept_leave_site(55), False)
+        self.assertEqual(self.log, [])
+
     def test_no_invoke_pattern_is_false(self):
-        self.root.found = _El(self.log, invoke=False)
+        self.root.found = _Prompt(_El(self.log, invoke=False))
         self.assertIs(T.accept_leave_site(55), False)
         self.assertEqual(self.log, [])
 
     def test_switched_off_is_false(self):
-        self.root.found = _El(self.log)
+        self.root.found = _Prompt(_El(self.log))
         with mock.patch("core.config.SCREEN_UIA_ENABLED", False, create=True):
             self.assertIs(T.accept_leave_site(55), False)
         self.assertEqual(self.log, [])

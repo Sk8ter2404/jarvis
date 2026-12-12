@@ -609,12 +609,14 @@ def close_tab(hwnd, tab_name, timeout_s: float = 0.8) -> Optional[bool]:
 
 # The button of Chrome's "Leave site?" (beforeunload) prompt.
 LEAVE_SITE_BUTTON = "Leave"
+LEAVE_SITE_PROMPT = "Leave site?"   # Chrome's prompt; the button is inside it
 
 
 def accept_leave_site(hwnd, timeout_s: float = 2.5) -> Optional[bool]:
     """Press the "Leave" button of a "Leave site?" prompt inside the browser
     window ``hwnd`` (2026-12-12 LIVE retest): ElementFromHandle(hwnd) ->
-    the first descendant Button named "Leave" -> InvokePattern.Invoke. No
+    the prompt element named "Leave site?" -> its Button named "Leave" ->
+    InvokePattern.Invoke (a page's own "Leave" button never counts). No
     mouse, no keys, no focus change (verified by hand on Chrome). Only the
     window handed in is searched - the caller passes a window JARVIS itself
     opened and just asked to close. True pressed / False no such button (or
@@ -629,7 +631,13 @@ def accept_leave_site(hwnd, timeout_s: float = 2.5) -> Optional[bool]:
         root = uia.ElementFromHandle(h)
         if _nil(root):
             return False
-        btn = root.FindFirst(TS_DESCENDANTS, uia.CreateAndCondition(
+        # Only inside the prompt itself (review 2026-12-12): a button named
+        # "Leave" on the WEB PAGE must never be pressed.
+        prompt = root.FindFirst(TS_DESCENDANTS, uia.CreatePropertyCondition(
+            P_NAME, LEAVE_SITE_PROMPT))
+        if _nil(prompt):
+            return False
+        btn = prompt.FindFirst(TS_DESCENDANTS, uia.CreateAndCondition(
             uia.CreatePropertyCondition(P_CTYPE, 50000),
             uia.CreatePropertyCondition(P_NAME, LEAVE_SITE_BUTTON)))
         if _nil(btn):
