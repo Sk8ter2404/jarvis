@@ -2194,23 +2194,97 @@ _TIME_IDIOM_RE = re.compile(
     r"\b(?:right (?:now|away|here|there|then)|all right|"
     r"(?:that'?s|you'?re|thats|youre) right)\b", re.IGNORECASE)
 
+# v3.0.36 round 5 (scorecard pph-c014-a): "home" in a web page's home page /
+# a phone's home screen is a place on a page or screen, never his home, so
+# it routes no skill part (it routed HOME SERVER). Only the word "home" goes;
+# "page" / "screen" stay and route as before. One word ("homepage") is left
+# whole: it never matched "home" and must not start matching "page".
+_HOME_IDIOM_RE = re.compile(r"\bhome(?=[\s-]+(?:page|screen)s?\b)",
+                            re.IGNORECASE)
+
+
+def _strip_route_idioms(text: str) -> str:
+    return _HOME_IDIOM_RE.sub(" ", _TIME_IDIOM_RE.sub(" ", text or ""))
+
+
+# v3.0.36 round 5 (scorecard pph-c014-a, pph-c039-b): skill parts whose
+# header line and loose trigger words routed them into unrelated turns. HOME
+# SERVER routed on "home" / "never" / "check" / "down" / "read" (its own
+# "READ-ONLY, never changes" tag) and GAME LOW-POWER MODE on "out" / "way" /
+# "back" / "off" / "running" from 'get out of the way', 'come back' ... -
+# a range question then carried the game-mode block and asked which sensors
+# he meant. A part named here routes only on these words (5+ letter words
+# keep the plural / -ing tolerance of _word_match) or on one of its own
+# quoted triggers said as a whole phrase ('get out of the way', 'is the
+# server up'; a one-word quote such as the game block's game name routes as
+# that word). Its header line and the loose words of its triggers never
+# route it. Keyed by the part's name (its first line up to '(' or ':').
+_STRICT_SKILL_ROUTES = {
+    "HOME SERVER": frozenset({
+        "server", "servers", "unraid", "array", "parity", "rebuild",
+        "containers"}),
+    "GAME LOW-POWER MODE": frozenset({
+        "game", "games", "gaming", "gamer"}),
+}
+
+
+def _phrase_tokens(text: str) -> Tuple[str, ...]:
+    return tuple(re.findall(r"[a-z0-9]+", (text or "").lower()))
+
+
+def _has_phrase(tokens: Tuple[str, ...], phrase: Tuple[str, ...]) -> bool:
+    n = len(phrase)
+    if not n or n > len(tokens):
+        return False
+    return any(tokens[i:i + n] == phrase for i in range(len(tokens) - n + 1))
+
+
+def _strict_part_routes(route_words, quoted, words: set,
+                        tokens: Tuple[str, ...]) -> bool:
+    """A strict part (_STRICT_SKILL_ROUTES) routes on its own route words or
+    one of its quoted triggers as a whole phrase in ``tokens``."""
+    if words and _word_match(words, set(route_words)):
+        return True
+    for q in quoted:
+        ph = _phrase_tokens(q)
+        if ph and _has_phrase(tokens, ph):
+            return True
+    return False
+
 
 def select_skill_examples(user_text: str, parts: List[Tuple[str, str]],
                           history=None, also=None) -> List[str]:
     """The skill-example texts (from split_skill_examples) this turn
     implicates: a part routes when the turn shares a content word with the
-    part's name / header line or one of its quoted trigger phrases. Words
-    only a short follow-up's history (routing_text) or ``also`` contribute
-    never route a part that documents a self-terminating action. Never
-    raises; [] on a fault."""
+    part's name / header line or one of its quoted trigger phrases (a part
+    in _STRICT_SKILL_ROUTES: its route words or a whole quoted trigger
+    only). Words only a short follow-up's history (routing_text) or
+    ``also`` contribute never route a part that documents a
+    self-terminating action. Never raises; [] on a fault."""
     try:
-        own = _content_words(_TIME_IDIOM_RE.sub(" ", user_text or ""))
+        own_text = _strip_route_idioms(user_text)
+        own = _content_words(own_text)
         extra = _routing_parts(user_text, history)[1:] + _also_parts(also)
-        hist = _content_words(_TIME_IDIOM_RE.sub(" ", " ".join(extra)))
+        hist_text = _strip_route_idioms(" ".join(extra))
+        hist = _content_words(hist_text)
+        own_tok = hist_tok = None
         out: List[str] = []
         for name, text in parts:
             first = text.split("\n", 1)[0]
-            quoted = " ".join(re.findall(r"'([^']{2,80})'", text))
+            quoted_list = re.findall(r"'([^']{2,80})'", text)
+            strict = _STRICT_SKILL_ROUTES.get(_skill_part_name(text))
+            if strict is not None:
+                if own_tok is None:
+                    own_tok = _phrase_tokens(own_text)
+                    hist_tok = _phrase_tokens(hist_text)
+                if _strict_part_routes(strict, quoted_list, own, own_tok):
+                    out.append(text)
+                elif (hist and not documents_self_terminating_action(text)
+                        and _strict_part_routes(strict, quoted_list, hist,
+                                                hist_tok)):
+                    out.append(text)
+                continue
+            quoted = " ".join(quoted_list)
             words = _content_words(first + " " + quoted + " " + name)
             if _word_match(own, words):
                 out.append(text)

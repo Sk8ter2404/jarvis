@@ -154,6 +154,59 @@ class SkillExampleRoutingTests(unittest.TestCase):
         self.assertEqual(pr.select_skill_examples(
             "spin the desk robot right now", parts), [robot])
 
+    # v3.0.36 round 5 (scorecard pph-c014-a, pph-c039-b): the real HOME
+    # SERVER and GAME LOW-POWER MODE skill blocks route only on their own
+    # words or a whole quoted trigger, never on a loose word.
+    @staticmethod
+    def _real_parts():
+        from skills import game_mode, server_watch
+        texts = [server_watch.PROMPT_EXAMPLES, game_mode.PROMPT_EXAMPLES]
+        block = "\n\nADDITIONAL SKILL ACTIONS (same contract as above):\n"
+        return pr.split_skill_examples(block + "\n".join(texts), texts)
+
+    def _routed(self, said, history=None):
+        return [n for n, t in self._real_parts()
+                if t in pr.select_skill_examples(said, self._real_parts(),
+                                                 history=history)]
+
+    def test_a_home_page_is_not_the_home_server(self):
+        for said in ("open the news site's home page",
+                     "go to the home page", "put it on my home screen",
+                     "open their homepage"):
+            with self.subTest(said=said):
+                self.assertNotIn("HOME SERVER", self._routed(said))
+        for said in ("how is the home server", "is the server up",
+                     "how far is the rebuild", "is the array healthy",
+                     "how far along is the parity check",
+                     "are all my containers running", "is unraid online",
+                     "any disks down"):
+            with self.subTest(said=said):
+                self.assertIn("HOME SERVER", self._routed(said))
+        # Its READ-ONLY / "never changes" tag and loose trigger words.
+        for said in ("you never answered me", "turn it down",
+                     "check the printer", "read me the news",
+                     "log my push-ups"):
+            with self.subTest(said=said):
+                self.assertNotIn("HOME SERVER", self._routed(said))
+
+    def test_the_game_block_routes_only_on_game_words(self):
+        for said in ("start game mode", "I'm gaming", "I want some Fortnite",
+                     "get out of the way", "divert power", "come back",
+                     "free up some memory", "low power mode",
+                     "add this to my games"):
+            with self.subTest(said=said):
+                self.assertIn("GAME LOW-POWER MODE", self._routed(said))
+        for said in ("how far out does the trail go",
+                     "which way is north", "turn it off", "go back",
+                     "what is running on port 80", "is there free parking",
+                     "how much memory does a phone have"):
+            with self.subTest(said=said):
+                self.assertNotIn("GAME LOW-POWER MODE", self._routed(said))
+        hist = [{"role": "user", "content": "start game mode"},
+                {"role": "assistant", "content": "Game mode is on, sir."}]
+        self.assertIn("GAME LOW-POWER MODE",
+                      self._routed("and again", history=hist))
+
     def test_a_follow_up_inherits_from_history(self):
         hist = [{"role": "user", "content": "launch the gadget"},
                 {"role": "assistant", "content": "Done, sir."}]
