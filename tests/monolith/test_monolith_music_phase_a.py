@@ -75,9 +75,51 @@ class QuietPlayerTests(MonolithGlobalsTestCase):
             "url": "https://www.youtube.com/watch?v=abcdefghijk",
             "video_id": "abcdefghijk", "title": "Lofi Girl - Chill Mix"})
         self.p(bc._opened_ledger, "note_opened")
+        # His editor is in front before the open; Chrome takes it after.
+        self.fg = [(999, "His Editor - Notes")]
+        self.p(bc, "_foreground_now", side_effect=lambda: (
+            self.fg.pop(0) if len(self.fg) > 1 else self.fg[0]))
+        self.restore_fence = []
+        self.restore = self.p(bc, "_restore_foreground", side_effect=(
+            lambda hw: self.restore_fence.append(hands_off.active()) or True))
 
     def play(self):
         return self.bc._streaming_auto_play("youtube_music", "lofi music mix")
+
+    # (2026-12-12 LIVE retest) the YouTube Music open made Chrome the
+    # foreground and never handed it back.
+    def test_the_foreground_is_handed_back_after_a_confirmed_play(self):
+        self.fg.append((4242, "YouTube Music - Google Chrome"))
+        self.play()
+        self.minimize.assert_called_once_with(4242)
+        self.restore.assert_called_once_with(999)
+        self.assertEqual(self.restore_fence, [""])   # after the fence closed
+        self.assertFalse(self.win.activated)
+
+    def test_the_foreground_is_handed_back_after_a_failed_play_too(self):
+        self.status = "paused"
+        self.fg.append((4242, "YouTube Music - Google Chrome"))
+        out = self.play()
+        self.assertTrue(out.startswith(TFP))
+        self.minimize.assert_called_once_with(4242)
+        self.restore.assert_called_once_with(999)
+
+    def test_no_hand_back_to_a_jarvis_player_or_when_never_minimized(self):
+        # The window in front was JARVIS's own YouTube video window.
+        self.fg[:] = [(66, "Some Talk - YouTube - Google Chrome"),
+                      (4242, "YouTube Music - Google Chrome")]
+        self.play()
+        self.restore.assert_not_called()
+        # Not minimized: nothing to hand back.
+        self.fg[:] = [(999, "His Editor - Notes"),
+                      (4242, "YouTube Music - Google Chrome")]
+        self.minimize.return_value = False
+        self.play()
+        self.restore.assert_not_called()
+
+    def test_no_hand_back_when_his_window_never_lost_the_foreground(self):
+        self.play()                          # (999, ...) all along
+        self.restore.assert_not_called()
 
     def test_plays_quietly_and_says_what_plays(self):
         out = self.play()
@@ -236,6 +278,86 @@ class _GwWin(_Win):
         self.closed = True
 
 
+class _FakeLeaveUia:
+    """A fake UI Automation object (core.uia_host.set_backend): each window
+    handle's tree holds a "Leave" button (Chrome's "Leave site?" prompt)
+    whose Invoke closes that fake window. Records every handle asked for and
+    every Invoke - no COM."""
+
+    def __init__(self, windows, has_button=True, closes=True):
+        self.windows = windows
+        self.has_button = has_button
+        self.closes = closes
+        self.handles = []
+        self.invoked = []
+
+    def ElementFromHandle(self, hwnd):
+        self.handles.append(hwnd)
+        return _FakeLeaveRoot(self, hwnd)
+
+    def CreateAndCondition(self, a, b):
+        return ("and", a, b)
+
+    def CreatePropertyCondition(self, pid, value):
+        return (pid, value)
+
+
+class _FakeNull:
+    def __bool__(self):
+        return False
+
+
+class _FakeLeaveRoot:
+    def __init__(self, uia, hwnd):
+        self.uia, self.hwnd = uia, hwnd
+
+    def FindFirst(self, scope, cond):
+        if (self.uia.has_button and scope == 4
+                and cond == ("and", (30003, 50000), (30005, "Leave"))):
+            return _FakeLeaveButton(self.uia, self.hwnd)
+        return _FakeNull()
+
+
+class _FakeLeaveButton:
+    def __init__(self, uia, hwnd):
+        self.uia, self.hwnd = uia, hwnd
+
+    def GetCurrentPattern(self, pid):
+        return self if pid == 10000 else _FakeNull()
+
+    def QueryInterface(self, iface):
+        return self
+
+    def Invoke(self):
+        self.uia.invoked.append(self.hwnd)
+        if self.uia.closes:
+            self.uia.windows[self.hwnd].stays = False
+
+
+def _fake_uia(test, uia):
+    """Inject ``uia`` into core.uia_host and a fake comtypes.gen module for
+    the duration of a ``with`` block."""
+    import contextlib
+    import sys as _sys
+    import types
+    from core import uia_host
+
+    @contextlib.contextmanager
+    def _cm():
+        gen = types.ModuleType("comtypes.gen.UIAutomationClient")
+        gen.IUIAutomationInvokePattern = object()
+        pkg = types.ModuleType("comtypes.gen")
+        pkg.UIAutomationClient = gen
+        with mock.patch.dict(_sys.modules, {
+                "comtypes.gen": pkg, "comtypes.gen.UIAutomationClient": gen}):
+            uia_host.set_backend(lambda: uia)
+            try:
+                yield uia
+            finally:
+                uia_host.set_backend(None)
+    return _cm()
+
+
 @requires_monolith
 class StopJarvisMusicPlayersTests(MonolithGlobalsTestCase):
     """_stop_jarvis_music_players (2026-12-12): music-service windows only,
@@ -329,6 +451,69 @@ class StopJarvisMusicPlayersTests(MonolithGlobalsTestCase):
         self.assertNotIn("apple_music", left)
         press.assert_not_called()
         focus.assert_not_called()
+
+    def test_a_leave_site_button_found_by_uia_is_accepted_on_its_window(self):
+        # (2026-12-12 LIVE retest) JARVIS's own Jazz window sat behind
+        # "Leave site?" and kept playing: the prompt on THAT window is
+        # accepted through UIA (the "Leave" button's Invoke), never another.
+        am = _GwWin(55, "Jazz Mix - Apple Music - Google Chrome", stays=True)
+        his = _GwWin(56, "Draft - Apple Music - Google Chrome", stays=True)
+        uia = _FakeLeaveUia({55: am, 56: his})
+        with _fake_uia(self, uia), \
+             mock.patch.object(self.bc, "ui_press") as press, \
+             mock.patch.object(self.bc, "_focus_window_hwnd") as focus, \
+             mock.patch("builtins.print") as out:
+            n, left = self._run([am, his], {"apple_music": 55})
+        self.assertEqual(uia.handles, [55])          # the recorded hwnd only
+        self.assertEqual(uia.invoked, [55])
+        self.assertFalse(his.closed)
+        self.assertEqual(n, 1)
+        self.assertEqual(self.stuck, {})
+        self.assertEqual(self.note, "")
+        logged = " ".join(str(c.args[0]) for c in out.call_args_list if c.args)
+        self.assertIn("accepted the 'Leave site?' prompt on JARVIS's own "
+                      "Apple Music window", logged)
+        press.assert_not_called()
+        focus.assert_not_called()
+
+    def test_a_window_that_closed_cleanly_never_reaches_uia(self):
+        am = _GwWin(55, "Song - Apple Music - Google Chrome")
+        uia = _FakeLeaveUia({55: am})
+        with _fake_uia(self, uia):
+            n, _left = self._run([am], {"apple_music": 55})
+        self.assertEqual(n, 1)
+        self.assertEqual(uia.handles, [])
+        self.assertEqual(uia.invoked, [])
+
+    def test_uia_switched_off_keeps_the_honest_line(self):
+        am = _GwWin(55, "Song - Apple Music - Google Chrome", stays=True)
+        uia = _FakeLeaveUia({55: am})
+        with _fake_uia(self, uia), \
+             mock.patch("core.config.SCREEN_UIA_ENABLED", False, create=True):
+            n, _left = self._run([am], {"apple_music": 55})
+        self.assertEqual(n, 0)
+        self.assertEqual(uia.handles, [])
+        self.assertEqual(self.stuck, {55: "Apple Music"})
+        self.assertIn("needs a click from you", self.note)
+
+    def test_no_leave_button_keeps_the_honest_line(self):
+        am = _GwWin(55, "Song - Apple Music - Google Chrome", stays=True)
+        uia = _FakeLeaveUia({55: am}, has_button=False)
+        with _fake_uia(self, uia):
+            n, _left = self._run([am], {"apple_music": 55})
+        self.assertEqual(n, 0)
+        self.assertEqual(uia.handles, [55])
+        self.assertEqual(uia.invoked, [])
+        self.assertEqual(self.stuck, {55: "Apple Music"})
+
+    def test_a_window_still_open_after_leave_is_reported(self):
+        am = _GwWin(55, "Song - Apple Music - Google Chrome", stays=True)
+        uia = _FakeLeaveUia({55: am}, closes=False)
+        with _fake_uia(self, uia):
+            n, _left = self._run([am], {"apple_music": 55})
+        self.assertEqual(uia.invoked, [55])
+        self.assertEqual(n, 0)
+        self.assertEqual(self.stuck, {55: "Apple Music"})
 
     def test_youtube_is_not_a_music_service_key(self):
         self.assertNotIn("youtube", self.bc._MUSIC_SERVICE_KEYS)
@@ -891,3 +1076,91 @@ class NoteVisibleSessionTests(MonolithGlobalsTestCase):
             {"app": "Chrome", "title": "Lofi Mix", "status": "paused"}])
         started.assert_not_called()
         last.assert_not_called()
+
+
+@requires_monolith
+class MusicFollowTransportTests(MonolithGlobalsTestCase):
+    """(2026-12-12 LIVE retest) "play some jazz" -> "skip this song" ->
+    "start up my gym playlist": the session said "Another Day" while every
+    noted title still said "Jazz Music Mix", the pause missed it and the
+    close met "Leave site?". A next / previous on JARVIS's own browser
+    player keeps the note current - only while his recorded player window
+    is open."""
+
+    def p(self, target, name, *args, **kwargs):
+        patcher = mock.patch.object(target, name, *args, **kwargs)
+        val = patcher.start()
+        self.addCleanup(patcher.stop)
+        return val
+
+    def setUp(self):
+        super().setUp()
+        bc = self.bc
+        self.p(bc, "_JARVIS_MEDIA_WINDOW_HWND", {"apple_music": 55})
+        self.live = self.p(bc, "_live_window_titles", return_value={
+            55: "Jazz Music Mix - Apple Music - Google Chrome"})
+        self.p(mnp, "last_player", return_value={
+            "title": "Jazz Music Mix", "app": "Chrome",
+            "service": "apple_music"})
+        self.started = self.p(mnp, "note_started_media")
+        self.last = self.p(mnp, "note_last_player")
+
+    def test_a_skip_on_his_player_is_noted(self):
+        ok = self.bc._music_follow_transport(
+            "Chrome", "Another Day", "Example Jazz Ensemble")
+        self.assertTrue(ok)
+        self.started.assert_called_once_with("Another Day")
+        self.last.assert_called_once_with("Another Day", app="Chrome",
+                                          service="apple_music")
+
+    def test_no_recorded_player_window_open_is_not_noted(self):
+        self.live.return_value = {}
+        self.assertFalse(self.bc._music_follow_transport("Chrome", "Another Day"))
+        self.started.assert_not_called()
+        self.last.assert_not_called()
+
+    def test_only_browser_sessions(self):
+        for app in ("Apple Music", "Spotify", ""):
+            with self.subTest(app=app):
+                self.assertFalse(
+                    self.bc._music_follow_transport(app, "Another Day"))
+        self.started.assert_not_called()
+
+    def test_a_noted_player_in_another_browser_is_left(self):
+        self.assertFalse(self.bc._music_follow_transport("Edge", "Another Day"))
+        self.started.assert_not_called()
+
+    def test_next_song_feeds_the_note_and_the_pause_then_finds_it(self):
+        from core import actions as A
+        bc = self.bc
+
+        def fake_transport(op, *a, **k):
+            mnp._last_transport.update(title="Another Day",
+                                       artist="Example Jazz Ensemble")
+            return ("done", "Chrome")
+        self.p(mnp, "transport", side_effect=fake_transport)
+        self.p(A, "_turn_music_intent", return_value=None)
+        self.p(A, "_turn_names_music", return_value=True)
+        self.p(A, "_music_session_titles", return_value=())
+        self.p(A, "_loaded_bc", return_value=bc)
+        follow = self.p(bc, "_music_follow_transport",
+                        wraps=bc._music_follow_transport)
+        out = A._smtc_transport_reply("next")
+        self.assertEqual(
+            out, "skipped to Another Day by Example Jazz Ensemble in "
+                 "Chrome, sir")
+        follow.assert_called_once_with("Chrome", "Another Day",
+                                       "Example Jazz Ensemble")
+        self.started.assert_called_once_with("Another Day")
+
+    def test_the_pause_before_close_asks_for_the_skipped_to_title(self):
+        # With the note kept current, pause_jarvis_media's titles hold the
+        # track the session really plays.
+        self.p(mnp, "recent_started_titles", return_value=("Another Day",))
+        seen = {}
+
+        def runner(kind, arg=None):
+            seen[kind] = arg
+            return 1
+        mnp.pause_jarvis_media(runner=runner)
+        self.assertIn("Another Day", seen["pause_titles"])

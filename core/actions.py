@@ -2377,6 +2377,17 @@ def _smtc_transport_reply(op: str) -> "str | None":
             from core.media_now_playing import _last_transport as _lt
             raw = last_transport_title()
             if raw:
+                # (2026-12-12 LIVE retest) JARVIS's own browser player moved
+                # to a new track: keep its note current so the next play's
+                # pause-before-close still finds it (the monolith decides -
+                # only while his recorded player window is open).
+                try:
+                    _m = _loaded_bc()
+                    _follow = getattr(_m, "_music_follow_transport", None)
+                    if callable(_follow):
+                        _follow(res[1], raw, _lt.get("artist") or "")
+                except Exception:
+                    pass
                 t, a = clean_now_playing(raw, _lt.get("artist") or "")
                 now = f"{t} by {a}" if a else t
                 verb = ("skipped to" if op == "next" else "went back to")

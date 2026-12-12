@@ -36500,9 +36500,12 @@ _MUSIC_PAGE_TITLE_WORDS = frozenset({
 # How long a closed player gets to disappear before it counts as stuck on
 # a "Leave site?" prompt (2026-12-12 LIVE music test).
 _MUSIC_CLOSE_VERIFY_S = 1.5
-# JARVIS's player windows that did not close (a "Leave site?" prompt): hwnd
-# -> service label. Said once by the play that met them, never keyed or
-# clicked (the dialog is his).
+# How long JARVIS's own player gets to close after its "Leave site?" prompt
+# was accepted through UI Automation (2026-12-12 LIVE retest).
+_MUSIC_LEAVE_VERIFY_S = 3.0
+# JARVIS's player windows that did not close (a "Leave site?" prompt UIA
+# could not accept): hwnd -> service label. Said once by the play that met
+# them, never keyed or clicked.
 _MUSIC_STUCK_PLAYERS: dict = {}
 
 
@@ -36549,8 +36552,11 @@ def _stop_jarvis_music_players(keys=None) -> int:
     open): the song in each recorded window's own title is paused too (an
     Apple track was never in the started list, so the pause missed it), and
     a closed window must be GONE within _MUSIC_CLOSE_VERIFY_S: one still
-    there is held by a "Leave site?" prompt - logged, kept in
-    _MUSIC_STUCK_PLAYERS for the play to say so, never keyed or clicked.
+    there is held by a "Leave site?" prompt. 2026-12-12 LIVE retest: that
+    prompt on JARVIS's OWN recorded window is accepted through UI
+    Automation (core.screen_text.accept_leave_site - no mouse, no keys, no
+    focus) and the close checked again; only when that cannot be done is it
+    logged and kept in _MUSIC_STUCK_PLAYERS for the play to say so.
     Returns how many windows closed. Never raises."""
     wanted = [k for k in (keys if keys is not None else _MUSIC_SERVICE_KEYS)
               if k in _MUSIC_SERVICE_KEYS]
@@ -36581,14 +36587,48 @@ def _stop_jarvis_music_players(keys=None) -> int:
             pass
         _JARVIS_MEDIA_WINDOW_HWND.pop(key, None)
     if asked:
+        # The close above is WM_CLOSE (pygetwindow's close() posts it), which
+        # closes a MINIMIZED Chrome window too - UIA WindowPattern.Close()
+        # did nothing on one (2026-12-12 LIVE retest, verified by hand).
         waited = 0.0
         left = _live_window_titles(asked)
         while left and waited < _MUSIC_CLOSE_VERIFY_S:
             time.sleep(0.25)
             waited += 0.25
             left = _live_window_titles(asked)
+        # (2026-12-12 LIVE retest) A window JARVIS recorded AND just asked to
+        # close that is still open is held by Chrome's "Leave site?" prompt
+        # (after a skip the pause above missed the new track; the Jazz
+        # window kept playing behind the prompt). Accept the prompt ON THAT
+        # WINDOW ONLY through UI Automation (the "Leave" button's Invoke - no
+        # mouse, no keys, no focus), then check the close again. Never any
+        # window JARVIS did not record: his own tabs may hold unsaved work.
+        # UIA unavailable / disabled / no button: the honest "left for him".
+        accepted = set()
+        for hw in [h for h in asked if h in left]:
+            try:
+                from core import screen_text as _st
+                pressed = _st.accept_leave_site(hw)
+            except Exception:
+                pressed = False
+            if pressed is False:
+                continue
+            waited = 0.0
+            still = _live_window_titles([hw])
+            while still and waited < _MUSIC_LEAVE_VERIFY_S:
+                time.sleep(0.25)
+                waited += 0.25
+                still = _live_window_titles([hw])
+            if hw not in still:
+                accepted.add(hw)
+                left.pop(hw, None)
         for hw, key in asked.items():
-            if hw in left:
+            if hw in accepted:
+                label = (_STREAMING_SERVICES.get(key) or {}).get("name") or key
+                print(f"  [music] accepted the 'Leave site?' prompt on "
+                      f"JARVIS's own {label} window", flush=True)
+                n += 1
+            elif hw in left:
                 label = (_STREAMING_SERVICES.get(key) or {}).get("name") or key
                 _MUSIC_STUCK_PLAYERS[hw] = label
                 print(f"  [music] JARVIS's previous {label} window did not "
@@ -36664,6 +36704,42 @@ def _music_note_visible_session(service_key: str, result: str) -> None:
         pass
 
 
+def _music_follow_transport(app, title, artist="") -> bool:
+    """Keep JARVIS's noted player current after a next / previous moved it
+    to a new track (2026-12-12 LIVE retest: after "skip this song" the
+    session said "Another Day" while the noted titles and the window title
+    still said "Jazz Music Mix", so the pause-before-close matched nothing,
+    the page kept playing and the close met "Leave site?"). Narrow: only a
+    BROWSER session, only while a music-player window JARVIS recorded is
+    still open, and never when the noted player is another app's. True when
+    the new title was noted. Never raises."""
+    try:
+        from core import media_now_playing as _mnp
+        t = " ".join(str(title or "").split())
+        if not t or not _mnp._is_browser_app(app):
+            return False
+        recorded = {k: _JARVIS_MEDIA_WINDOW_HWND.get(k)
+                    for k in _MUSIC_SERVICE_KEYS
+                    if _JARVIS_MEDIA_WINDOW_HWND.get(k) is not None}
+        live = _live_window_titles(recorded.values())
+        open_keys = [k for k, h in recorded.items() if h in live]
+        if not open_keys:
+            return False
+        lp = _mnp.last_player() or {}
+        if lp.get("app") and lp.get("app") != app:
+            return False
+        service = lp.get("service") or ""
+        if service not in open_keys:
+            service = open_keys[0]
+        _mnp.note_started_media(t)
+        _mnp.note_last_player(t, app=app or "", service=service)
+        print(f"  [music] JARVIS's player moved on to {t!r} - noted for the "
+              f"next pause", flush=True)
+        return True
+    except Exception:
+        return False
+
+
 def _music_visible_play(service_key: str, run):
     """Run one VISIBLE web-player music play (``run()``: Apple Music's
     vision click flow needs its page on screen) and then put the desk back
@@ -36706,7 +36782,36 @@ def _music_visible_play(service_key: str, run):
 
 def _music_quiet_play(cfg: dict, service_key: str, q: str, yt_resolved) -> str:
     """Play a resolved song / mix on a music service (cfg["music"]) the
-    quiet way - see the section comment. Never raises."""
+    quiet way - see the section comment. Never raises.
+
+    (2026-12-12 LIVE retest) The open still made Chrome the foreground and
+    it was never handed back. Once the new player window was minimized
+    (confirmed or not), the window he had in front before the open gets the
+    foreground back through _restore_foreground - the Apple path's helper,
+    run AFTER the hands-off fence closes (the fence refuses it) - unless
+    that window is gone, is JARVIS's own player, or is still in front."""
+    _fg = _foreground_now()
+    fg_before = _fg[0] if isinstance(_fg, (tuple, list)) and _fg else None
+    seen: dict = {}
+    out = _music_quiet_play_steps(cfg, service_key, q, yt_resolved, seen)
+    try:
+        hw = seen.get("hwnd")
+        if (seen.get("minimized") and fg_before and fg_before != hw
+                and fg_before not in {h for h in _JARVIS_MEDIA_WINDOW_HWND.values()
+                                      if h is not None}):
+            _now = _foreground_now()
+            fg_now = _now[0] if isinstance(_now, (tuple, list)) and _now else None
+            if fg_now != fg_before and _restore_foreground(fg_before):
+                print("  [music] handed the foreground back", flush=True)
+    except Exception:
+        pass
+    return out
+
+
+def _music_quiet_play_steps(cfg: dict, service_key: str, q: str, yt_resolved,
+                            seen: dict) -> str:
+    """The fenced body of _music_quiet_play. ``seen`` gets "hwnd" (the new
+    player window) and "minimized" (it was minimized). Never raises."""
     from core.failure_markers import TERMINAL_FAILURE_PREFIX as _TFP
     from core import media_now_playing as _mnp
     label = cfg.get("name") or service_key
@@ -36738,6 +36843,7 @@ def _music_quiet_play(cfg: dict, service_key: str, q: str, yt_resolved) -> str:
             if win is not None:
                 hw = getattr(win, "_hWnd", None)
                 if hw is not None:
+                    seen["hwnd"] = hw
                     _JARVIS_MEDIA_WINDOW_HWND[service_key] = hw
                     _opened_ledger.note_opened(
                         "play_streaming", url, hwnd=hw, kind="window",
@@ -36762,6 +36868,7 @@ def _music_quiet_play(cfg: dict, service_key: str, q: str, yt_resolved) -> str:
                 if hw is not None and globals().get(
                         "MUSIC_MINIMIZE_AFTER_CONFIRM", True):
                     if _minimize_no_activate(hw):
+                        seen["minimized"] = True
                         _where = " It's minimized on the taskbar."
                 return (_TFP + f"I opened {want} on {label}, sir, but it "
                         f"hasn't started playing - the page may need a click "
@@ -36773,6 +36880,7 @@ def _music_quiet_play(cfg: dict, service_key: str, q: str, yt_resolved) -> str:
             if hw is not None and globals().get(
                     "MUSIC_MINIMIZE_AFTER_CONFIRM", True):
                 if _minimize_no_activate(hw):
+                    seen["minimized"] = True
                     print(f"  [music] minimized the {label} window without "
                           f"activating it", flush=True)
             t, a = _mnp.clean_now_playing(title, sess.get("artist") or "")

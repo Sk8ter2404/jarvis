@@ -47,7 +47,8 @@ from core import uia_host
 
 __all__ = ["El", "Snapshot", "snapshot", "read_url", "element_at",
            "invoke", "scroll_into_view", "back_button", "tab_items",
-           "close_tab", "href_of", "is_heavy", "toggle_state", "CT_NAMES"]
+           "close_tab", "accept_leave_site", "href_of", "is_heavy",
+           "toggle_state", "CT_NAMES"]
 
 # UIA property ids
 P_RECT, P_CTYPE, P_NAME = 30001, 30003, 30005
@@ -599,6 +600,46 @@ def close_tab(hwnd, tab_name, timeout_s: float = 0.8) -> Optional[bool]:
         if _nil(btn):
             return False
         return bool(_press(btn))
+    try:
+        ok, val = uia_host.call(job, timeout_s=timeout_s)
+        return _pressed(ok, val)
+    except Exception:
+        return False
+
+
+# The button of Chrome's "Leave site?" (beforeunload) prompt.
+LEAVE_SITE_BUTTON = "Leave"
+
+
+def accept_leave_site(hwnd, timeout_s: float = 2.5) -> Optional[bool]:
+    """Press the "Leave" button of a "Leave site?" prompt inside the browser
+    window ``hwnd`` (2026-12-12 LIVE retest): ElementFromHandle(hwnd) ->
+    the first descendant Button named "Leave" -> InvokePattern.Invoke. No
+    mouse, no keys, no focus change (verified by hand on Chrome). Only the
+    window handed in is searched - the caller passes a window JARVIS itself
+    opened and just asked to close. True pressed / False no such button (or
+    UIA unavailable / disabled / switched off) / None sent but unconfirmed
+    (Chrome can answer Invoke late). Never raises."""
+    try:
+        h = int(hwnd)
+    except Exception:
+        return False
+
+    def job(uia):
+        root = uia.ElementFromHandle(h)
+        if _nil(root):
+            return False
+        btn = root.FindFirst(TS_DESCENDANTS, uia.CreateAndCondition(
+            uia.CreatePropertyCondition(P_CTYPE, 50000),
+            uia.CreatePropertyCondition(P_NAME, LEAVE_SITE_BUTTON)))
+        if _nil(btn):
+            return False
+        p = btn.GetCurrentPattern(PAT_INVOKE)
+        if _nil(p):
+            return False
+        from comtypes.gen import UIAutomationClient as UIA
+        p.QueryInterface(UIA.IUIAutomationInvokePattern).Invoke()
+        return True
     try:
         ok, val = uia_host.call(job, timeout_s=timeout_s)
         return _pressed(ok, val)

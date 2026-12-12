@@ -157,6 +157,34 @@ class BackAndCloseTabTests(_Base):
         self.assertIs(T.close_tab(101, "A tab"), False)
 
 
+class AcceptLeaveSiteTests(_Base):
+    """(2026-12-12 LIVE retest) Chrome's "Leave site?" prompt on JARVIS's
+    own player window: the "Leave" button's InvokePattern.Invoke."""
+
+    def test_the_leave_button_is_invoked(self):
+        self.root.found = _El(self.log)
+        self.assertIs(T.accept_leave_site(55), True)
+        self.assertEqual(self.log, ["invoke"])         # never the legacy path
+
+    def test_no_leave_button_is_false(self):
+        self.assertIs(T.accept_leave_site(55), False)   # NULL from FindFirst
+        self.assertEqual(self.log, [])
+
+    def test_no_invoke_pattern_is_false(self):
+        self.root.found = _El(self.log, invoke=False)
+        self.assertIs(T.accept_leave_site(55), False)
+        self.assertEqual(self.log, [])
+
+    def test_switched_off_is_false(self):
+        self.root.found = _El(self.log)
+        with mock.patch("core.config.SCREEN_UIA_ENABLED", False, create=True):
+            self.assertIs(T.accept_leave_site(55), False)
+        self.assertEqual(self.log, [])
+
+    def test_a_bad_handle_is_false(self):
+        self.assertIs(T.accept_leave_site(None), False)
+
+
 class NilTests(unittest.TestCase):
     def test_nil(self):
         self.assertTrue(T._nil(None))
