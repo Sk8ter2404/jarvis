@@ -533,7 +533,12 @@ class PromptLinesTests(unittest.TestCase):
         text = "\n".join(str(v) for k, v in vars(prompts).items()
                          if isinstance(v, str) and not k.startswith("__"))
         self.assertIn("[ACTION: internet_status]", text)
-        self.assertIn("'did you pass your last self test' → [ACTION: diagnostic_status]", text)
+        # v3.0.36 round 2: the 'last self test' ask is taught on
+        # diagnostic_status's own line (no arrow in the shared examples,
+        # which pulled "won diagnostic" there); a NEW one is run_diagnostic.
+        self.assertIn("diagnostic_status answers 'did you pass your last self test'", text)
+        self.assertIn("'run / do a diagnostic' → [ACTION: run_diagnostic]", text)
+        self.assertNotIn("'did you pass your last self test' → [ACTION: diagnostic_status]", text)
         self.assertIn("'is the clone voice server up'", text)
         self.assertNotIn("system_pulse does NOT speak uptime", text)
 
