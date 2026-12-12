@@ -113,8 +113,16 @@ class RestoreVolumeTests(unittest.TestCase):
     def setUp(self):
         actions._forget_volume_before()
         self.ep = _FakeEndpoint(12)
+        # _act_set_volume calls core.actions._bc() first (for the spoken-
+        # number parser), and the real one imports bobert_companion, which
+        # needs sounddevice - absent on the Linux CI runner. A fake monolith
+        # keeps the class hermetic, as tests/test_actions_sec1.py does; its
+        # parser is only reached for a non-digit level.
+        self.fake_bc = mock.Mock()
+        self.fake_bc._parse_spoken_number.return_value = None
         for target, kw in (("_endpoint_volume", {"return_value": self.ep}),
-                           ("_volume_nudge_pct", {"return_value": 2})):
+                           ("_volume_nudge_pct", {"return_value": 2}),
+                           ("_bc", {"return_value": self.fake_bc})):
             p = mock.patch.object(actions, target, **kw)
             p.start()
             self.addCleanup(p.stop)
@@ -135,10 +143,15 @@ class RestoreVolumeTests(unittest.TestCase):
                          actions.NO_EARLIER_VOLUME)
 
     def test_set_volume_remembers_the_level_before(self):
-        actions._act_set_volume("40")
+        self.assertEqual(actions._act_set_volume("40"),
+                         "volume set to 40 percent, sir")
         self.assertEqual(self._level(), 40)
+        self.assertEqual(actions.remembered_volume_before(), 12)
         self.assertEqual(actions._act_restore_volume(),
                          "volume back to 12 percent, sir")
+        self.assertEqual(self._level(), 12)
+        # A digit level never needs the monolith's spoken-number parser.
+        self.fake_bc._parse_spoken_number.assert_not_called()
 
     def test_a_run_expires_after_the_undo_window(self):
         actions._note_volume_before(30, now=1000.0)

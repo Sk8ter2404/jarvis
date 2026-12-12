@@ -39659,10 +39659,17 @@ def maybe_undo_last_change(utterance: str) -> "str | None":
                 print("  [route] undo last change -> restore_volume")
                 if _action_result_failed(res, "restore_volume"):
                     return _UNDO_FAILED_LINE
+                # ONE line, and it is the only thing he hears: this route
+                # speaks it itself, so restore_volume stays out of every
+                # speak set (tests/monolith/test_monolith_speak_contract_
+                # ratchet NEVER_VOICED) and its result is only logged above.
                 _m = re.search(r"(\d+)\s+percent", str(res))
-                vol_line = (f"Put it back, sir. The volume's at "
-                            f"{_m.group(1)} percent." if _m
-                            else _UNDO_DONE_LINE)
+                vol_line = (f"Volume back to {_m.group(1)} percent, sir."
+                            if _m else _UNDO_DONE_LINE)
+                vol_partial = (
+                    (f"Volume back to {_m.group(1)} percent" if _m
+                     else "The volume's back")
+                    + ", but I couldn't undo the rest of that change, sir.")
                 # The same turn's other inverses (a pause_music next to the
                 # volume_down) still run - restore_volume covers only the
                 # level. Verifier 2026-12-11: they were dropped silently.
@@ -39673,8 +39680,7 @@ def maybe_undo_last_change(utterance: str) -> "str | None":
                 if any(n not in ACTIONS for n, _a in others):
                     print("  [route] undo last change -> other inverse "
                           "not registered")
-                    return (f"{vol_line} I couldn't undo the rest of that "
-                            f"change, sir.")
+                    return vol_partial
                 ok = True
                 for name, arg in others:
                     try:
@@ -39689,9 +39695,7 @@ def maybe_undo_last_change(utterance: str) -> "str | None":
                         ok = False
                 print("  [route] undo last change -> also "
                       + ", ".join(n for n, _a in others))
-                return (vol_line if ok else
-                        f"{vol_line} I couldn't undo the rest of that "
-                        f"change, sir.")
+                return vol_line if ok else vol_partial
             if not steps or any(n not in ACTIONS for n, _a in steps):
                 print("  [route] undo last change -> no earlier volume")
                 return _UNDO_NO_VOLUME_LINE
