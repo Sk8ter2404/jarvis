@@ -532,11 +532,15 @@ def _fmt_uptime(seconds: float) -> str:
     days = int(seconds // 86400)
     hours = int((seconds % 86400) // 3600)
     minutes = int((seconds % 3600) // 60)
+    d = f"{days} day{'s' if days != 1 else ''}"
+    h = f"{hours} hour{'s' if hours != 1 else ''}"
+    m = f"{minutes} minute{'s' if minutes != 1 else ''}"
+    # A zero second part is left out (v3.0.36: "1 hour 0 minutes" was said).
     if days > 0:
-        return f"{days} day{'s' if days != 1 else ''} {hours} hour{'s' if hours != 1 else ''}"
+        return f"{d} {h}" if hours else d
     if hours > 0:
-        return f"{hours} hour{'s' if hours != 1 else ''} {minutes} minute{'s' if minutes != 1 else ''}"
-    return f"{minutes} minute{'s' if minutes != 1 else ''}"
+        return f"{h} {m}" if minutes else h
+    return m
 
 
 def _fmt_bambu(b: dict) -> str:
@@ -2020,13 +2024,21 @@ _DRIVE_WORD = r"(?:drive|disk|ssd|hdd|storage)"
 _SPACE_WORD = r"(?:space|free|room|full|left|storage|capacity)"
 # A drive letter: "the D drive", "drive D", "D:", "on D", "what about C".
 # 'a' is never read as a letter on its own ("a drive" is an article).
+# Strong forms name the drive outright; the weak ones ("on D", "what about
+# C") are just a trailing letter, so "turn on x" / "focus on b" are NOT a
+# drive: "on D" counts only beside a space or drive word, and a bare "what
+# about C" only when C is one of this PC's fixed drives.
 _DRIVE_LETTER_RES = (
     re.compile(r"\b([b-z])\s*(?::|\s+drive\b)"),
     re.compile(r"\bdrive\s+([b-z])\b"),
-    re.compile(r"\bon\s+(?:my\s+|the\s+)?([b-z])\b\s*(?:drive\b|[?.!,]|$)"),
-    re.compile(r"^(?:and\s+)?(?:what|how)\s+about\s+(?:my\s+|the\s+)?"
-               r"([b-z])\b(?:\s+drive)?\s*[?.!]*$"),
 )
+_DRIVE_ON_LETTER_RE = re.compile(
+    r"\bon\s+(?:my\s+|the\s+)?([b-z])\b\s*(?:[?.!,]|$)")
+_DRIVE_ABOUT_LETTER_RE = re.compile(
+    r"^(?:and\s+)?(?:what|how)\s+about\s+(?:my\s+|the\s+)?"
+    r"([b-z])\b\s*[?.!]*$")
+_DRIVE_CONTEXT_RE = re.compile(
+    r"\b(?:" + _SPACE_WORD[3:-1] + r"|" + _DRIVE_WORD[3:-1] + r")s?\b")
 _DRIVE_Q_RE = re.compile(
     r"\b" + _SPACE_WORD + r"\b.*\b" + _DRIVE_WORD + r"s?\b|\b" + _DRIVE_WORD
     + r"s?\b.*\b" + _SPACE_WORD + r"\b|\bdisk\s+space\b|\bhow\s+much\s+"
@@ -2087,17 +2099,32 @@ def _speak_size(gb: float) -> str:
     return f"{gb:.1f} gigabytes"
 
 
-def _drive_letter_in(text: str) -> str:
+def _drive_letter_in(text: str, letters=None) -> str:
+    """The drive letter the turn names, "" when none. `letters` is the
+    fixed-drive seam (_fixed_drive_letters), read only for a bare
+    "what about C"."""
     for rx in _DRIVE_LETTER_RES:
         m = rx.search(text)
         if m:
             return m.group(1).upper()
+    m = _DRIVE_ON_LETTER_RE.search(text)
+    if m and _DRIVE_CONTEXT_RE.search(text):
+        return m.group(1).upper()
+    m = _DRIVE_ABOUT_LETTER_RE.search(text)
+    if m:
+        letter = m.group(1).upper()
+        try:
+            known = list((letters or _fixed_drive_letters)())
+        except Exception:
+            known = []
+        if letter in known:
+            return letter
     return ""
 
 
 def _drive_answer(text: str, *, usage=None, letters=None) -> str:
     usage = usage or _drive_usage
-    letter = _drive_letter_in(text)
+    letter = _drive_letter_in(text, letters)
     wanted = [letter] if letter else list((letters or _fixed_drive_letters)())
     if not wanted:
         return "I'm not able to read the drives just now, sir."
@@ -2171,7 +2198,7 @@ def _focused_answer(said: str, pulse_fn=None, *, usage=None, letters=None,
         if not text:
             return ""
         pulse_fn = pulse_fn or _current_pulse
-        if _DRIVE_Q_RE.search(text) or _drive_letter_in(text):
+        if _DRIVE_Q_RE.search(text) or _drive_letter_in(text, letters):
             return _drive_answer(text, usage=usage, letters=letters)
         if _UPTIME_Q_RE.search(text):
             up = (pulse_fn() or {}).get("uptime_seconds") or 0.0

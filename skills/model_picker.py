@@ -513,23 +513,41 @@ def current_model(arg: str = "") -> str:
 
 
 def _escalation_sentence() -> str:
-    """Whether a turn can go to Claude right now, for the local route: on
-    only when the chat may use the cloud (the monolith's
-    _chat_cloud_allowed) AND the turn checker retries on Claude
-    (_turn_check_mode() == 'on'). "" when the monolith cannot be read (never
-    a guess). Never raises."""
+    """Whether a LOCAL-routed turn can reach Claude right now. Mirrors the
+    monolith's own gates, never a narrower copy (a privacy claim):
+
+    * the turn checker's retry: TURN_CHECK_MODE 'on' AND cloud_allowed =
+      _chat_cloud_allowed() or _cloud_boost_on() or
+      _turn_check_cloud_always() (the kwargs _turn_check_after builds; on
+      the local route _chat_cloud_allowed() is always False, so the boost
+      and TURN_CHECK_CLOUD_ALWAYS are what really open it);
+    * _local_then_cloud_or_honest: with the boost on, a hard turn goes to
+      Claude first; when the local model gives no answer, Claude answers if
+      _claude_reachable() or the boost is on.
+
+    "" when any gate cannot be read (never a guess). Never raises."""
     bc = _monolith()
     try:
-        allowed = bool(bc._chat_cloud_allowed())
+        mode = str(bc._turn_check_mode()).strip().lower()
+        chat_cloud = bool(bc._chat_cloud_allowed())
+        boost = bool(bc._cloud_boost_on())
+        always = bool(bc._turn_check_cloud_always())
+        reachable = bool(bc._claude_reachable())
     except Exception:
         return ""
-    try:
-        mode = str(bc._turn_check_mode())
-    except Exception:
-        mode = "off"
-    if allowed and mode == "on":
+    retry = mode == "on" and (chat_cloud or boost or always)
+    fallback = reachable or boost
+    if boost:
+        return (" Claude boost is on: hard turns go to Claude, and so does "
+                "anything I can't answer here"
+                + (" or get wrong." if retry else "."))
+    if retry:
         return (" Claude escalation is on: a turn I get wrong is retried on "
-                "Claude.")
+                "Claude" + (", and Claude answers if the local model can't."
+                            if fallback else "."))
+    if fallback:
+        return (" Claude escalation is off, but if the local model can't "
+                "answer a turn, Claude answers it.")
     return " Claude escalation is off right now, so everything stays on this PC."
 
 

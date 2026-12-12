@@ -55,6 +55,24 @@ class PulseFocusedAnswerTests(unittest.TestCase):
         self.assertIn("no Q drive", out)
         self.assertNotIn("can't", out.lower())        # a failure marker
 
+    def test_a_trailing_letter_alone_is_not_a_drive(self):
+        # Verifier: 'turn on x' said 'The X drive has ...', 'focus on b' the B
+        # drive. A bare 'on <letter>' needs a space/drive word beside it, and
+        # 'what about <letter>' a letter this PC really has.
+        for said in ("turn on x", "focus on b", "focus on d", "what about b",
+                     "what about x"):
+            self.assertNotIn("drive", self._ask(said), said)
+        self.assertIn("D drive has", self._ask("is there room left on d"))
+        self.assertIn("no X drive", self._ask("how much space is on x"))
+
+    def test_uptime_drops_a_zero_part(self):
+        # Verifier: '1 hour 0 minutes'.
+        self.assertEqual(self.mod._fmt_uptime(3600), "1 hour")
+        self.assertEqual(self.mod._fmt_uptime(2 * 86400), "2 days")
+        self.assertEqual(self.mod._fmt_uptime(3600 + 60), "1 hour 1 minute")
+        out = self.mod._uptime_answer(3600, now=_ts(2026, 12, 11, 18, 0))
+        self.assertIn("on for 1 hour, sir", out)
+
     def test_pc_uptime(self):
         # Live: 'how long has the pc been on' / 'whats the uptime on my computer'.
         now = _ts(2026, 12, 11, 18, 0)
@@ -251,31 +269,72 @@ class SelfStatusTests(unittest.TestCase):
 
 
 class CurrentModelEscalationTests(unittest.TestCase):
-    def test_local_route_says_whether_claude_escalation_is_on(self):
-        # Live 170/182: raw tag in brackets, escalation state never said.
+    """Live 170/182: raw tag in brackets, escalation state never said. The
+    sentence must follow the monolith's REAL gates: on the local route
+    _chat_cloud_allowed() is always False, so the boost and
+    TURN_CHECK_CLOUD_ALWAYS are what open the turn checker's Claude retry,
+    and _claude_reachable()/the boost open the local-failure fallback."""
+
+    def _answer(self, *, mode="off", chat=False, boost=False, always=False,
+                reachable=False, broken=False):
         import sys
         import types
         from skills import model_picker as M
-        tag = "gemma4:26b-a4b-it-qat"
-        for allowed, mode, want in ((False, "on", "escalation is off"),
-                                    (True, "shadow", "escalation is off"),
-                                    (True, "on", "escalation is on")):
-            bc = types.ModuleType("__main__")
-            bc._RESOLVED_LOCAL_LLM_MODEL = [tag]
-            bc.LOCAL_LLM_MODEL = tag
-            bc.MODEL_ROUTING = {"chat": "local"}
-            bc._chat_cloud_allowed = lambda a=allowed: a
-            bc._turn_check_mode = lambda m=mode: m
-            saved = sys.modules.pop("bobert_companion", None)
-            try:
-                with mock.patch.dict(sys.modules, {"__main__": bc}), \
-                        mock.patch.object(M, "_glow_sentence", return_value=""):
-                    out = M.current_model()
-            finally:
-                if saved is not None:
-                    sys.modules["bobert_companion"] = saved
-            self.assertIn(want, out, (allowed, mode))
-            self.assertNotIn(tag, out)
+        bc = types.ModuleType("__main__")
+        bc._RESOLVED_LOCAL_LLM_MODEL = [self.tag]
+        bc.LOCAL_LLM_MODEL = self.tag
+        bc.MODEL_ROUTING = {"chat": "local"}
+        bc._turn_check_mode = lambda: mode
+        bc._chat_cloud_allowed = lambda: chat
+        bc._cloud_boost_on = lambda: boost
+        bc._turn_check_cloud_always = lambda: always
+        bc._claude_reachable = lambda: reachable
+        if broken:
+            del bc._turn_check_cloud_always
+        saved = sys.modules.pop("bobert_companion", None)
+        try:
+            with mock.patch.dict(sys.modules, {"__main__": bc}), \
+                    mock.patch.object(M, "_glow_sentence", return_value=""):
+                return M.current_model()
+        finally:
+            if saved is not None:
+                sys.modules["bobert_companion"] = saved
+
+    tag = "gemma4:26b-a4b-it-qat"
+
+    def test_all_gates_closed_says_everything_stays_local(self):
+        for mode in ("on", "shadow", "off"):
+            out = self._answer(mode=mode)
+            self.assertIn("everything stays on this PC", out, mode)
+            self.assertNotIn(self.tag, out)
+
+    def test_turn_check_on_with_cloud_always_is_escalation_on(self):
+        # The verifier's case: TURN_CHECK_MODE 'on' + TURN_CHECK_CLOUD_ALWAYS
+        # retries on Claude even though _chat_cloud_allowed() is False.
+        out = self._answer(mode="on", always=True)
+        self.assertIn("escalation is on", out)
+        self.assertNotIn("stays on this PC", out)
+
+    def test_boost_is_never_reported_as_local_only(self):
+        for mode in ("on", "shadow", "off"):
+            out = self._answer(mode=mode, boost=True)
+            self.assertIn("Claude boost is on", out, mode)
+            self.assertNotIn("stays on this PC", out, mode)
+
+    def test_shadow_mode_with_cloud_always_is_not_a_retry(self):
+        out = self._answer(mode="shadow", always=True)
+        self.assertIn("everything stays on this PC", out)
+
+    def test_local_failure_fallback_is_said(self):
+        out = self._answer(mode="off", reachable=True)
+        self.assertIn("Claude answers it", out)
+        self.assertNotIn("stays on this PC", out)
+
+    def test_unreadable_gate_says_nothing_about_escalation(self):
+        out = self._answer(mode="on", broken=True)
+        self.assertNotIn("escalation", out)
+        self.assertNotIn("stays on this PC", out)
+        self.assertIn("locally, sir.", out)
 
 
 # ── 7/8. server_watch ─────────────────────────────────────────────────────
@@ -346,6 +405,29 @@ class ServerAnswersThePartAskedTests(unittest.TestCase):
                                  "[ACTION: server_status]")
             finally:
                 W._last_answer_at[0] = 0.0
+
+    def test_ups_and_container_route_needs_a_server_status_ask(self):
+        # Verifier: parcel-carrier and this-PC docker asks hard-routed to
+        # server_status before the brain saw them.
+        W = self.W
+        with mock.patch.object(W, "host", return_value="server.example"):
+            for t in ("is the ups ok", "is the ups on battery",
+                      "how's the ups", "check on the ups",
+                      "are all my containers up", "are all my containers running",
+                      "is docker running", "hey jarvis, is the ups online"):
+                self.assertEqual(W._route(t), "[ACTION: server_status]", t)
+            for t in ("check ups tracking for my package",
+                      "is the ups package here yet",
+                      "any updates on my ups delivery",
+                      "is ups coming today", "is the ups store open",
+                      "is docker running on my pc",
+                      "are the docker containers on this computer up",
+                      "can you check my ups order",
+                      "did my ups shipment arrive",
+                      "what does ups stand for"):
+                self.assertIsNone(W._route(t), t)
+        with mock.patch.object(W, "host", return_value=""):
+            self.assertIsNone(W._route("is the ups ok"))
 
     def test_own_voice_server_goes_to_voice_clone_status(self):
         # Live 171: 'is the clone voice server up' read the HOME server.

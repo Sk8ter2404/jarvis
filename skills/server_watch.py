@@ -843,10 +843,33 @@ _REBUILD_RE = re.compile(
 _REBUILD_NOT_RE = re.compile(r"\b(website|site|app|project|index|cache|model|plan)\b", re.I)
 
 
-# Containers and the UPS belong to the server (this PC has neither).
-_HEALTH_ROUTE_RE = re.compile(
-    r"\b(?:are|is|how'?s|how\s+are|check|any)\b.{0,30}?\b(?:containers?|"
-    r"dockers?|ups)\b", re.I)
+# Containers and the UPS belong to the server - but only when the turn is a
+# status question AT the start of the line, about the power unit or the
+# containers. "ups" is also the parcel carrier ("check ups tracking for my
+# package", "is the ups package here yet") and docker can run on this PC
+# ("is docker running on my pc"): those never hard-route here (the brain
+# still sees them).
+_HEALTH_LEAD = (r"^\s*(?:hey\s+)?(?:jarvis[,.!\s]+)?(?:are|is|how'?s|how\s+is|"
+                r"how\s+are|check(?:\s+on)?|any)\b")
+_CONTAINER_ROUTE_RE = re.compile(
+    _HEALTH_LEAD + r".{0,30}?\b(?:containers?|dockers?)\b", re.I)
+# The UPS needs a power word after it, or to end the question ("how's the ups").
+_UPS_ROUTE_RE = re.compile(
+    _HEALTH_LEAD + r".{0,20}?\bups\b(?:\s*[?.!]*\s*$|.{0,25}?\b(?:battery|"
+    r"mains|power(?:ed)?|online|on\s*line|ok(?:ay)?|fine|healthy|working|"
+    r"charg\w*|plugged|connected|load|runtime|status|alive)\b)", re.I)
+_HEALTH_NOT_RE = re.compile(
+    r"\b(?:packages?|parcels?|tracking|track|deliver\w*|ship\w*|orders?|"
+    r"label|store|driver|truck|arriv\w*|coming|came|pick\s*up|courier|fedex|"
+    r"usps|amazon|mail|pc|computer|laptop|desktop|this\s+machine|locally|"
+    r"wsl)\b", re.I)
+
+
+def _health_route_hit(t: str) -> bool:
+    """A server container / UPS status ask (see _HEALTH_NOT_RE for what is
+    never one)."""
+    return bool((_CONTAINER_ROUTE_RE.search(t) or _UPS_ROUTE_RE.search(t))
+                and not _HEALTH_NOT_RE.search(t) and not _NOT_RE.search(t))
 
 
 def _route(text, now=None):
@@ -855,7 +878,7 @@ def _route(text, now=None):
         return None
     if _ROUTE_RE.search(t) and not _NOT_RE.search(t):
         return "[ACTION: server_status]"
-    if host() and _HEALTH_ROUTE_RE.search(t) and not _NOT_RE.search(t):
+    if host() and _health_route_hit(t):
         return "[ACTION: server_status]"
     now = time.time() if now is None else now
     if (host() and now - _last_answer_at[0] <= FOLLOWUP_S
