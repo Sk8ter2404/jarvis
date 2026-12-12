@@ -985,6 +985,11 @@ def register(actions):
         timer.cancel()
         _persist()
         _last_cancel_at[0] = time.monotonic()
+        # An unlabelled timer's stand-in message is not a name: it was read
+        # aloud as "cancelled timer #3 ('your timer is up')" (live
+        # 2026-12-11).
+        if not msg or msg in ("your timer is up", "timer"):
+            return f"cancelled timer #{tid}, sir."
         return f"cancelled timer #{tid} ('{msg}'), sir."
 
     def _match_label(text: str, strict: bool = False) -> list:

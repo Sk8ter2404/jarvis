@@ -421,8 +421,11 @@ class SetListCancelTests(_AlarmCase):
             # a label with "all" in it cancelled everything.
             for arg in ("the morning one", "banana", "the loud one"):
                 with self.subTest(arg=arg):
-                    self.assertEqual(cancel(arg),
-                                     "Which alarm, sir? Say its time or its number.")
+                    # v3.0.36: the question names what is set.
+                    out = cancel(arg)
+                    self.assertTrue(out.startswith("Which alarm, sir? "), out)
+                    self.assertTrue(out.endswith(
+                        "Say its time or its number."), out)
             self.assertEqual(len(self.mod._snapshot()), 3)
             self.assertIn("Cancelled the 7:00 PM alarm", cancel("the all hands one"))
             self.assertEqual(len(self.mod._snapshot()), 2)

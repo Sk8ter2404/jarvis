@@ -520,13 +520,86 @@ def _question_place(text) -> Optional[Place]:
     return None
 
 
+# ── the time difference (v3.0.36) ──────────────────────────────────────────
+# Live 2026-12-11 "what's the time difference between here and california"
+# was answered "three hours behind" by the brain (it is two: Central vs
+# Pacific), 2 of 2 phrasings. The offset is the zone data's, for ``now``
+# (daylight saving included).
+_HERE = r"(?:here|me|my time|my place|where i am|us|this place|local time)"
+_DIFF = r"(?:time )?difference"
+_OFFSET_RES = tuple(re.compile(p) for p in (
+    rf"what is the {_DIFF} (?:between|from) {_HERE} and {_P}",
+    rf"what is the {_DIFF} (?:between|from) {_P} and {_HERE}",
+    rf"what is the {_DIFF} (?:with|to|for|in) {_P}",
+    rf"(?:the )?{_DIFF} (?:between|from) {_HERE} and {_P}",
+    rf"(?:the )?{_DIFF} (?:between|from) {_P} and {_HERE}",
+    rf"(?:the )?{_DIFF} (?:with|to|for|in) {_P}",
+    rf"how (?:many hours|far) (?:ahead|behind|ahead or behind|behind or "
+    rf"ahead) (?:is|are) {_P}(?: from {_HERE}| of {_HERE}| than {_HERE})?",
+    rf"how (?:many hours|far) (?:ahead|behind) of {_HERE} (?:is|are) {_P}",
+    rf"is {_P} (?:ahead|behind|ahead or behind|behind or ahead)"
+    rf"(?: of {_HERE}| from {_HERE})?",
+))
+
+
+def _hours_words(hours: float) -> str:
+    h = abs(hours)
+    whole = int(h)
+    half = abs(h - whole) >= 0.25
+    if whole and half:
+        return f"{whole} and a half hours"
+    if half:
+        return "half an hour"
+    return f"{whole} hour{'' if whole == 1 else 's'}"
+
+
+def offset_reply(place: Place, now) -> Optional[str]:
+    """"California is 2 hours behind you, sir: it's 2:43 PM there." or
+    None (no zone data)."""
+    there = time_at(place, now)
+    local = _aware(now)
+    if there is None or local is None:
+        return None
+    diff = (there.utcoffset() - local.utcoffset()).total_seconds() / 3600.0
+    name = place.label
+    tail = (f"it's {_clock(there)} {name}" if place.is_zone
+            else f"it's {_clock(there)} there")
+    if abs(diff) < 0.25:
+        return f"{name[:1].upper()}{name[1:]} is on the same time as you, sir: {tail}."
+    side = "ahead of" if diff > 0 else "behind"
+    return (f"{name[:1].upper()}{name[1:]} is {_hours_words(diff)} {side} "
+            f"you, sir: {tail}.")
+
+
+def _offset_place(text) -> Optional[Place]:
+    t = normalize(_fold(text))
+    if not t or len(t) > 100:
+        return None
+    m = _ASK_LEAD_RE.match(t)
+    if m:
+        t = t[m.end():].strip()
+    for rx in _OFFSET_RES:
+        m = rx.fullmatch(t)
+        if m:
+            place = resolve_place(m.group("p"))
+            if place is not None:
+                return place
+    return None
+
+
 def answer(text, now) -> Optional[ClockAnswer]:
     """The spoken time at the place ``text`` asks about, or None (not a
-    world-clock question, an unknown place, or no zone data). Never raises."""
+    world-clock question, an unknown place, or no zone data). A time
+    difference question ("the time difference between here and California")
+    is answered with the offset (kind "world-clock-offset"). Never raises."""
     try:
         place = _question_place(text)
         if place is None:
-            return None
+            place = _offset_place(text)
+            if place is None:
+                return None
+            reply = offset_reply(place, now)
+            return ClockAnswer("world-clock-offset", reply) if reply else None
         reply = reply_for(place, now)
         return ClockAnswer("world-clock", reply) if reply else None
     except Exception:

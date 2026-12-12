@@ -1161,6 +1161,11 @@ _INTENT_RULES: list[dict] = [
             r"(\d+)\s*(second|seconds|sec|secs|minute|minutes|min|mins|hour|hours|hr|hrs)"
             r"\s+timer(?:\s+(?:for|to)\s+(.+))?$",
             r"^(\d+)\s*(second|seconds|sec|secs|minute|minutes|min|mins|hour|hours|hr|hrs)\s+timer$",
+            # "set a timer for 5 minutes" (live 2026-12-11: only "set a 5
+            # minute timer" matched).
+            r"^(?:set|start|begin|kick\s+off)\s+(?:a\s+|an\s+)?timer\s+"
+            r"(?:for\s+)?(\d+)\s*(second|seconds|sec|secs|minute|minutes|min|mins|hour|hours|hr|hrs)"
+            r"(?:\s+(?:for|to)\s+(.+))?$",
             r"^remind\s+me\s+in\s+(\d+)\s*(second|seconds|sec|secs|minute|minutes|min|mins|hour|hours|hr|hrs)"
             r"(?:\s+to\s+(.+))?$",
         ],

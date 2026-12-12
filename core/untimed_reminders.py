@@ -293,8 +293,11 @@ def load_items(name: str = SHOPPING_LIST) -> list:
     out = []
     for r in rows or []:
         if isinstance(r, dict) and str(r.get("text", "")).strip():
-            out.append({"text": str(r["text"]).strip(),
-                        "added": str(r.get("added", ""))})
+            row = {"text": str(r["text"]).strip(),
+                   "added": str(r.get("added", ""))}
+            if r.get("via"):
+                row["via"] = str(r["via"])
+            out.append(row)
     return out
 
 
@@ -319,9 +322,11 @@ def _key(s: str) -> str:
     return " ".join(out)
 
 
-def add_items(texts: list, name: str = SHOPPING_LIST) -> tuple:
+def add_items(texts: list, name: str = SHOPPING_LIST, via: str = "") -> tuple:
     """Add items. Returns (added, already_there) as lists of the spoken text.
-    Raises OSError if the list cannot be saved (the caller says so)."""
+    ``via`` ("reminder") marks items a remind-me ask filed here, so the
+    reminders readout can name them. Raises OSError if the list cannot be
+    saved (the caller says so)."""
     with _lock:
         items = load_items(name)
         have = {_key(i["text"]) for i in items}
@@ -336,31 +341,39 @@ def add_items(texts: list, name: str = SHOPPING_LIST) -> tuple:
                 continue
             have.add(k)
             added.append(text)
-            items.append({"text": text,
-                          "added": datetime.now().isoformat(timespec="seconds")})
+            row = {"text": text,
+                   "added": datetime.now().isoformat(timespec="seconds")}
+            if via:
+                row["via"] = str(via)
+            items.append(row)
         if added:
             _save(items, name)
         return added, dup
 
 
-def remove_matching(what: str, name: str = SHOPPING_LIST) -> tuple:
+def remove_matching(what: str, name: str = SHOPPING_LIST,
+                    via: str = "") -> tuple:
     """Remove the item ``what`` names. Returns (removed_text | None,
     candidates): ``removed_text`` when exactly one item matched (an exact
     match wins over partial ones), else None with the ambiguous
-    ``candidates`` (empty = nothing matched)."""
+    ``candidates`` (empty = nothing matched). ``via`` ("reminder") looks
+    only at items filed that way: an item he added himself is not his
+    reminder."""
     with _lock:
         items = load_items(name)
         k = _key(what)
         if not k:
             return None, []
-        exact = [i for i in items if _key(i["text"]) == k]
+        pool = ([i for i in items if i.get("via") == via] if via
+                else items)
+        exact = [i for i in pool if _key(i["text"]) == k]
         if len(exact) == 1:
             hit = exact
         else:
             def _words(s):
                 return set(s.split())
             kw = _words(k)
-            hit = [i for i in items
+            hit = [i for i in pool
                    if kw and (kw <= _words(_key(i["text"]))
                               or _words(_key(i["text"])) <= kw)]
         if len(hit) == 1:

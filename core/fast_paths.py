@@ -683,6 +683,46 @@ def is_timer_list_request(text) -> bool:
         return False
 
 
+# ── "what reminders do I have" (v3.0.36) ──────────────────────────────────
+# Live 2026-12-11: "what reminders do I have" / "do I have any reminders
+# pending" matched the timer grammar above and read only the timers ("No
+# timers are running") while a 9 PM reminder alarm and a reminders-list item
+# were set; "what did I ask you to remind me about" was answered from chat
+# memory (it named an item already removed). A listing question that says
+# "reminder(s)", or asks what he was to be reminded of, reads EVERY reminder
+# store (list_reminders, skills/shopping_list). Time-left questions about
+# one reminder stay with the timers.
+_REMIND_ABOUT_RES = tuple(re.compile(p) for p in (
+    r"^what (?:did|do|have) i (?:ask|asked|tell|told|want|wanted) you to "
+    r"remind me (?:about|of|to do|for)$",
+    r"^what (?:did|have) i (?:ask|asked) you to remind me$",
+    r"^what (?:am i|was i) (?:supposed|meant) to (?:remember|be reminded "
+    r"(?:about|of))$",
+    r"^what (?:are|were) (?:my|the) reminders(?: for today)?$",
+    r"^what (?:are|were) you (?:supposed|meant) to remind me (?:about|of)$",
+))
+
+
+def is_reminder_list_request(text) -> bool:
+    """True for a whole-utterance question about his reminders ("what
+    reminders do I have", "do I have any reminders pending", "what did I
+    ask you to remind me about"). A timers-only question never matches, nor
+    "how long is left on my reminder". Never raises."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    try:
+        t = re.sub(r"\s+", " ", normalize(text)).strip()
+        if any(rx.match(t) for rx in _REMIND_ABOUT_RES):
+            return True
+        if not re.search(r"\breminders?\b", t):
+            return False
+        if re.match(r"^(?:how|what is left|when)\b", t):
+            return False
+        return any(rx.match(t) for rx in _TIMER_LIST_RES)
+    except Exception:
+        return False
+
+
 # ── "how much time is left on that" right after a timer (2026-12-11) ──────
 # Live 13:40 the bare "on that" missed the grammar above (it needs a timer
 # noun), so the model invented "four minutes and fifty-two seconds", the
@@ -1137,6 +1177,77 @@ def _last_said(history) -> str:
     return ""
 
 
+# ── "and london" / "what about new years" after a clock answer (v3.0.36) ──
+# Live 2026-12-11: "what about new years" right after the Christmas
+# countdown went to the brain ("New Year's Eve is in 17 days" - it was 20,
+# with a leaked tag), and "and london" after "what time is it in tokyo" got
+# invented minutes (10:47 PM at 10:42 PM). A short "and X" / "what about X"
+# right after a clock or date question that a fast path answered is the
+# same question about X, answered by the same grammar - or the brain, when
+# that grammar does not know X.
+_FOLLOWUP_RE = re.compile(
+    r"^(?:(?:and|so|ok|okay|jarvis)\s+)*(?:what about|how about|and|what of)"
+    r"(?:\s+(?:in|for|at))?\s+(?P<x>[a-z0-9][a-z0-9 ]{0,40}?)$")
+
+
+def _last_user_said(history) -> str:
+    """The owner's previous line: the last "user" message in ``history``
+    when JARVIS answered it (the message after it is his). "" otherwise."""
+    try:
+        rows = [r for r in list(history or ()) if isinstance(r, dict)]
+        if len(rows) < 2 or rows[-1].get("role") != "assistant":
+            return ""
+        if rows[-2].get("role") != "user":
+            return ""
+        return str(rows[-2].get("content") or "").strip()
+    except Exception:
+        return ""
+
+
+def clock_followup_answer(text, history, now) -> Optional[FastAnswer]:
+    """The answer to a short follow-up ("and london", "what about new
+    years") about the clock / date question he asked last, or None.
+    Never raises."""
+    try:
+        if now is None or not isinstance(text, str):
+            return None
+        raw = re.sub(r"[\"?!.,;:()\[\]]+", " ", text.lower())
+        raw = re.sub(r"\s+", " ", raw.replace("'", "").replace("’", "")).strip()
+        m = _FOLLOWUP_RE.fullmatch(raw)
+        if not m:
+            return None
+        x = m.group("x").strip()
+        if not x or len(x.split()) > 5:
+            return None
+        prev = _last_user_said(history)
+        if not prev:
+            return None
+        asks = []
+        clock = world_clock.answer(prev, now)
+        if clock is not None:
+            asks = ([f"what is the time difference between here and {x}"]
+                    if clock.kind == "world-clock-offset"
+                    else [f"what time is it in {x}"])
+        else:
+            got = date_math.answer(prev, now)
+            if got is None:
+                return None
+            if got.kind in ("days-until", "time-until"):
+                asks = [f"how long until {x}"]
+            elif got.kind == "date-of":
+                asks = [f"what day is {x}", f"what date is {x}"]
+        for ask in asks:
+            hit = world_clock.answer(ask, now)
+            if hit is not None:
+                return FastAnswer(hit.kind, hit.reply)
+            hit = date_math.answer(ask, now)
+            if hit is not None:
+                return FastAnswer(hit.kind, hit.reply)
+    except Exception:
+        return None
+    return None
+
+
 def capability_followup_answer(text, history, available=None):
     """The rest of the overview when ``text`` answers the short overview JARVIS
     just said (the last message of ``history`` ends on CAPABILITY_MORE_OFFER):
@@ -1350,6 +1461,9 @@ def match(text, *, now=None, history=(), owner_name="",
             got = date_math.answer(text, now)
             if got is not None:
                 return FastAnswer(got.kind, got.reply)
+            follow = clock_followup_answer(text, history, now)
+            if follow is not None:
+                return follow
         # "set a timer for" with no duration (2026-12-11): ask, nothing
         # else. The turn is recorded, so his "3 minutes" next reaches the
         # model with the question in context.

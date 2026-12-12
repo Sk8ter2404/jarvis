@@ -45544,6 +45544,10 @@ SPEAK_RESULT_VERBATIM_ACTIONS: set[str] = {
     # answer, not an error), so without this only the LLM's inline claim was
     # ever heard — even when no timer existed to cancel. 2026-07-21 audit.
     "cancel_timer",
+    # cancel_alarm (skills/alarm.py lists it too, once loaded): its "Which
+    # alarm, sir?" must be heard, and the result hold drops a "Done, sir"
+    # written before it (v3.0.36, core/schedule_replies.cancel_missed).
+    "cancel_alarm",
     # streaming_search (S2, 2026-10-02): "HBO Max's search for X is open, sir."
     # or the honest no-verified-link line - one finished sentence either way.
     "streaming_search",
@@ -50119,6 +50123,11 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
     # "already paused / playing" results: spoken as-is, prose replaced.
     _toggle_already: list[str] = []
 
+    # A cancel_alarm / cancel_timer that cancelled nothing (v3.0.36,
+    # core/schedule_replies.cancel_missed): the prose before its token is a
+    # claim ("Done, sir.") its result contradicts, so none is spoken.
+    _hold_miss: list[bool] = []
+
     def _runner_holding(match):
         n0 = len(results)
         out = _runner(match)
@@ -50126,6 +50135,13 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
             _held = _result_hold_name(results[n0:])
             if _held:
                 _hold_at.append((match.start(), _held))
+                try:
+                    from core import schedule_replies as _sr
+                    _hold_miss.append(any(
+                        n == _held and _sr.cancel_missed(n, r)
+                        for n, r, _i in results[n0:]))
+                except Exception:
+                    pass
         return out
 
     # Head hold (v3 W02): what this turn had read BEFORE this reply's actions
@@ -50137,6 +50153,13 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
     cleaned = re.sub(r"\s{2,}", " ", cleaned)
     if _hold_at:
         cleaned = _result_hold_cut(reply, cleaned, *_hold_at[0])
+        if _hold_miss and _hold_miss[0]:
+            _tags = _LEADING_BRACKET_TAGS_RE.match(cleaned or "")
+            _kept = _tags.group(0).strip() if _tags else ""
+            if re.sub(r"\[[^\]\n]*\]", " ", cleaned).strip():
+                print(f"  [result-hold] {_hold_at[0][1]} cancelled nothing: "
+                      "not speaking the prose before it either")
+            cleaned = _kept
     # A media toggle that worked and a reply with no words of its own
     # ("[ACTION: pause_music]" alone): its result line is the answer, since
     # no follow-up round will say anything (MEDIA_TOGGLE_NO_FOLLOWUP).
@@ -50167,6 +50190,21 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
             print("  [timers] dropped the model's own timer claim — the list "
                   "is read from the timer store")
             cleaned = _no_claims
+
+    # A timer the brain set is confirmed with its length and the time it
+    # goes off when the reply names no length (v3.0.36; live 2026-12-11 he
+    # heard only "Certainly, sir."). set_timer stays out of the verbatim set:
+    # the line is added only where the reply says nothing about the length.
+    try:
+        from core import schedule_replies as _sr
+        for (_n, _r, _i) in results:
+            if _n == "set_timer":
+                _tl = _sr.timer_set_line(_r, cleaned, _fast_path_now())
+                if _tl:
+                    cleaned = f"{cleaned} {_tl}".strip()
+                break
+    except Exception as _e:
+        print(f"  [timers] set-timer line failed: {type(_e).__name__}")
 
     # Hallucinated-action detector: if the reply *claims* to have done
     # something but no [ACTION: ...] token actually ran, the LLM is faking
@@ -56612,9 +56650,15 @@ def _run_voice_shortcuts(text: str) -> bool:
     # See _run_self_check_shortcut / _run_timer_list_shortcut.
     if _run_self_check_shortcut(text):
         return True
+    # "what reminders do I have" reads every reminder store (v3.0.36),
+    # before the timer list takes "reminders" as timers.
+    if _run_reminder_list_shortcut(text):
+        return True
     if _run_timer_list_shortcut(text):
         return True
     if _run_alarm_list_shortcut(text):
+        return True
+    if _run_hours_submitted_shortcut(text):
         return True
     # "is it hours week" and the shopping list / untimed reminders
     # (2026-10-12): answered by the real action, never a timer or a guess.
@@ -56854,6 +56898,32 @@ def _run_timer_list_shortcut(text: str) -> bool:
     return _run_action_shortcut(
         text, "timers", _recognise, ("list_timers",),
         empty_reply="I could not read the timer list just now, sir.")
+
+
+def _run_reminder_list_shortcut(text: str) -> bool:
+    """"what reminders do I have" / "what did I ask you to remind me about"
+    -> list_reminders (skills/shopping_list.py): the alarms made from a
+    remind-me ask, the running timers, the reminders list and the shopping
+    items a remind-me put there, with no LLM (v3.0.36; live 2026-12-11 the
+    timer list answered alone, and the brain answered from memory).
+    Recognition is core.fast_paths.is_reminder_list_request. No skill ->
+    False. Never raises."""
+    return _run_action_shortcut(
+        text, "reminders", _fast_paths.is_reminder_list_request,
+        ("list_reminders",),
+        empty_reply="I could not read your reminders just now, sir.")
+
+
+def _run_hours_submitted_shortcut(text: str) -> bool:
+    """"my hours are in" -> hours_submitted (skills/hours_reminder.py): this
+    period's hours are marked turned in, so "is it hours week" and the
+    Monday reminder stop calling them due (v3.0.36; owner 2026-12-11
+    16:52). Recognition is core.hours_calendar.is_hours_submitted. No
+    skill -> False. Never raises."""
+    from core import hours_calendar as _hc
+    return _run_action_shortcut(
+        text, "hours-in", _hc.is_hours_submitted, ("hours_submitted",),
+        empty_reply="I couldn't note your hours just now, sir.")
 
 
 def _run_hours_shortcut(text: str) -> bool:

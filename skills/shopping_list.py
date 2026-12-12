@@ -7,7 +7,12 @@ Actions added:
                                   text is about buying something it goes on
                                   the shopping list instead.
   show_reminders_list             read the reminders list back
-  remove_reminder_item, <item>    take one reminder off
+  list_reminders                  every reminder: alarms made from a
+                                  remind-me ask, running timers, the reminders
+                                  list and the shopping items a remind-me put
+                                  there
+  remove_reminder_item, <item>    take one reminder off (the reminders list,
+                                  then a timer, then the shopping list)
   clear_reminders_list            empty the reminders list (a .bak is kept)
   add_shopping_item, <a, b, c>    add items to the shopping list
   show_shopping_list              read the list back
@@ -37,7 +42,8 @@ from core import untimed_reminders as _ur
 SPEAK_VERBATIM_ACTIONS = ("add_reminder", "add_shopping_item",
                           "show_shopping_list", "remove_shopping_item",
                           "clear_shopping_list", "show_reminders_list",
-                          "remove_reminder_item", "clear_reminders_list")
+                          "remove_reminder_item", "clear_reminders_list",
+                          "list_reminders")
 
 
 def _count_words(n: int) -> str:
@@ -104,14 +110,14 @@ def register(actions: dict) -> None:
             print(f"  [reminders] timed redirect failed: {type(e).__name__}")
             return ""
 
-    def add_shopping_item(args: str = "") -> str:
+    def add_shopping_item(args: str = "", via: str = "") -> str:
         raw = (args or "").strip()
         if not raw:
             return ("What should I add to your shopping list, sir? Say "
                     "'add milk to my shopping list'.")
         texts = _ur._split_items(raw) or [raw]
         try:
-            added, dup = _ur.add_items(texts)
+            added, dup = _ur.add_items(texts, via=via)
         except Exception as e:
             return (f"I couldn't save your shopping list, sir "
                     f"({type(e).__name__}) - nothing was added.")
@@ -176,7 +182,9 @@ def register(actions: dict) -> None:
             return timed
         items = _ur.shopping_items(task)
         if items:
-            return add_shopping_item(", ".join(items))
+            # Marked, so "what's on my reminders list" names it (live
+            # 2026-12-11: it said the list was empty).
+            return add_shopping_item(", ".join(items), via="reminder")
         try:
             added, dup = _ur.add_items([task], name=_ur.REMINDERS_LIST)
         except Exception as e:
@@ -189,12 +197,64 @@ def register(actions: dict) -> None:
         return (f"Added to your reminders list, sir: {added[0]}. You gave me "
                 f"no time, so I won't alert you.")
 
+    def _from_reminders() -> list:
+        """The shopping items a remind-me ask filed ("remind me to buy zip
+        ties"), oldest first."""
+        return [i["text"] for i in _ur.load_items()
+                if i.get("via") == "reminder"]
+
+    def _shopping_tail(shop: list) -> str:
+        if not shop:
+            return ""
+        return (f"When you asked me to remind you to buy "
+                f"{_ur.spoken_join(shop)}, I put "
+                f"{'it' if len(shop) == 1 else 'them'} on your shopping "
+                f"list.")
+
     def show_reminders_list(_: str = "") -> str:
         items = [i["text"] for i in _ur.load_items(_ur.REMINDERS_LIST)]
+        tail = _shopping_tail(_from_reminders())
         if not items:
-            return "Your reminders list is empty, sir."
-        return (f"Your reminders list has {_count_words(len(items))}, sir: "
-                f"{_ur.spoken_join(items)}.")
+            head = "Your reminders list is empty, sir."
+        else:
+            head = (f"Your reminders list has {_count_words(len(items))}, "
+                    f"sir: {_ur.spoken_join(items)}.")
+        return f"{head} {tail}".strip()
+
+    def list_reminders(_: str = "") -> str:
+        """Every reminder he has, read from the stores (never from chat
+        memory): the alarms made from a remind-me ask (they ring), the
+        running timers, the reminders list, and the shopping items a
+        remind-me put there. Live 2026-12-11: "what reminders do I have"
+        read only the timers, and "what did I ask you to remind me about"
+        was answered from memory with an item already removed."""
+        parts = []
+        try:
+            fn = getattr(actions.get("list_alarms"), "reminder_items", None)
+            rings = list(fn() or []) if callable(fn) else []
+        except Exception:
+            rings = []
+        if rings:
+            parts.append(f"Timed, and they ring: {_ur.spoken_join(rings)}.")
+        try:
+            lt = actions.get("list_timers")
+            tline = str(lt("") or "").strip() if callable(lt) else ""
+        except Exception:
+            tline = ""
+        if tline and not re.match(r"(?:no timers|there are no timers|"
+                                  r"i could not|i couldn't)", tline, re.I):
+            parts.append(tline[:1].upper() + tline[1:])
+        items = [i["text"] for i in _ur.load_items(_ur.REMINDERS_LIST)]
+        if items:
+            parts.append(f"On your reminders list: "
+                         f"{_ur.spoken_join(items)}.")
+        tail = _shopping_tail(_from_reminders())
+        if tail:
+            parts.append(tail)
+        if not parts:
+            return ("You have no reminders, sir: nothing timed, no timers "
+                    "running, and your reminders list is empty.")
+        return "Your reminders, sir. " + " ".join(parts)
 
     def remove_reminder_item(args: str = "") -> str:
         what = (args or "").strip()
@@ -234,8 +294,24 @@ def register(actions: dict) -> None:
         if candidates:
             return (f"More than one reminder matches '{what}', sir: "
                     f"{_ur.spoken_join(candidates)}. Which one?")
-        return (_timer_hit()
-                or f"I don't see '{what}' on your reminders list, sir.")
+        hit = _timer_hit()
+        if hit:
+            return hit
+        # "Remind me to buy X" filed X on the SHOPPING list (live
+        # 2026-12-11: "take zip ties off my reminders" found nothing). Only
+        # items a remind-me filed there: milk he added himself stays put.
+        try:
+            removed, candidates = _ur.remove_matching(what, via="reminder")
+        except Exception:
+            removed, candidates = None, []
+        if removed:
+            return (f"Took {removed} off your shopping list, sir - that's "
+                    f"where your reminder to buy it went.")
+        if candidates:
+            return (f"More than one item on your shopping list matches "
+                    f"'{what}', sir: {_ur.spoken_join(candidates)}. Which "
+                    f"one?")
+        return f"I don't see '{what}' on your reminders list, sir."
 
     def clear_reminders_list(_: str = "") -> str:
         try:
@@ -254,4 +330,5 @@ def register(actions: dict) -> None:
     actions["add_reminder"] = add_reminder
     actions["show_reminders_list"] = show_reminders_list
     actions["remove_reminder_item"] = remove_reminder_item
+    actions["list_reminders"] = list_reminders
     actions["clear_reminders_list"] = clear_reminders_list
