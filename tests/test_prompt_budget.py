@@ -632,5 +632,182 @@ class OneSectionBeforeHistoryTests(unittest.TestCase):
         self.assertIn("TASK QUEUE", fit.dropped_parts)
 
 
+# A routed section shaped like the real PC_CONTROL text: definitions, rules,
+# example lines (one-line, wrapped, with a trailing rule, with a note hanging
+# off it, or the tail of a '/' run-on).
+_TIMERS = (
+    "\nTIMERS / REMINDERS:\n"
+    "  set_alarm, <time>          — an alarm at a clock time.\n"
+    "    'wake me up at 7'       → [ACTION: set_alarm, at 7]\n"
+    "    'wake me in an hour'    → [ACTION: set_alarm, in an hour]\n"
+    "  cancel_timer, <id|all>    — cancel one timer, or all.\n"
+    "    Example: [ACTION: cancel_timer, 3]\n"
+    "    Example: 'set a timer for three minutes' → [ACTION: set_timer, 3\n"
+    "    minutes]. No | message unless he gave one; never invent one.\n"
+    "  add_shopping_item, <a, b> — add items to the shopping list.\n"
+    "    Example: 'add eggs to my list' →\n"
+    "      [ACTION: add_shopping_item, eggs]\n"
+    "    'keep it open' / 'keep Apple Music' /\n"
+    "      'keep it running'      → [ACTION: keep_music_open]\n"
+    "    'play something like this' → [ACTION: play_music, like this] (never web_search)\n"
+    "    'stop keeping it open'  → [ACTION: stop_keeping_music_open]\n"
+    "      (turns the autostart off.)\n"
+    "  Never invent a timer id.")
+_TIMERS_EXAMPLES = (
+    ["    'wake me up at 7'       → [ACTION: set_alarm, at 7]"],
+    ["    'wake me in an hour'    → [ACTION: set_alarm, in an hour]"],
+    ["    Example: [ACTION: cancel_timer, 3]"],
+    ["    Example: 'add eggs to my list' →",
+     "      [ACTION: add_shopping_item, eggs]"],
+)
+_MUSIC = (
+    "\nMUSIC CONTROLS:\n"
+    "  pause_music / resume_music — pause / resume the current track.\n"
+    "  Examples:\n"
+    "    'pause the music'       → [ACTION: pause_music]\n"
+    "    'resume'                → [ACTION: resume_music]")
+
+
+class ExampleLinesBeforeSectionTests(unittest.TestCase):
+    """2026-12-11 (brain scorecard, v3.0.35 multi-01): a turn 8 tokens over
+    the budget after its cheap tail lost its whole TIMERS / REMINDERS
+    section in step 1b. Step 1a takes out example lines inside the routed
+    sections first - only when that alone is enough, and as few as needed -
+    and keeps every definition, rule and header."""
+
+    SYSTEM = "S" * 51000
+    BUDGET = pb.budget_for(16384, 500)
+
+    def _fit(self, parts, budget, msgs=None, **kw):
+        msgs = msgs or (_history(1, n=200) + [_msg("user", 40, "w")])
+        return pb.fit_chat(msgs, parts, budget=budget,
+                           measure=_measure(self.SYSTEM), attach=_ctx_attach,
+                           **kw)
+
+    def _tokens(self, parts, msgs=None):
+        msgs = msgs or (_history(1, n=200) + [_msg("user", 40, "w")])
+        return _measure(self.SYSTEM)(_ctx_attach(msgs, "".join(
+            p.text if isinstance(p, pb.TurnPart) else p for p in parts)))
+
+    def _lines(self, text):
+        return text.split("\n")
+
+    def test_example_groups_are_the_self_contained_examples_only(self):
+        lines = self._lines(_TIMERS)
+        got = [lines[a:b] for a, b in pb.example_groups(_TIMERS)]
+        self.assertEqual(got, [list(g) for g in _TIMERS_EXAMPLES])
+        # Never the header, a definition, a rule, an example with a rule
+        # after its tag, the tail of a '/' run-on, or one with a note
+        # hanging off it.
+        flat = [ln for g in got for ln in g]
+        for kept in ("TIMERS / REMINDERS:", "set_alarm, <time>", "minutes]. No |",
+                     "'set a timer for three minutes'", "'keep it running'",
+                     "(never web_search)", "'stop keeping it open'",
+                     "Never invent a timer id."):
+            self.assertFalse(any(kept in ln for ln in flat), kept)
+        self.assertEqual(pb.example_groups(""), [])
+        self.assertEqual(pb.example_groups("Q" * 500), [])
+
+    def test_an_examples_line_left_empty_goes_with_its_examples(self):
+        out = pb._without_groups(_MUSIC, pb.example_groups(_MUSIC))
+        self.assertNotIn("Examples:", out)
+        self.assertNotIn("[ACTION:", out)
+        self.assertIn("pause_music / resume_music", out)
+        self.assertTrue(out.startswith("\nMUSIC CONTROLS:\n"))
+
+    def test_a_few_tokens_over_keeps_the_section_and_drops_one_repeat(self):
+        parts = [pb.TurnPart("TIMERS / REMINDERS", _TIMERS, pb.RANK_SECTION),
+                 pb.TurnPart("phrase rotation", "P" * 40, pb.RANK_STYLE_HINT)]
+        full = self._tokens(parts)
+        no_rotation = self._tokens(parts[:1])
+        fit = self._fit(parts, budget=no_rotation - 3)
+        self.assertTrue(fit.fits, fit)
+        self.assertEqual(fit.dropped_parts, ("phrase rotation",))
+        self.assertEqual(fit.slimmed_parts, ("TIMERS / REMINDERS",))
+        self.assertTrue(fit.trimmed)
+        self.assertEqual(fit.before, full)
+        sent = fit.messages[-1]["content"]
+        # The repeat of set_alarm goes first (the last example whose action
+        # another example still teaches); everything else stays.
+        self.assertNotIn("'wake me in an hour'", sent)
+        self.assertIn(_TIMERS.replace(
+            "    'wake me in an hour'    → [ACTION: set_alarm, in an hour]\n", ""),
+            sent)
+        note = pb.describe(fit, "turn", num_ctx=16384)
+        self.assertIn("slimmed example lines in 1 section(s) [TIMERS / REMINDERS]",
+                      note)
+        self.assertNotIn("\n", note)
+        # The log readers' "dropped N turn part(s) [...] -> ~N tok" still parses.
+        import re
+        m = re.search(r"dropped \d+ turn part\(s\) \[(.*?)\] -> ~([\d,]+) tok", note)
+        self.assertEqual(m.group(1), "phrase rotation")
+        self.assertEqual(int(m.group(2).replace(",", "")), fit.after)
+
+    def test_slim_alone_names_no_dropped_parts(self):
+        parts = [pb.TurnPart("TIMERS / REMINDERS", _TIMERS, pb.RANK_SECTION)]
+        fit = self._fit(parts, budget=self._tokens(parts) - 2)
+        self.assertEqual(fit.dropped_parts, ())
+        self.assertEqual(fit.slimmed_parts, ("TIMERS / REMINDERS",))
+        note = pb.describe(fit, "turn")
+        self.assertIn(" - slimmed example lines in 1 section(s) "
+                      "[TIMERS / REMINDERS] -> ~", note)
+        self.assertNotIn("dropped", note)
+
+    def test_one_example_per_section_per_round_largest_first(self):
+        timers = pb.TurnPart("TIMERS / REMINDERS", _TIMERS, pb.RANK_SECTION)
+        music = pb.TurnPart("MUSIC CONTROLS", _MUSIC, pb.RANK_SECTION)
+        # Exactly one example out of each: TIMERS' repeat (the larger part
+        # goes first), then MUSIC's last.
+        t1 = _TIMERS.replace(
+            "    'wake me in an hour'    → [ACTION: set_alarm, in an hour]\n", "")
+        m1 = _MUSIC.replace(
+            "\n    'resume'                → [ACTION: resume_music]", "")
+        budget = self._tokens([t1, m1])
+        fit = self._fit([timers, music], budget=budget)
+        self.assertTrue(fit.fits, fit)
+        self.assertEqual(fit.messages[-1]["content"],
+                         _ctx_attach([_msg("user", 40, "w")], t1 + m1)[0]["content"])
+        self.assertEqual(set(fit.slimmed_parts), {"TIMERS / REMINDERS", "MUSIC CONTROLS"})
+        self.assertEqual(fit.dropped_parts, ())
+
+    def test_when_every_example_is_not_enough_nothing_is_slimmed(self):
+        parts = [pb.TurnPart("TIMERS / REMINDERS", _TIMERS, pb.RANK_SECTION),
+                 pb.TurnPart("HOLO MODE", "H" * 900, pb.RANK_SECTION)]
+        bare = pb._without_groups(_TIMERS, pb.example_groups(_TIMERS))
+        budget = self._tokens([bare, "H" * 900]) - 1
+        fit = self._fit(parts, budget=budget)
+        self.assertTrue(fit.fits, fit)
+        self.assertEqual(fit.slimmed_parts, ())
+        self.assertEqual(len(fit.dropped_parts), 1)    # step 1b, as before
+        kept = [p.text for p in parts if p.label not in fit.dropped_parts][0]
+        self.assertIn(kept, fit.messages[-1]["content"])
+
+    def test_only_section_parts_are_slimmed(self):
+        # A directive (what the turn has to do) or an inherited section is
+        # never slimmed: it goes whole in its own step, as before.
+        for label, rank in (("action shortlist", pb.RANK_DIRECTIVE),
+                            ("INHERITED", pb.RANK_INHERITED)):
+            with self.subTest(rank=rank):
+                parts = [pb.TurnPart(label, _TIMERS, rank)]
+                fit = self._fit(parts, budget=self._tokens(parts) - 2)
+                self.assertEqual(fit.slimmed_parts, ())
+                self.assertEqual(fit.dropped_parts, (label,))
+
+    def test_a_prompt_that_fits_is_untouched(self):
+        parts = [pb.TurnPart("TIMERS / REMINDERS", _TIMERS, pb.RANK_SECTION)]
+        fit = self._fit(parts, budget=self.BUDGET)
+        self.assertFalse(fit.trimmed)
+        self.assertEqual(fit.slimmed_parts, ())
+        self.assertIn(_TIMERS, fit.messages[-1]["content"])
+
+    def test_history_is_still_never_traded_before_a_slim(self):
+        msgs = _history(3, n=300) + [_msg("user", 40, "w")]
+        parts = [pb.TurnPart("TIMERS / REMINDERS", _TIMERS, pb.RANK_SECTION)]
+        fit = self._fit(parts, budget=self._tokens(parts, msgs) - 2, msgs=msgs)
+        self.assertEqual(fit.dropped_history, 0)
+        self.assertEqual(fit.messages[:-1], msgs[:-1])
+        self.assertEqual(fit.slimmed_parts, ("TIMERS / REMINDERS",))
+
+
 if __name__ == "__main__":
     unittest.main()

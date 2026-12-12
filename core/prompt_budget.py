@@ -25,6 +25,8 @@ the budget, trims in a fixed order until it fits:
      tone, a section only the history routed, long-term memory, agent mode),
      lowest rank first - they sit at the END of the prompt, so dropping them
      breaks no cached prefix;
+  1a. example lines inside the routed sections, when taking them out alone
+     brings the prompt in - as few as that needs (2026-12-11, below);
   1b. ONE routed section instead of any history: the largest RANK_SECTION
      part whose removal alone brings the prompt in (2026-11-17, below);
   2. the oldest history messages, down to the last ``keep_recent`` (the most
@@ -55,6 +57,22 @@ what the turn has to do, so it is never traded for history and step 3 drops
 it last. ``Fit.history_overflow`` says whether a history trim was the
 history's own (the prompt still overflows with every section part removed);
 the monolith keeps a trim for good only then (_persist_budget_history_trim).
+
+EXAMPLE LINES BEFORE A WHOLE SECTION (2026-12-11)
+=================================================
+Brain scorecard, v3.0.35 (multi-01): a turn 8 tokens over the budget after
+its cheap tail went lost its whole TIMERS / REMINDERS section (~1.5k tokens)
+in step 1b - a cliff: a few tokens over cost a whole capability's grammar.
+Step 1a now takes out self-contained EXAMPLE lines inside the RANK_SECTION
+parts first (``example_groups``: an ``Example: ... [ACTION: ...]`` line or a
+``'what he says' -> [ACTION: ...]`` line, with its wrapped continuation,
+that carries nothing after the tag and no attached note), but only when
+taking ALL of them out would bring the prompt in. Then it takes out as few
+as that needs: one per section per round, largest section first, each
+section's last example first. The action definitions, trigger phrases,
+rules and the header line always stay. When even every example is not
+enough, nothing is slimmed and step 1b runs as before. ``Fit.slimmed_parts``
+names the slimmed sections; ``describe`` says so before what was dropped.
 
 It never touches the system prompt (the cache-stable prefix, which carries the
 action grammar and the safety core) or the final message (the user's words, or
@@ -269,10 +287,14 @@ class Fit(NamedTuple):
                            # part (RANK_SECTION and up) removed and the other
                            # kept parts in, is still over budget. False when
                            # no history went (2026-11-17)
+    slimmed_parts: tuple = ()  # labels of the section parts that lost
+                           # example lines in step 1a, kept otherwise
+                           # (2026-12-11)
 
     @property
     def trimmed(self) -> bool:
-        return bool(self.dropped_history or self.dropped_parts)
+        return bool(self.dropped_history or self.dropped_parts
+                    or self.slimmed_parts)
 
     @property
     def fits(self) -> bool:
@@ -645,6 +667,14 @@ def fit_chat(messages: Sequence, parts: Sequence[TurnPart] = (), *,
         dropped_parts.append(kept.pop(i).label)
         out = build()
         now = measure(out)
+    # 1a. Example lines inside the routed sections before any whole section
+    #     (2026-12-11): only when that alone brings the prompt in.
+    slimmed_parts: tuple = ()
+    if now > budget:
+        slim = _slim_examples(kept, budget, measure, attach,
+                              head + pinned + [current])
+        if slim is not None:
+            kept, slimmed_parts, out, now = slim
     # 1b. One routed section instead of the history (2026-11-17): the
     #     largest one whose removal alone brings the prompt in.
     if now > budget:
@@ -677,7 +707,170 @@ def fit_chat(messages: Sequence, parts: Sequence[TurnPart] = (), *,
         rest = "".join(p.text for p in kept if p.rank < RANK_SECTION)
         history_overflow = measure(attach(history + [current], rest)) > budget
     return Fit(out, before, now, budget, dropped_history,
-               tuple(dropped_parts), floor, history_overflow)
+               tuple(dropped_parts), floor, history_overflow,
+               tuple(lb for lb in slimmed_parts if lb not in dropped_parts))
+
+
+_EXAMPLE_HEAD_RE = re.compile(r"(?:Examples?|e\.g\.)\s*:\s*\S")
+_ARROW_RE = re.compile(r"(?:→|->)")
+_TAG_OPEN = "[ACTION:"
+_TAIL_OK_RE = re.compile(r"[\s.,;]*")
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _example_start(lines: List[str], k: int) -> bool:
+    """Line ``k`` opens an example: ``Example: ...`` / ``e.g.: ...``, or a
+    quoted utterance with an arrow (``'he says' -> [ACTION: ...]``) whose
+    previous line does not run on into it (ends with '/', ',' or an
+    arrow)."""
+    s = lines[k].strip()
+    if _EXAMPLE_HEAD_RE.match(s):
+        return True
+    if not s or s[0] not in "'\"" or not _ARROW_RE.search(s):
+        return False
+    j = k - 1
+    while j >= 0 and not lines[j].strip():
+        j -= 1
+    prev = lines[j].rstrip() if j >= 0 else ""
+    return not prev.endswith(("/", ",", "→", "->"))
+
+
+def example_groups(text: str) -> List[tuple]:
+    """The self-contained example lines of a section's text, as
+    ``[(first, end), ...]`` line ranges (``text.split("\\n")`` indices,
+    ``end`` exclusive), in order. A group is an example start
+    (_example_start) plus the wrapped lines (indented at least as deep) up
+    to the line that closes its last ``[ACTION: ...]`` tag - at most three
+    lines. It counts only when nothing but punctuation follows that tag (a
+    trailing rule such as "(never web_search)" keeps the line) and the next
+    line is not a deeper-indented note hanging off it. Never raises; [] on
+    a fault."""
+    try:
+        lines = (text or "").split("\n")
+        out = []
+        k = 0
+        while k < len(lines):
+            if not _example_start(lines, k):
+                k += 1
+                continue
+            base = _indent(lines[k])
+            end, seen, ok = k, False, False
+            while end < len(lines) and end - k < 3:
+                ln = lines[end]
+                if end > k and (not ln.strip() or _indent(ln) < base
+                                or _example_start(lines, end)):
+                    break
+                seen = seen or _TAG_OPEN in ln
+                end += 1
+                if seen:
+                    joined = "\n".join(lines[k:end])
+                    last = joined.rfind(_TAG_OPEN)
+                    close = joined.find("]", last)
+                    if close >= 0:
+                        ok = (joined.count("[") == joined.count("]")
+                              and _TAIL_OK_RE.fullmatch(joined[close + 1:])
+                              is not None)
+                        break
+            if ok and end < len(lines):
+                nxt = lines[end]
+                if (nxt.strip() and _indent(nxt) > base
+                        and not _example_start(lines, end)):
+                    ok = False
+            if ok:
+                out.append((k, end))
+                k = end
+            else:
+                k += 1
+        return out
+    except Exception:
+        return []
+
+
+def _without_groups(text: str, groups) -> str:
+    """``text`` without the lines of ``groups`` (from example_groups), and
+    without an ``Examples:`` line left with no example under it."""
+    lines = text.split("\n")
+    gone = set()
+    for a, b in groups:
+        gone.update(range(a, b))
+    kept = [(i, ln) for i, ln in enumerate(lines) if i not in gone]
+    out = []
+    for n, (i, ln) in enumerate(kept):
+        if ln.strip() in ("Examples:", "Example:") and any(
+                i < j < (kept[n + 1][0] if n + 1 < len(kept) else len(lines))
+                for j in gone):
+            nxt = kept[n + 1][1] if n + 1 < len(kept) else ""
+            if not nxt.strip() or _indent(nxt) <= _indent(ln):
+                continue
+        out.append(ln)
+    return "\n".join(out)
+
+
+def _slim_examples(kept: List[TurnPart], budget: int, measure, attach,
+                   msgs: list):
+    """Step 1a: ``(parts, slimmed labels, messages, tokens)`` with as few
+    example groups taken out of the RANK_SECTION parts as bring the prompt
+    within ``budget`` - one per section per round, the largest section
+    first, each section's last example first. None when no part has an
+    example group or taking every one out is still not enough (the caller
+    then trims as before)."""
+    cands = []
+    for i, p in enumerate(kept):
+        if p.rank == RANK_SECTION:
+            groups = example_groups(p.text)
+            if groups:
+                cands.append((i, groups))
+    if not cands:
+        return None
+
+    def render(gone):
+        parts = list(kept)
+        for i, groups in cands:
+            if gone.get(i):
+                parts[i] = parts[i]._replace(text=_without_groups(
+                    parts[i].text, [groups[g] for g in sorted(gone[i])]))
+        trial = attach(list(msgs), "".join(p.text for p in parts))
+        labels = tuple(kept[i].label for i, _g in cands if gone.get(i))
+        return parts, labels, trial, measure(trial)
+
+    every = render({i: set(range(len(g))) for i, g in cands})
+    if every[3] > budget:
+        return None
+    names = {i: [_ACTION_NAME_RE.findall("\n".join(
+        kept[i].text.split("\n")[a:b])) for a, b in groups]
+        for i, groups in cands}
+    order = sorted(cands, key=lambda c: (-len(kept[c[0]].text), c[0]))
+    gone: dict = {i: set() for i, _g in cands}
+    while True:
+        moved = False
+        for i, groups in order:
+            g = _next_example(names[i], gone[i])
+            if g >= 0:
+                gone[i].add(g)
+                moved = True
+                res = render(gone)
+                if res[3] <= budget:
+                    return res
+        if not moved:
+            return every
+
+
+_ACTION_NAME_RE = re.compile(r"\[ACTION:\s*([a-z][a-z0-9_]*)")
+
+
+def _next_example(names: List[list], gone: set) -> int:
+    """The section's next example to take out: the last one whose actions
+    all have another example still in (a repeat teaches least), else the
+    last one left. -1 when none is left."""
+    left = [g for g in range(len(names)) if g not in gone]
+    for g in reversed(left):
+        others = [n for h in left if h != g for n in names[h]]
+        if names[g] and all(n in others for n in names[g]):
+            return g
+    return left[-1] if left else -1
 
 
 def _one_section_that_fits(kept: List[TurnPart], budget: int, measure,
@@ -831,6 +1024,19 @@ def describe(fit: Fit, where: str = "local", num_ctx=None,
             labels.append(f"+{more} more")
         did.append(f"{len(fit.dropped_parts)} turn part(s) "
                    f"[{', '.join(labels)}]")
+    slim = tuple(getattr(fit, "slimmed_parts", ()) or ())
+    if slim and fit.fits:
+        # Step 1a only slims a prompt it brings in. Named before "dropped":
+        # the log readers parse "dropped N turn part(s) [...] -> ~N tok" as
+        # one run.
+        labels = list(slim[:max_labels])
+        if len(slim) > len(labels):
+            labels.append(f"+{len(slim) - len(labels)} more")
+        body = (f" - slimmed example lines in {len(slim)} section(s) "
+                f"[{', '.join(labels)}]")
+        if did:
+            body += "; dropped " + " + ".join(did)
+        return head + body + f" -> ~{fit.after:,} tok"
     cannot = (f" - CANNOT FIT: the system prompt + the never-trimmed "
               f"messages alone are ~{fit.floor:,} tok")
     if not fit.fits:
