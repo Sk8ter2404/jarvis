@@ -369,18 +369,27 @@ def _looks_like_question(text: str) -> bool:
 # few times got "That's the 2nd time you've asked me that today, sir." A
 # timer, an alarm, the weather, the volume, the time - the answer changes, so
 # checking it again is normal and never a repeated question.
+# Phrase-level (verifier 2026-12-11): a bare "the time" / "print" / "score"
+# / "rain" exempted "do you remember the time we ...", "how do I print a
+# pdf", "what's a good credit score".
 _STATUS_READ_RE = re.compile(
     r"\b(?:timers?|alarms?|reminders?|countdown|time left|how long (?:is )?"
-    r"left|weather|forecast|temperature|rain(?:ing)?|snow(?:ing)?|"
-    r"volume|how loud|what time|the time|time is it|what day|the date|"
-    r"battery|print(?:er|ing)?|download(?:ing)?|eta|score|traffic)\b")
+    r"left|weather|forecast|temperature|"
+    r"(?:is it|will it|going to|gonna) (?:rain|snow)|raining|snowing|"
+    r"volume|how loud|what time is it|time is it|"
+    r"what(?:'?s| is) the (?:time|date)|the (?:time|date) (?:now|today)|"
+    r"what day is it|today'?s date|battery|printer|printing|print job|"
+    r"(?:my|the) print (?:done|finished|ready|going)|"
+    r"(?:my|the) downloads?|downloading|download (?:status|progress)|"
+    r"eta|what(?:'?s| is) the score|traffic)\b")
 
 
 def _is_status_read(text: str) -> bool:
     """True for a status check whose answer changes (timers, alarms,
     weather, volume, the time ...). Never raises."""
     try:
-        return bool(_STATUS_READ_RE.search((text or "").lower()))
+        return bool(_STATUS_READ_RE.search(
+            (text or "").lower().replace("\u2019", "'")))
     except Exception:
         return False
 

@@ -39503,8 +39503,38 @@ def maybe_undo_last_change(utterance: str) -> "str | None":
                 if _action_result_failed(res, "restore_volume"):
                     return _UNDO_FAILED_LINE
                 _m = re.search(r"(\d+)\s+percent", str(res))
-                return (f"Put it back, sir. The volume's at {_m.group(1)} "
-                        f"percent." if _m else _UNDO_DONE_LINE)
+                vol_line = (f"Put it back, sir. The volume's at "
+                            f"{_m.group(1)} percent." if _m
+                            else _UNDO_DONE_LINE)
+                # The same turn's other inverses (a pause_music next to the
+                # volume_down) still run - restore_volume covers only the
+                # level. Verifier 2026-12-11: they were dropped silently.
+                others = [(n, a) for n, a in steps
+                          if n not in _stop_undo.VOLUME_CHANGES]
+                if not others:
+                    return vol_line
+                if any(n not in ACTIONS for n, _a in others):
+                    print("  [route] undo last change -> other inverse "
+                          "not registered")
+                    return (f"{vol_line} I couldn't undo the rest of that "
+                            f"change, sir.")
+                ok = True
+                for name, arg in others:
+                    try:
+                        r2 = ACTIONS[name](arg)
+                    except Exception as _e:
+                        print(f"  [route] undo {name} raised: "
+                              f"{type(_e).__name__}")
+                        r2 = f"{name} failed"
+                    print(f"  [action] {name}: {r2}")
+                    record_action_history(name, arg, r2, undo=True)
+                    if _action_result_failed(r2, name):
+                        ok = False
+                print("  [route] undo last change -> also "
+                      + ", ".join(n for n, _a in others))
+                return (vol_line if ok else
+                        f"{vol_line} I couldn't undo the rest of that "
+                        f"change, sir.")
             if not steps or any(n not in ACTIONS for n, _a in steps):
                 print("  [route] undo last change -> no earlier volume")
                 return _UNDO_NO_VOLUME_LINE

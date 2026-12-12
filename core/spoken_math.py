@@ -600,15 +600,67 @@ _ANY_NUM_RE = re.compile(r"(?<![\w.])\$?(" + _NUM_TEXT + r")(?![\w])")
 _ACTION_TOKEN_RE = re.compile(r"\[[^\]]*\]")
 
 
+# A maths reply states an expression: a number, an operator, a number, then
+# the answer ("12.6 plus 84 is 96.6", "15 percent of 84 is 12.6", "9 squared
+# is 81"). "Volume set to 30 percent" / "Timer set for 10 minutes" do not.
+_MATH_OPERAND = (r"(?:\d[\d,]*(?:\.\d+)?|\b(?:"
+                 + "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True))
+                 + r")\b)")
+_MATH_REPLY_RE = re.compile(
+    _MATH_OPERAND + r"\s*(?:\b(?:plus|minus|times|multiplied by|divided by|"
+    r"over|percent of|per cent of|to the power of|squared|cubed)\b|"
+    r"% of|[-+*/x\u00d7\u00f7^])\s*(?:" + _MATH_OPERAND + r")?"
+    r"[^!?]{0,30}?\b(?:is|equals|comes to|makes|gives)\b"
+    r"|\d\s*=\s*-?\d", re.IGNORECASE)
+# The newest reply came from an action (volume, timer, alarm ...): its
+# number is a setting, never a maths answer to build on.
+_ACTION_RESULT_RE = re.compile(
+    r"\b(?:volume|timer|alarm|reminder|brightness|countdown|set to|set for|"
+    r"turned (?:it )?(?:up|down)|percent volume)\b", re.IGNORECASE)
+
+
+def _is_maths_turn(reply: str, owner_line) -> bool:
+    """True when JARVIS's reply ``reply`` was itself a maths answer: the
+    owner's line before it was arithmetic / percent / a follow-up, or the
+    reply states an expression and its result. An action result (volume,
+    timer ...) never counts. Never raises."""
+    try:
+        if _ACTION_RESULT_RE.search(reply or ""):
+            return False
+        if isinstance(owner_line, str) and owner_line.strip():
+            if (is_arithmetic_request(owner_line)
+                    or answer(owner_line) is not None
+                    or percent_answer(owner_line) is not None
+                    or _followup_parts(owner_line) is not None):
+                return True
+        return bool(_MATH_REPLY_RE.search(reply or ""))
+    except Exception:
+        return False
+
+
 def last_answer_number(history) -> Optional[Fraction]:
     """The number JARVIS's newest reply in ``history`` (dicts with role /
     content, oldest first) answered with, or None when that reply has no
-    clear one. Never raises."""
+    clear one or was not a maths answer (verifier 2026-12-11: "double it"
+    after "Volume set to 30 percent" did maths on the volume). Never
+    raises."""
     try:
-        for m in reversed(list(history or ())):
+        msgs = list(history or ())
+        for i in range(len(msgs) - 1, -1, -1):
+            m = msgs[i]
             if not isinstance(m, dict) or m.get("role") != "assistant":
                 continue
+            owner_line = None
+            for j in range(i - 1, -1, -1):
+                u = msgs[j]
+                if isinstance(u, dict) and u.get("role") == "user":
+                    owner_line = str(u.get("content") or "")
+                    break
+                if isinstance(u, dict) and u.get("role") == "assistant":
+                    break
             text = _ACTION_TOKEN_RE.sub(" ", str(m.get("content") or ""))
+            if not _is_maths_turn(text, owner_line):
+                return None
             hits = [g1 or g2 for g1, g2 in _ANSWER_NUM_RE.findall(text)]
             neg_hits = re.findall(r"\bnegative \$?(" + _NUM_TEXT + r")", text)
             if hits:
@@ -638,6 +690,29 @@ def _reply_for(a: Fraction, op: str, b: Fraction) -> Optional[str]:
     return f"{_say_operand(a)} {word} {_say_operand(b)} {verb} {said}, sir."
 
 
+def _followup_parts(text):
+    """(op, number, swap) for a follow-up maths line ("add that to 84",
+    "double it"), else None. Never raises."""
+    try:
+        t = _fu_norm(text)
+        t = _FU_ASK_RE.sub("", t, count=1).strip()
+        if not t or len(t) > 60:
+            return None
+        if _FU_DOUBLE_RE.match(t):
+            return "*", Fraction(2), False
+        if _FU_HALF_RE.match(t):
+            return "/", Fraction(2), False
+        for rx, o, sw in _FU_PATTERNS:
+            m = rx.match(t)
+            if m:
+                n = _num(m.group(1))
+                if n is not None:
+                    return o, n, sw
+        return None
+    except Exception:
+        return None
+
+
 def followup_answer(text, history) -> Optional[MathAnswer]:
     """"Add that to 84", "that times 3", "divide it by 2", "double that":
     arithmetic on the last number JARVIS answered (last_answer_number).
@@ -646,26 +721,10 @@ def followup_answer(text, history) -> Optional[MathAnswer]:
     if not isinstance(text, str) or not text.strip():
         return None
     try:
-        t = _fu_norm(text)
-        t = _FU_ASK_RE.sub("", t, count=1).strip()
-        if not t or len(t) > 60:
+        parts = _followup_parts(text)
+        if parts is None:
             return None
-        op = n = None
-        swap = False
-        if _FU_DOUBLE_RE.match(t):
-            op, n = "*", Fraction(2)
-        elif _FU_HALF_RE.match(t):
-            op, n = "/", Fraction(2)
-        else:
-            for rx, o, sw in _FU_PATTERNS:
-                m = rx.match(t)
-                if m:
-                    n = _num(m.group(1))
-                    if n is not None:
-                        op, swap = o, sw
-                        break
-        if op is None or n is None:
-            return None
+        op, n, swap = parts
         last = last_answer_number(history)
         if last is None:
             return None
@@ -715,6 +774,18 @@ _PREFIX_RE = re.compile(
     r"(?:/\s*|\bslash\s+|\bcidr\s+|\bprefix\s+(?:of\s+)?)"
     r"(\d{1,3}|[a-z]+(?:\s[a-z]+)?)\b")
 _MASK_RE = re.compile(r"\b(255\.\d{1,3}\.\d{1,3}\.\d{1,3})\b")
+_SUBNET_COUNT_ASK_RE = re.compile(
+    r"\b(?:how many|number of|usable|how big|size of|count of)\b")
+_SUBNET_COMMAND_RE = re.compile(
+    r"^(?:(?:hey |ok |okay )?jarvis,? )?(?:please )?(?:can you |could you )?"
+    r"(?:scan|list|show|find|ping|map|enumerate|discover|look up|"
+    r"search|probe)\b")
+# "how many hosts are on MY /24": devices on his network, not a size question.
+_SUBNET_OWNED_RE = re.compile(r"\b(?:on|in) (?:my|our)\b")
+# A dotted network address in front of the prefix ("<network>/24", "on
+# <network> slash 24"): a real network to look at, not a size question.
+_DOTTED_CIDR_RE = re.compile(
+    r"\b(?!255\.)\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\s*(?:/|slash\b)")
 
 
 def _mask_prefix(mask: str) -> Optional[int]:
@@ -732,13 +803,23 @@ def _mask_prefix(mask: str) -> Optional[int]:
 
 def subnet_answer(text) -> Optional[MathAnswer]:
     """The usable host count of an IPv4 prefix ("/22" -> 1,022), exactly.
-    None unless the line asks about hosts / addresses and names one prefix
-    or mask. Never raises."""
+    None unless the line asks HOW MANY hosts / addresses (or how big) and
+    names one prefix or mask, with no network address in front of it and
+    no scan / list command or "on my" network (those reach the brain).
+    Never raises."""
     if not isinstance(text, str) or not text.strip() or len(text) > 140:
         return None
     try:
         t = text.lower().replace("’", "'")
         if not _HOSTS_WORD_RE.search(t):
+            return None
+        # A count question only (verifier 2026-12-11): "scan the hosts on
+        # <network>/24" / "list the hosts on the /24" are inventory or scan
+        # requests for the brain and its network actions.
+        if not _SUBNET_COUNT_ASK_RE.search(t):
+            return None
+        if (_SUBNET_COMMAND_RE.match(t) or _DOTTED_CIDR_RE.search(t)
+                or _SUBNET_OWNED_RE.search(t)):
             return None
         p = None
         m = _MASK_RE.search(t)

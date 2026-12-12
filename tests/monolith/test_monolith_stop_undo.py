@@ -230,6 +230,35 @@ class UndoLastChangeTests(_Base):
         self.assertEqual(self.spoken[-1], "It's already back, sir.")
         self.assertEqual(self.calls["restore_volume"], [""])
 
+    def test_restore_also_runs_the_same_turns_other_inverses(self):
+        # Verifier 2026-12-11: a pause_music next to the volume_down was
+        # dropped once restore_volume succeeded.
+        self._seed("pause_music", 12, turn=9, result="paused Music")
+        self._seed("volume_down", 11, turn=9,
+                   result="volume down to 20 percent, sir")
+        self.restore_result = "volume back to 30 percent, sir"
+        handled, log = self._turn("put it back")
+        self.assertTrue(handled)
+        self.assertEqual(self.calls["restore_volume"], [""])
+        self.assertEqual(self.calls["resume_music"], [""])
+        self.assertEqual(self.calls["volume_up"], [])
+        self.assertEqual(self.spoken,
+                         ["Put it back, sir. The volume's at 30 percent."])
+        self.assertIn("[route] undo last change -> also resume_music", log)
+        self.assertTrue(self.history[-1].get("undo"))
+
+    def test_restore_says_so_when_another_inverse_fails(self):
+        self._seed("pause_music", 12, turn=9, result="paused Music")
+        self._seed("volume_down", 11, turn=9,
+                   result="volume down to 20 percent, sir")
+        self.restore_result = "volume back to 30 percent, sir"
+        self.acts["resume_music"] = self._stub("resume_music",
+                                               "resume_music failed")
+        handled, _log = self._turn("put it back")
+        self.assertTrue(handled)
+        self.assertIn("The volume's at 30 percent", self.spoken[-1])
+        self.assertIn("couldn't undo the rest", self.spoken[-1])
+
     def test_no_earlier_level_and_no_inverse_says_so(self):
         self._seed("set_volume", 10, result="volume set to 60 percent, sir")
         handled, _log = self._turn("put it back")

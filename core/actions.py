@@ -1394,8 +1394,13 @@ def _prior_owner_turns(bc, *current: str) -> list:
     """This session's earlier owner lines (conversation_history), without
     the request now being answered (``current``: its argument and the
     owner's words, which _call_llm has already appended) and without recap /
-    resume requests. A restart empties conversation_history, so any line
-    here means the conversation is still going. Never raises ([])."""
+    resume requests. Any line here means the conversation is still going.
+    That includes a conversation core/conversation_resume put back after a
+    quick restart (it restores only a recent conversation, so the talk
+    carries on): "where did we leave off" then recaps that restored
+    conversation, newest topic first, rather than the prior-session resume.
+    "last time" / "before the restart" (_PRIOR_SESSION_RE) still ask for the
+    prior-session answer. Never raises ([])."""
     try:
         hist = getattr(bc, "conversation_history", None)
         msgs = [m for m in (list(hist) if isinstance(hist, list) else [])

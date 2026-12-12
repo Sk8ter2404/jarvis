@@ -228,6 +228,27 @@ class MidSessionRecallTests(unittest.TestCase):
         actions._act_session_resume("")
         self.assertEqual(bc.resume_calls, 1)
 
+    def test_a_conversation_restored_after_a_restart_counts_as_ongoing(self):
+        # Pinned (verifier 2026-12-11): core/conversation_resume puts a
+        # recent conversation back after a quick restart, so "where did we
+        # leave off" recaps it (no "Welcome back"); "before the restart"
+        # still asks for the prior-session resume.
+        restored = [
+            {"role": "user", "content": "what projects am I working on"},
+            {"role": "assistant", "content": "The rover and the resume."},
+        ]
+        bc = self._bc(restored + [{"role": "user",
+                                   "content": "where did we leave off"}],
+                      said="where did we leave off")
+        out = actions._act_session_resume("")
+        self.assertEqual(bc.resume_calls, 0)
+        self.assertNotIn("Welcome back", out)
+        said = "where did we leave off before the restart"
+        bc = self._bc(restored + [{"role": "user", "content": said}],
+                      said=said)
+        actions._act_session_resume("")
+        self.assertEqual(bc.resume_calls, 1)
+
     def test_the_recall_action_reads_it_as_this_conversation(self):
         for said in (self.ASK, "what was I just saying",
                      "what did we just talk about"):
@@ -483,6 +504,40 @@ class MathTests(unittest.TestCase):
         self.assertIsNone(sm.followup_answer("add that to 84", []))
         self.assertIsNone(sm.followup_answer("add that to my list", self.H))
 
+    def test_no_followup_maths_on_an_action_result(self):
+        # Verifier 2026-12-11: "double it" after a volume reply did maths on
+        # the volume level and never changed it.
+        for prior_user, reply in (
+                ("set the volume to 30", "Volume set to 30 percent, sir."),
+                ("set a timer for 10 minutes",
+                 "Timer set for 10 minutes, sir."),
+                ("how many emails do I have", "You have 4 new emails, sir."),
+                ("what's the temperature", "It's 41 degrees out, sir.")):
+            h = [{"role": "user", "content": prior_user},
+                 {"role": "assistant", "content": reply}]
+            for said in ("double it", "halve that", "add five to it",
+                         "that times 3"):
+                with self.subTest(reply=reply, said=said):
+                    self.assertIsNone(sm.followup_answer(said, h))
+                    hit = fp.match(said, history=h)
+                    self.assertTrue(hit is None
+                                    or hit.kind != "arithmetic-followup")
+
+    def test_followup_maths_chains_and_trusts_a_maths_turn(self):
+        # A follow-up on a follow-up answer chains.
+        h = self.H + [{"role": "user", "content": "ok add that to 84"},
+                      {"role": "assistant",
+                       "content": "12.6 plus 84 is 96.6, sir."}]
+        self.assertIn("193.2", sm.followup_answer("double it", h).reply)
+        # The brain's own wording after an arithmetic ask still counts.
+        h = [{"role": "user", "content": "what's 12 times 8"},
+             {"role": "assistant", "content": "That comes to 96, sir."}]
+        self.assertIn("192", sm.followup_answer("double it", h).reply)
+        # A plain reply with one number after a non-maths ask does not.
+        h = [{"role": "user", "content": "how old is the eiffel tower"},
+             {"role": "assistant", "content": "It is 137 years old, sir."}]
+        self.assertIsNone(sm.followup_answer("double it", h))
+
     def test_percent_of(self):
         hit = fp.match("what's 15 percent of 84")
         self.assertEqual(hit.kind, "percent")
@@ -495,12 +550,36 @@ class MathTests(unittest.TestCase):
         self.assertNotIn("2,042", hit.reply)
         for said, want in (("how many hosts are in a /24?", "254 usable"),
                            ("usable hosts in 255.255.252.0", "1,022 usable"),
-                           ("hosts in a slash thirty", "2 usable"),
+                           ("how many hosts in a slash thirty",
+                            "2 usable"),
                            ("how many hosts in a /32", "1 usable")):
             with self.subTest(said=said):
                 self.assertIn(want, sm.subnet_answer(said).reply)
         self.assertIsNone(sm.subnet_answer("edit the hosts file in /etc"))
         self.assertIsNone(sm.subnet_answer("how many hosts in a /40"))
+
+    def test_subnet_inventory_and_scan_requests_reach_the_brain(self):
+        # Verifier 2026-12-11: these are scans / inventories for the network
+        # actions, not a size question.
+        for said in ("scan the hosts on 10.0.0.0/24",
+                     "what ip addresses are on my 192.168.1.0/24 network",
+                     "list the hosts on the /24",
+                     "show me the hosts on the slash 24",
+                     "how many hosts are on 10.0.0.0/24",
+                     "how many hosts are on my /24 right now",
+                     "ping every host in the /24",
+                     "what hosts are in a /24"):
+            with self.subTest(said=said):
+                self.assertIsNone(sm.subnet_answer(said))
+                hit = fp.match(said)
+                self.assertTrue(hit is None or hit.kind != "subnet-hosts")
+        for said, want in (("what's the number of usable hosts in a /26",
+                            "62 usable"),
+                           ("how big is a /20 in hosts", "4,094 usable"),
+                           ("how many addresses in a 255.255.255.0 mask",
+                            "254 usable")):
+            with self.subTest(said=said):
+                self.assertIn(want, sm.subnet_answer(said).reply)
 
     def test_live_is_1447_prime(self):
         hit = fp.match("is 1447 a prime number")
@@ -536,6 +615,24 @@ class RepeatTellTests(unittest.TestCase):
             with self.subTest(said=said):
                 self.assertIsNone(
                     self.b._detect_repeat_question(self._rows(said)))
+
+    def test_status_read_exemption_is_narrow(self):
+        # Verifier 2026-12-11: "the time", "print", "score", "rain" alone
+        # exempted ordinary questions.
+        for said in ("do you remember the time we went fishing",
+                     "how do I print a pdf",
+                     "what's a good credit score",
+                     "why is the rain forest important"):
+            with self.subTest(said=said):
+                self.assertFalse(self.b._is_status_read(said))
+                got = self.b._detect_repeat_question(self._rows(said))
+                self.assertIsNotNone(got)
+        for said in ("what's the time", "is my print done yet",
+                     "how is the printer doing", "what's the score",
+                     "is it going to rain today", "is it raining",
+                     "what's the date today", "how's my download going"):
+            with self.subTest(said=said):
+                self.assertTrue(self.b._is_status_read(said))
 
     def test_a_real_repeat_still_counts(self):
         got = self.b._detect_repeat_question(
