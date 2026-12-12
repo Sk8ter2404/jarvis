@@ -27,17 +27,15 @@ import time
 SPEAK_VERBATIM_ACTIONS = ("jarvis_uptime", "quiet_hours_status")
 
 PROMPT_EXAMPLES = (
-    "MY OWN UPTIME AND QUIET HOURS (skills/self_status.py - READ-ONLY):\n"
-    "  jarvis_uptime      - how long I (JARVIS) have been running since my last\n"
-    "                       start. Fire on 'how long have you been running', 'how\n"
-    "                       long have you been up', 'when did you start'. Not\n"
-    "                       version_info (that is the version and update date)\n"
-    "                       and not system_pulse (that is the PC's own uptime).\n"
-    "  quiet_hours_status - the quiet-hours window and whether it is on now.\n"
-    "                       Fire on 'are quiet hours on', 'when are quiet hours'.\n"
-    "                       Quiet hours are not focus mode (focus_mode_status).\n"
-    "  'how long have you been running' -> [ACTION: jarvis_uptime]\n"
-    "  'are quiet hours on right now' -> [ACTION: quiet_hours_status]\n"
+    # Routed by its header and quoted words (core.prompt_router
+    # select_skill_examples): keep them few and specific - 'right now',
+    # 'when did you start' and the READ-ONLY tag pulled this into 57 of the
+    # scorecard's 530 turns.
+    "MY UPTIME AND QUIET HOURS:\n"
+    "  jarvis_uptime - how long I have been running ('how long have you been\n"
+    "    up'); not system_pulse (the PC uptime) or version_info.\n"
+    "  quiet_hours_status - the quiet-hours window, on or not ('are quiet\n"
+    "    hours on'); not focus_mode_status.\n"
 )
 
 

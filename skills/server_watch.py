@@ -70,11 +70,10 @@ PROMPT_EXAMPLES = (
     "                  Fire on 'how is the server', 'is the server up', 'is unraid\n"
     "                  online', 'check the server', 'any disks down',\n"
     "                  'how is the rebuild going', 'parity check', 'is the array\n"
-    "                  ok' (it reads the rebuild percent and time left). It also\n"
-    "                  answers the part asked: 'is the server on mains', 'is the\n"
-    "                  ups ok', 'are all my containers up', 'server disk heat'.\n"
-    "                  Drives running hot, asked right after server talk, means\n"
-    "                  the SERVER disks (server_status), not this PC.\n"
+    "                  ok' (it reads the rebuild percent and time left). One part\n"
+    "                  too: 'server on mains', 'server ups', 'server containers',\n"
+    "                  'server disk heat'; hot drives right after server talk =\n"
+    "                  the SERVER disks, not this PC.\n"
     "  'is the server up' -> [ACTION: server_status]\n"
 )
 

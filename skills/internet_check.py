@@ -27,14 +27,13 @@ import time
 SPEAK_VERBATIM_ACTIONS = ("internet_status",)
 
 PROMPT_EXAMPLES = (
-    "INTERNET (skills/internet_check.py - READ-ONLY):\n"
-    "  internet_status - is the internet itself working: reaches public servers\n"
-    "                    and checks name lookups, then says yes or no with the\n"
-    "                    round trip. Fire on 'is the internet working', 'is the\n"
-    "                    internet down', 'is the wifi working', 'are we online'.\n"
-    "                    Not is_device_online or deco_status: those read the\n"
-    "                    devices on the home WiFi, never the outside link.\n"
-    "  'is the internet working' -> [ACTION: internet_status]\n"
+    # Routed by its header and quoted words (core.prompt_router
+    # select_skill_examples): 'down', 'check', 'working' and the READ-ONLY
+    # tag pulled this into 33 of the scorecard's 530 turns.
+    "INTERNET LINK:\n"
+    "  internet_status - is the internet itself up ('is the internet up',\n"
+    "    'are we online'), yes or no; never is_device_online / deco_status\n"
+    "    (home devices).\n"
 )
 
 # Public anycast resolvers: (address, port). Port 53 over TCP answers on all

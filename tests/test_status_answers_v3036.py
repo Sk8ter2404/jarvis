@@ -236,6 +236,23 @@ class InternetStatusTests(unittest.TestCase):
                                         [self.mod.PROMPT_EXAMPLES])
         self.assertTrue(pr.select_skill_examples("is the internet working", parts))
 
+    def test_routes_only_on_internet_words(self):
+        # Scorecard 2026-12-11: 'down' / 'check' / 'working' and the
+        # READ-ONLY tag pulled this block into 33 of 530 turns.
+        from core import prompt_router as pr
+        parts = pr.split_skill_examples("\n" + self.mod.PROMPT_EXAMPLES,
+                                        [self.mod.PROMPT_EXAMPLES])
+        for said in ("is the internet down", "are we online",
+                     "Jarvis, is the internet up right now?"):
+            with self.subTest(said=said):
+                self.assertTrue(pr.select_skill_examples(said, parts))
+        for said in ("turn it down", "check the printer", "read me the news",
+                     "is the mic working"):
+            with self.subTest(said=said):
+                self.assertEqual(pr.select_skill_examples(said, parts), [])
+        self.assertIn("[ACTION: internet_status]", __import__(
+            "core.prompts", fromlist=["x"]).PC_CONTROL_PROMPT)
+
 
 # ── 5. self questions ─────────────────────────────────────────────────────
 class SelfStatusTests(unittest.TestCase):
@@ -266,6 +283,25 @@ class SelfStatusTests(unittest.TestCase):
         self.assertNotIn("focus", (night + day).lower())
         self.assertIs(self.actions["quiet_hours_status"],
                       self.mod.quiet_hours_status)
+
+    def test_prompt_block_routes_only_on_its_own_asks(self):
+        # Scorecard 2026-12-11: 'right now', 'when did you start' and the
+        # READ-ONLY tag pulled this block into 57 of 530 turns.
+        from core import prompt_router as pr
+        parts = pr.split_skill_examples("\n" + self.mod.PROMPT_EXAMPLES,
+                                        [self.mod.PROMPT_EXAMPLES])
+        for said in ("how long have you been running", "how long have you been up",
+                     "what's your uptime", "are quiet hours on right now",
+                     "when are quiet hours"):
+            with self.subTest(said=said):
+                self.assertTrue(pr.select_skill_examples(said, parts))
+        for said in ("turn the volume up right now", "read me the news",
+                     "start the music", "set a timer for five minutes"):
+            with self.subTest(said=said):
+                self.assertEqual(pr.select_skill_examples(said, parts), [])
+        for name in ("jarvis_uptime", "quiet_hours_status", "system_pulse",
+                     "focus_mode_status"):
+            self.assertIn(name, self.mod.PROMPT_EXAMPLES)
 
 
 class CurrentModelEscalationTests(unittest.TestCase):
