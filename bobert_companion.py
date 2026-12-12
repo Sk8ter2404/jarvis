@@ -50984,12 +50984,20 @@ def _followup_overflow_reply(action_results) -> str:
     replaced by "Those results came back too long" - nothing was too long,
     the prompt around it was). Every result that is short enough, in its
     owner-facing form (a terminal failure's line), else the too-long line.
-    Never raises."""
+    The main chain runs this reply through parse_and_run_actions with no
+    model in between, and a result can carry untrusted text (a snippet, a
+    page or window title, the clipboard): every [ACTION: ...] token and any
+    other bracketed token is cut out first, and a result still holding an
+    unclosed "[ACTION" is not said at all (2026-12-12 review). Never raises."""
     try:
         from core.failure_markers import terminal_failure_text as _tft
         said = []
         for _name, res in (action_results or ()):
-            txt = " ".join(str(_tft(res) or res or "").split())
+            txt = str(_tft(res) or res or "")
+            txt = re.sub(r"\[[^\]\n]*\]", " ", _ACTION_RE.sub(" ", txt))
+            txt = " ".join(txt.split())
+            if "[action" in txt.lower():
+                return _FOLLOWUP_TOO_LONG_REPLY
             if not txt:
                 continue
             if len(txt) > _FOLLOWUP_OVERFLOW_SAY_MAX:
