@@ -771,6 +771,95 @@ def _volume_nudge_pct() -> int:
     return max(1, min(50, n))
 
 
+# ── The level before JARVIS changed the volume (2026-12-11) ────────────────
+# Live: two "turn it up" nudges (12 -> 14 -> 16), then "ok that's too loud put
+# it back to where it was" undid only the LAST nudge (16 -> 14), because
+# nothing remembered where the volume stood before JARVIS first touched it.
+# The level read right before the first change of a run is kept here; a run
+# is a chain of JARVIS volume changes each within core.stop_undo.UNDO_WINDOW_S
+# of the one before. restore_volume ("put it back") sets that level again and
+# forgets it. Only JARVIS's own changes are seen - a hand on the volume knob
+# between them is not, which is fine: he asked JARVIS to put back JARVIS's
+# change.
+_volume_before = {"level": None, "at": 0.0}
+_volume_before_lock = threading.Lock()
+# The restore_volume result when no level is on record. It carries
+# "couldn't" (a failure marker), so it is never spoken as a success; the
+# monolith's undo route then falls back to the plain inverse nudge.
+NO_EARLIER_VOLUME = "couldn't put the volume back: no earlier level on record"
+
+
+def _volume_run_window_s() -> float:
+    """core.stop_undo.UNDO_WINDOW_S (120 s). Never raises."""
+    try:
+        from core.stop_undo import UNDO_WINDOW_S
+        return float(UNDO_WINDOW_S)
+    except Exception:
+        return 120.0
+
+
+def _note_volume_before(level, now=None) -> None:
+    """Remember ``level`` (0-100) as the volume before JARVIS's change, when
+    no run is open (no change in the last UNDO_WINDOW_S); a change inside an
+    open run only extends it. Never raises."""
+    try:
+        now = time.time() if now is None else float(now)
+        lvl = max(0, min(100, int(round(float(level)))))
+        with _volume_before_lock:
+            if (_volume_before["level"] is None
+                    or now - float(_volume_before["at"])
+                    > _volume_run_window_s()):
+                _volume_before["level"] = lvl
+            _volume_before["at"] = now
+    except Exception:
+        pass
+
+
+def remembered_volume_before(now=None):
+    """The volume (0-100) before the open run of JARVIS volume changes, or
+    None when there is none (never changed, or the last change is older than
+    UNDO_WINDOW_S). Never raises."""
+    try:
+        now = time.time() if now is None else float(now)
+        with _volume_before_lock:
+            lvl = _volume_before["level"]
+            if lvl is None:
+                return None
+            if now - float(_volume_before["at"]) > _volume_run_window_s():
+                return None
+            return int(lvl)
+    except Exception:
+        return None
+
+
+def _forget_volume_before() -> None:
+    with _volume_before_lock:
+        _volume_before["level"] = None
+        _volume_before["at"] = 0.0
+
+
+def _act_restore_volume(_: str = "") -> str:
+    """restore_volume - "put it back": the master volume back to where it was
+    before JARVIS's open run of volume changes (remembered_volume_before),
+    read back to verify. NO_EARLIER_VOLUME when nothing is on record. The
+    record is forgotten once restored, so the next change starts a new run.
+    Never raises."""
+    level = remembered_volume_before()
+    if level is None:
+        return NO_EARLIER_VOLUME
+    try:
+        vol = _endpoint_volume()
+        vol.SetMasterVolumeLevelScalar(level / 100.0, None)
+        got = int(round(float(vol.GetMasterVolumeLevelScalar()) * 100))
+    except Exception as e:
+        return f"couldn't put the volume back ({type(e).__name__})"
+    if abs(got - level) > 1:
+        return (f"couldn't put the volume back: asked for {level} percent, "
+                f"it reads {got}")
+    _forget_volume_before()
+    return f"volume back to {level} percent, sir"
+
+
 def _nudge_volume(sign: int) -> str:
     """volume_up (+1) / volume_down (-1) by EXACTLY VOLUME_NUDGE_PCT percent
     of the master volume, and say the new level.
@@ -786,6 +875,7 @@ def _nudge_volume(sign: int) -> str:
         vol = _endpoint_volume()
         cur = int(round(float(vol.GetMasterVolumeLevelScalar()) * 100))
         new = max(0, min(100, cur + (1 if sign > 0 else -1) * _volume_nudge_pct()))
+        _note_volume_before(cur)
         vol.SetMasterVolumeLevelScalar(new / 100.0, None)
         # The volume-up KEY unmuted a muted endpoint; setting the scalar does
         # not, so "turn it up" while muted said a level and stayed silent
@@ -902,6 +992,12 @@ def _act_set_volume(arg: str = "") -> str:
                 "give a number from 0 to 100")
     try:
         vol = _endpoint_volume()
+        # The level before the change, for "put it back" (restore_volume).
+        # A failed read never costs the change.
+        try:
+            _note_volume_before(float(vol.GetMasterVolumeLevelScalar()) * 100)
+        except Exception:
+            pass
         vol.SetMasterVolumeLevelScalar(n / 100.0, None)
         return f"volume set to {n} percent, sir"
     except Exception as e:
@@ -1285,11 +1381,75 @@ def _act_clear_tasks(_: str = "") -> str:
     return f"task queue cleared (backup -> backups/{os.path.basename(backup_path)})"
 
 
-def _act_session_resume(_: str = "") -> str:
+# A question about an EARLIER session, not this one: session_resume keeps
+# its prior-session answer for these even mid-conversation.
+_PRIOR_SESSION_RE = re.compile(
+    r"\b(?:last\s+(?:time|session|night)|yesterday|previous\s+session|"
+    r"the\s+other\s+day|before\s+(?:the\s+|you\s+)?restart(?:ed)?|"
+    r"before\s+you\s+(?:went\s+down|crashed|shut\s+down))\b",
+    re.IGNORECASE)
+
+
+def _prior_owner_turns(bc, *current: str) -> list:
+    """This session's earlier owner lines (conversation_history), without
+    the request now being answered (``current``: its argument and the
+    owner's words, which _call_llm has already appended) and without recap /
+    resume requests. A restart empties conversation_history, so any line
+    here means the conversation is still going. Never raises ([])."""
+    try:
+        hist = getattr(bc, "conversation_history", None)
+        msgs = [m for m in (list(hist) if isinstance(hist, list) else [])
+                if isinstance(m, dict) and m.get("role") == "user"
+                and isinstance(m.get("content"), str)]
+        cur = {" ".join(str(c or "").lower().split()) for c in current}
+        out = []
+        for m in msgs:
+            said = " ".join(m["content"].split())
+            low = said.lower()
+            if not said or low in cur:
+                continue
+            if _conversation_summary_requested(said) or _RESUME_ASK_RE.search(
+                    low):
+                continue
+            if len(said.split()) < 2:
+                continue
+            out.append(said)
+        return out
+    except Exception:
+        return []
+
+
+_RESUME_ASK_RE = re.compile(
+    r"\b(?:where\s+(?:did\s+we|were\s+we)|left\s+off|pick\s+(?:it\s+)?up|"
+    r"resume\s+(?:our|the)\s+conversation)\b")
+
+
+def _act_session_resume(arg: str = "") -> str:
     """Verbal trigger: 'Where did we leave off?' / 'Pick up where we left off'.
     Always returns a JARVIS-voice reply — falls back to a candid 'no
-    recollection' note when the previous session is stale or missing."""
-    text, _details = _bc()._build_session_resume(force=True)
+    recollection' note when the previous session is stale or missing.
+
+    MID-SESSION (2026-12-11, live daily test): "what were we just talking
+    about", seconds after talking about his projects, ran this and got
+    "Welcome back, sir. I'm afraid I have no clear recollection of where we
+    left off" - the greeting for a NEW session, about the conversation he
+    was in the middle of. While this session has earlier owner turns (and
+    he names no earlier session: "last time", "yesterday", "before the
+    restart"), the answer comes from THIS conversation, the most recent
+    topic first. Never "Welcome back" mid-session."""
+    bc = _bc()
+    try:
+        from core.owner_turn import current_owner_utterance
+        said = current_owner_utterance(bc)
+    except Exception:
+        said = ""
+    if (not _PRIOR_SESSION_RE.search(f"{arg or ''} {said}")
+            and _prior_owner_turns(bc, arg, said)):
+        print("  [session-resume] mid-session: answering from this "
+              "conversation", flush=True)
+        return _summarise_current_conversation(
+            bc, tuple(t for t in (arg, said) if t), recent=True)
+    text, _details = bc._build_session_resume(force=True)
     if not text:
         return ("I'm afraid I have no clear recollection of where we left "
                 "off, sir.")
@@ -6559,8 +6719,11 @@ _CONVO_SUMMARY_RE = re.compile(
     r"\b(?:summari[sz]e|summary|recap|sum\s+up|go\s+over|run\s+(?:me\s+)?through)\b"
     r".{0,40}?\b(?:talk(?:ed|ing)?|discuss(?:ed|ing)?|conversation|chat(?:ted)?|"
     r"said|covered)\b"
-    r"|\bwhat\s+(?:have|did)\s+we\s+(?:been\s+)?"
-    r"(?:talk(?:ed|ing)?\s+about|discuss(?:ed|ing)?|cover(?:ed)?)\b",
+    r"|\bwhat\s+(?:have|did)\s+we\s+(?:just\s+)?(?:been\s+)?"
+    r"(?:talk(?:ed|ing)?\s+about|discuss(?:ed|ing)?|cover(?:ed)?)\b"
+    # 2026-12-11 (live): "what were we just talking about" mid-session.
+    r"|\bwhat\s+(?:were|was)\s+(?:we|i)\s+(?:just\s+)?(?:talk(?:ing)?\s+"
+    r"about|discuss(?:ing)?|on\s+about|saying)\b",
     re.IGNORECASE)
 
 # A window BEFORE this session — those questions stay on the summary index.
@@ -6581,7 +6744,8 @@ def _conversation_summary_requested(*texts: str) -> bool:
             and not _PAST_WINDOW_RE.search(joined))
 
 
-def _summarise_current_conversation(bc, texts: tuple) -> str:
+def _summarise_current_conversation(bc, texts: tuple,
+                                    recent: bool = False) -> str:
     """Summarise this session's conversation_history in JARVIS voice.
 
     The request that produced this action is dropped from the transcript first
@@ -6598,12 +6762,19 @@ def _summarise_current_conversation(bc, texts: tuple) -> str:
             if isinstance(m, dict) and m.get("role") in ("user", "assistant")
             and isinstance(m.get("content"), str) and m["content"].strip()]
     if msgs and msgs[-1]["role"] == "assistant" \
-            and "session_memory_recall" in msgs[-1]["content"]:
+            and re.search(r"session_(?:memory_recall|resume)",
+                          msgs[-1]["content"]):
         msgs.pop()
     if msgs and msgs[-1]["role"] == "user" and (
             msgs[-1]["content"].strip() in texts
-            or _conversation_summary_requested(msgs[-1]["content"])):
+            or _conversation_summary_requested(msgs[-1]["content"])
+            or _RESUME_ASK_RE.search(msgs[-1]["content"].lower())):
         msgs.pop()
+    if recent or any(re.search(r"\bjust\b", t or "", re.IGNORECASE)
+                     for t in texts):
+        # "What were we JUST talking about": the last few exchanges.
+        recent = True
+        msgs = msgs[-8:]
 
     earlier: list = []
     if any(re.search(r"\b(?:today|this\s+(?:morning|afternoon)|earlier)\b",
@@ -6639,6 +6810,16 @@ def _summarise_current_conversation(bc, texts: tuple) -> str:
         "provided; never invent a topic. If there is very little, say so in one "
         "sentence. No preamble, no bullet points, no closing question."
     )
+    if recent:
+        system = (
+            "You are J.A.R.V.I.S. telling the user (sir) what you and he were "
+            "just talking about, mid-conversation. One or two sentences in "
+            "JARVIS voice — composed, British, dry. Name the most recent "
+            "topic first. Use ONLY what is in the transcript provided; never "
+            "invent a topic. Never greet him or say 'welcome back': the "
+            "conversation is still going. No preamble, no bullet points, no "
+            "closing question."
+        )
     try:
         reply = (bc._llm_quick(system=system, user=context, max_tokens=220,
                                  caller="conversation_summary")
@@ -6816,6 +6997,11 @@ def _recall_window(question: str, now: float):
     return now - 900.0, now, "in the last 15 minutes"
 
 
+# How far before a recall window the newest recorded screen row may be and
+# still say what was on screen then (the watcher records only on change).
+_RECALL_NEAREST_S = 30 * 60.0
+
+
 def _act_recall_screen(question: str) -> str:
     """What WAS on the screen, from JARVIS's text record (core.
     screen_timeline - looks, clicks, scene freezes and, when screen memory
@@ -6875,6 +7061,24 @@ def _act_recall_screen(question: str) -> str:
                     or r.get("source") in ("scene", "click")]
             rows = vids or rows
         rows = rows[:12]
+    if not rows and not words:
+        # 2026-12-11 (live): "what did you see on my screen a minute ago" said
+        # "no record" with the watcher running - it records a row only when
+        # the screen CHANGES, so a screen left alone has no row inside the
+        # few minutes around "a minute ago". What was on screen then is the
+        # newest row at or before that window's end: the latest per monitor
+        # within _RECALL_NEAREST_S.
+        older = tl.query(since=since - _RECALL_NEAREST_S, until=until,
+                         monitor=mon, limit=40)
+        seen_mon: set = set()
+        for r in older:            # newest first
+            key = r.get("monitor") or ""
+            if key not in seen_mon:
+                seen_mon.add(key)
+                rows.append(r)
+        if rows:
+            print(f"  [recall] nothing new {when}; the screen as last "
+                  f"recorded before it", flush=True)
     if not rows:
         print(f"  [recall] no record {when}", flush=True)
         return (f"I have no record of that, sir \u2014 nothing on screen "
@@ -8598,6 +8802,7 @@ __all__ = [
     "_act_volume_mute",
     "_act_volume_unmute",
     "_act_set_volume",
+    "_act_restore_volume",
     # Phase 4B — streaming
     "_act_netflix",
     "_act_prime_video",

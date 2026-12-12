@@ -1011,6 +1011,12 @@ _GENERIC_HEADER_WORDS = frozenset({
     # Heads RELEASE TIMING, routed by its predicate: "release the cursor"
     # (AIR CONTROL) and "timing" alone must not load it.
     "release", "timing",
+    # Heads only WINDOW MANAGEMENT, whose keywords ("window", "move",
+    # "snap" ...) route it. Live 2026-12-11 "and what's float", a follow-up
+    # to a project-management answer, loaded WINDOW MANAGEMENT on
+    # "management" from the history and the reply drifted to the
+    # programming meaning.
+    "management",
 })
 
 # Sections always kept even with no keyword hit. Deliberately MINIMAL: only
@@ -2150,6 +2156,35 @@ def _word_match(a: set, b: set) -> bool:
     return False
 
 
+def _stem(w: str) -> str:
+    """A crude English stem for fact recall: "works" / "worked" / "working"
+    -> "work", "trucks" -> "truck", "studies" -> "study". Never shorter than
+    three letters; "ss" / "us" / "is" endings keep their s."""
+    if len(w) > 5 and w.endswith("ies"):
+        return w[:-3] + "y"
+    for suf in ("ing", "ed", "es", "s"):
+        if not w.endswith(suf) or len(w) - len(suf) < 3:
+            continue
+        if suf == "s" and w.endswith(("ss", "us", "is")):
+            return w
+        if suf == "es" and not w.endswith(("ches", "shes", "xes", "sses",
+                                           "zes")):
+            continue
+        return w[:-len(suf)]
+    return w
+
+
+def _stem_match(a: set, b: set) -> bool:
+    """_word_match, plus a shared stem for short words too: "work" ~
+    "works" / "working", "job" ~ "jobs" (2026-12-11: "what do I do for work"
+    missed the stored "... works as ..." fact - _word_match only stems words
+    of five letters or more)."""
+    if _word_match(a, b):
+        return True
+    sa = {_stem(x) for x in a}
+    return bool(sa & {_stem(y) for y in b})
+
+
 def select_skill_examples(user_text: str, parts: List[Tuple[str, str]],
                           history=None, also=None) -> List[str]:
     """The skill-example texts (from split_skill_examples) this turn
@@ -2193,7 +2228,7 @@ def relevant_lines(user_text: str, lines, max_n: int = 5) -> List[str]:
         # Match on the hint itself, not its "- date (location): " stamp
         # ("desk" would otherwise pull in every topic learned at the desk).
         hits = [ln for ln in (lines or ())
-                if _word_match(own, _content_words(
+                if _stem_match(own, _content_words(
                     _HINT_STAMP_RE.sub("", str(ln), count=1)))]
         return hits[-max_n:]
     except Exception:
@@ -2247,7 +2282,22 @@ _OWNER_MEMORY_RE = re.compile(
     r"|tell me (?:about myself|(?:everything |all |what )(?:else )?you "
     r"(?:know|remember) about me)"
     r"|how (?:well|much) do you know (?:me|about me)"
-    r"|do you (?:know|remember) anything about me)\b")
+    r"|do you (?:know|remember) anything about me"
+    # 2026-12-11 (live): questions about HIMSELF that the stored facts
+    # answer - only 6 matched facts shipped, and the job / truck facts
+    # were not among them.
+    r"|what (?:do|did|have) you (?:know|remember|recall|learn(?:ed|t)?) "
+    r"(?:about|of) my \w+"
+    r"|(?:what|anything) (?:did|have|had) i (?:tell|told|say|said|mention"
+    r"(?:ed)?) (?:to )?you (?:about|of|regarding) (?:me|myself|my \w+)"
+    r"|(?:do|can) you (?:remember|recall) (?:what|anything) i (?:told|said|"
+    r"mentioned)(?: to)?(?: you)? (?:about|of|regarding) (?:me|myself|my \w+)"
+    r"|what do i do for (?:work|a living|my job)"
+    r"|where do i (?:work|go to school|study)"
+    r"|who do i work for"
+    r"|what(?:'s| is) my (?:job|occupation|profession|employer|line of work|"
+    r"major|degree)"
+    r"|what kind of (?:work|job) do i (?:do|have))\b")
 
 
 def is_owner_memory_request(user_text: str) -> bool:

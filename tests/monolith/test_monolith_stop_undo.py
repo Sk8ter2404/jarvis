@@ -73,6 +73,15 @@ class _Base(MonolithGlobalsTestCase):
                           ("volume_down", "volume down"),
                           ("undo_last_move", "moved it back")):
             self.acts[name] = self._stub(name, res)
+        # restore_volume (v3.0.36) is faked too: the real one reads the
+        # audio endpoint. Default: no earlier level on record.
+        from core.actions import NO_EARLIER_VOLUME
+        self.restore_result = NO_EARLIER_VOLUME
+
+        def _restore(arg=""):
+            self.calls["restore_volume"].append(arg)
+            return self.restore_result
+        self.acts["restore_volume"] = _restore
         self._p(bc, "ACTIONS", self.acts)
         self.playing = None
         self._p(bc, "_media_playing_now",
@@ -197,6 +206,36 @@ class UndoLastChangeTests(_Base):
         self.assertTrue(handled)
         self.assertEqual(self.calls["volume_up"], [""])
         self.assertEqual(self.spoken[-1], "It's already back, sir.")
+
+    def test_live_too_loud_put_it_back_restores_the_earlier_level(self):
+        # v3.0.36 (live 2026-12-11): two nudges up (12 -> 14 -> 16), then
+        # "ok thats too loud put it back to where it was" undid ONE nudge.
+        self._seed("volume_up", 40, turn=8,
+                   result="volume up to 14 percent, sir")
+        self._seed("volume_up", 20, turn=9,
+                   result="volume up to 16 percent, sir")
+        self.restore_result = "volume back to 12 percent, sir"
+        handled, log = self._turn(
+            "ok thats too loud put it back to where it was")
+        self.assertTrue(handled)
+        self.assertEqual(self.calls["restore_volume"], [""])
+        self.assertEqual(self.calls["volume_down"], [])
+        self.assertEqual(self.calls["undo_last_move"], [])
+        self.assertEqual(self.spoken,
+                         ["Put it back, sir. The volume's at 12 percent."])
+        self.assertIn("[route] undo last change -> restore_volume", log)
+        self.assertEqual(self.history[-1]["action"], "restore_volume")
+        self.assertTrue(self.history[-1].get("undo"))
+        handled, _log = self._turn("put it back")
+        self.assertEqual(self.spoken[-1], "It's already back, sir.")
+        self.assertEqual(self.calls["restore_volume"], [""])
+
+    def test_no_earlier_level_and_no_inverse_says_so(self):
+        self._seed("set_volume", 10, result="volume set to 60 percent, sir")
+        handled, _log = self._turn("put it back")
+        self.assertTrue(handled)
+        self.assertEqual(self.calls["restore_volume"], [""])
+        self.assertIn("couldn't put the volume back", self.spoken[-1])
 
     def test_bare_stop_pause_then_put_it_back_resumes(self):
         self.playing = True

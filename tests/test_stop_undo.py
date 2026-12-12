@@ -80,19 +80,19 @@ class PlanUndoTests(unittest.TestCase):
     def test_live_volume_down_then_put_it_back(self):
         hist = [_e("volume_down", self.NOW - 18, 7, "volume down")]
         self.assertEqual(su.plan_undo("actually put it back", hist, self.NOW),
-                         ("inverse", [("volume_up", "")]))
+                         ("volume", [("volume_up", "")]))
 
     def test_three_steps_in_one_turn_give_three(self):
         hist = [_e("volume_down", self.NOW - 20, 7, "volume down")
                 for _ in range(3)]
         self.assertEqual(su.plan_undo("put it back", hist, self.NOW),
-                         ("inverse", [("volume_up", "")] * 3))
+                         ("volume", [("volume_up", "")] * 3))
 
     def test_only_the_newest_turn(self):
         hist = [_e("volume_up", self.NOW - 60, 5, "volume up"),
                 _e("volume_down", self.NOW - 20, 7, "volume down")]
         self.assertEqual(su.plan_undo("put it back", hist, self.NOW),
-                         ("inverse", [("volume_up", "")]))
+                         ("volume", [("volume_up", "")]))
 
     def test_pause_resume_and_mute(self):
         self.assertEqual(
@@ -110,7 +110,7 @@ class PlanUndoTests(unittest.TestCase):
         hist = [_e("volume_down", self.NOW - 20, 7, "volume down"),
                 _e("audio_check", self.NOW - 19, 7, "volume 40%")]
         self.assertEqual(su.plan_undo("put it back", hist, self.NOW),
-                         ("inverse", [("volume_up", "")]))
+                         ("volume", [("volume_up", "")]))
 
     def test_a_mixed_turn_goes_to_the_brain(self):
         hist = [_e("launch_app", self.NOW - 20, 7, "opened"),

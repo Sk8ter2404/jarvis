@@ -90,6 +90,15 @@ the action fits, else a short reason. Seven rules only:
      ANCHOR_ENFORCE). Live 14:02:40 "the other one i mean", a follow-up to
      the reply just given, was recalled literally: the 7-day fallback read
      out an unrelated session. The follow-up round answers from history.
+ 11. On a question about the owner himself (core.prompt_router.
+     is_owner_memory_request: "what do you know about me", "what do I do
+     for work", "what did I tell you about my truck"), a lookup that is not
+     his stored facts: the dossier (and its aliases), a web search, the
+     session resume, and a session recall that names no time (2026-12-11,
+     ACTION_FIT_OWNER_MEMORY_ENFORCE). Live: "what do you know about me"
+     ran the dossier on his first name, which went to a web encyclopedia
+     and came back as a town's blurb read as his bio. Every stored fact is
+     already in the prompt for such a turn: the answer is no action at all.
 
 ``check_rule`` returns (rule number, reason) - (0, None) when the action
 fits - so the monolith can enforce rules 6 and 7 while the rest stay in
@@ -130,6 +139,7 @@ RULE_ACK_REPEAT = 7
 RULE_CAMERA_ASK = 8
 RULE_ROBOT_MOTION = 9
 RULE_RECALL_NO_ANCHOR = 10
+RULE_OWNER_MEMORY = 11
 
 # ── Rule 1 / 3: what counts as a list / status (read-only) action ──────────
 # A name pattern, plus a few read-only names the pattern misses. Every name
@@ -512,6 +522,31 @@ _RECALL_ASK_RE = re.compile(
     re.I)
 RECALL_ACTIONS = frozenset({"session_memory_recall"})
 
+# ── Rule 11: an outside lookup for a question about the owner ──────────────
+OWNER_MEMORY_BLOCKED = frozenset({
+    "dossier", "pull_up_file", "pull_up_dossier", "file_on", "dossier_on",
+    "what_do_you_have_on", "whats_on_file", "web_search", "search",
+    "session_resume",
+})
+
+
+def owner_memory_misfit(user_text, name) -> bool:
+    """True when ``name`` is an outside lookup (OWNER_MEMORY_BLOCKED, or a
+    session recall with no time named) on a turn that asks what JARVIS
+    knows about the owner himself (rule 11). Never raises."""
+    try:
+        nm = str(name or "").strip().lower()
+        if nm not in OWNER_MEMORY_BLOCKED and nm not in RECALL_ACTIONS:
+            return False
+        from core.prompt_router import is_owner_memory_request
+        if not is_owner_memory_request(user_text):
+            return False
+        if nm in RECALL_ACTIONS and _RECALL_TIME_RE.search(_norm(user_text)):
+            return False
+        return True
+    except Exception:
+        return False
+
 
 def has_recall_anchor(*texts) -> bool:
     """True when any of ``texts`` names a time or asks for a recall / recap
@@ -844,7 +879,8 @@ def check_rule(user_text, name, arg="",
                offer_text: str = "",
                camera_ask: bool = False,
                robot_motion: bool = True,
-               recall_anchor: bool = False) -> tuple:
+               recall_anchor: bool = False,
+               owner_memory: bool = False) -> tuple:
     """(rule number, reason) when ``name(arg)`` misfits the owner's words,
     (0, None) when it fits - see the module docstring for the rules and
     check for ``prior_actions`` / ``reply_actions``.
@@ -860,7 +896,8 @@ def check_rule(user_text, name, arg="",
     ``robot_speaker`` on, an offer that makes the robot the speaker ("Shall
     I have the robot say it?") lets rule 6 fit. ``camera_ask``: rule 8 is on;
     False = no rule 8. ``robot_motion``: rule 9 is on; False = no rule 9.
-    ``recall_anchor``: rule 10 is on; False = no rule 10. Never raises."""
+    ``recall_anchor``: rule 10 is on; False = no rule 10. ``owner_memory``:
+    rule 11 is on; False = no rule 11. Never raises."""
     try:
         text = _norm(user_text)
         nm = str(name or "").strip().lower()
@@ -878,6 +915,13 @@ def check_rule(user_text, name, arg="",
             return RULE_ROBOT_MOTION, (
                 f"not run: {nm} moves or resets the desk robot, and sir "
                 f"named no robot - ask which device he means")
+        # Rule 11: an outside lookup for a question about the owner.
+        if owner_memory and owner_memory_misfit(text, nm):
+            return RULE_OWNER_MEMORY, (
+                f"not run: {nm} looks outside your stored facts, and sir "
+                f"asked what you know about him - every stored fact about "
+                f"him is already in your instructions; answer from those "
+                f"with no action, and say plainly if they do not cover it")
         # Rule 10: a session recall with no time and no recall ask.
         if (recall_anchor and nm in RECALL_ACTIONS
                 and not has_recall_anchor(text, arg)):

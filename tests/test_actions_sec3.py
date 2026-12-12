@@ -3657,7 +3657,10 @@ class ShutdownJarvisTests(unittest.TestCase):
         # SystemExit is raised by the helper double; the failsafe Timer the
         # closure arms first is stubbed so no real 25s thread outlives us.
         self._target_bc._hard_exit.side_effect = SystemExit
+        # The native release (voice_clone.unload -> NVML) is faked: on a
+        # CUDA machine the real one reached libnvidia-ml (probe-guard).
         with mock.patch.object(A.time, "sleep"), \
+                mock.patch.object(A, "_release_native_resources"), \
                 mock.patch("threading.Timer"), \
                 mock.patch("threading.Thread", side_effect=inner_thread), \
                 mock.patch("builtins.print",
