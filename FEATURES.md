@@ -120,9 +120,9 @@ A system-tray applet (`tray.py`) shows live status and a grouped right-click men
 
 ### Category 4: Music & media
 
-- **Apple Music playback** — the classic iTunes library is gone; `play_music` streams via the Apple Music web player or app (a `library:` prefix now gets an honest "the local library is gone" instead of forcing iTunes).
-  - "play Earth Song", "what's playing"
-  - Actions: `play_music`, `now_playing`, `music_status`, `open_apple_music`
+- **Music playback** — "play <song / artist / mood>" plays on the default music service, setting `MUSIC_DEFAULT_SERVICE` (Settings > Hearing > Music > "Default music service"): `youtube_music` (the code default) plays in the background (a window JARVIS never focuses, maximizes or puts in full screen, minimized once the media session confirms it plays; "on Apple Music" also plays there and says Apple Music isn't hooked up yet); `apple_music` uses the Apple Music web player, which comes to the front and is driven by clicks. A service he names wins ("on YouTube Music"), a mood plays a mix, his playlists and library get an honest line until the Apple Music app is hooked up, and Spotify always gets "you don't use Spotify".
+  - "play Earth Song", "play some lofi", "play Earth Song on YouTube Music", "what's playing"
+  - Actions: `play_music`, `play_mood`, `now_playing`, `music_status`, `open_apple_music`
 - **Pause / resume / skip** — drive the Windows media session of the music player (the Apple Music web player first, then the app): pause only pauses, resume only resumes, and "next song" never skips a video playing in the same browser.
   - "pause", "resume the music", "skip this song", "previous track"
   - Actions: `pause_music`, `resume_music`, `next_song`, `previous_song`
@@ -133,7 +133,7 @@ A system-tray applet (`tray.py`) shows live status and a grouped right-click men
   - "keep Apple Music running", "stop keeping Apple Music open"
   - Actions: `keep_music_open`, `stop_keeping_music_open`
 - **Streaming services** — opens the service, clicks the first result and presses play in one action.
-  - "play Stranger Things on Netflix", "put on The Bear on Hulu", "play Bohemian Rhapsody on Spotify", "play Succession on Max"
+  - "play Stranger Things on Netflix", "put on The Bear on Hulu", "play Succession on Max" (music services: see Music playback above)
   - Actions: `netflix`, `prime_video`, `disney_plus`, `hulu`, `max`, `spotify`, `apple_music`, `youtube_play`, `youtube_search_direct` (yt-dlp, no clicking), `play_streaming`
 - **Media keys** — raw toggles sent to whatever app holds media focus; only for an explicit "press the play/pause key".
   - Actions: `media_next`, `media_prev`, `media_playpause`

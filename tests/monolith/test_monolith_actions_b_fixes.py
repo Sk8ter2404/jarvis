@@ -249,8 +249,9 @@ class ShufflePlaylistEndToEndTests(MonolithGlobalsTestCase):
         from tests._skill_harness import load_skill_isolated
         bc = self.bc
         mod, _acts = load_skill_isolated("itunes_library")
-        with mock.patch.object(mod.itunes_bridge, "get_client",
-                               return_value=(None, "iTunes is gone")), \
+        with mock.patch("core.config.MUSIC_DEFAULT_SERVICE", "youtube_music"), \
+                mock.patch.object(mod.itunes_bridge, "get_client",
+                                  return_value=(None, "iTunes is gone")), \
                 mock.patch.dict(sys.modules, {"__main__": bc}), \
                 mock.patch.object(bc, "_apple_music_play_playlist",
                                   return_value="playing 'road trip'") as flow, \

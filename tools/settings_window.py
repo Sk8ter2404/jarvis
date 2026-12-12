@@ -1015,6 +1015,19 @@ SCHEMA: dict[str, dict] = {
                 "skip and whether it would have missed you; off = no change, "
                 "no line. Applies on the next start.",
     },
+    # The default music service (core/config.py, 2026-12-12).
+    "MUSIC_DEFAULT_SERVICE": {
+        "tab": "hearing", "label": "Default music service", "type": "enum",
+        "choices": ["youtube_music", "apple_music"],
+        "default": "youtube_music",
+        "help": "Where a plain 'play <song>' plays. youtube_music = in the "
+                "background: never focused, never full screen, minimized "
+                "once it plays. apple_music = the Apple Music web player, "
+                "which comes to the front and is driven by mouse clicks "
+                "until the Apple Music app is hooked up. 'on YouTube Music' "
+                "/ 'on Apple Music' still picks that one. Applies on the "
+                "next start.",
+    },
     # Listening over videos (core/listen_media.py, 2026-10-05).
     "WAKE_REANCHOR_MODE": {
         "tab": "hearing", "label": "Find 'Jarvis' later in a recording",
@@ -2526,7 +2539,7 @@ TAB_SECTIONS: dict[str, list[tuple[str, list[str]]]] = {
                                 "PARAKEET_DEVICE", "SMART_TURN_DEVICE",
                                 "VOICE_ID_DEVICE", "LISTEN_GPU",
                                 "LISTEN_GPU_RESERVE_MB"]),
-        ("Music", ["MUSIC_GATE_MODE"]),
+        ("Music", ["MUSIC_GATE_MODE", "MUSIC_DEFAULT_SERVICE"]),
         ("Listening over videos", ["WAKE_REANCHOR_MODE", "WAKE_PREGATE_MODE",
                                    "WAKE_PREGATE_THRESHOLD", "MIC_BUS_MODE",
                                    "MEDIA_AEC_MODE", "WAKE_LOOPBACK_VETO",

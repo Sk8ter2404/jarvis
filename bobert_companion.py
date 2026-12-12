@@ -34129,7 +34129,8 @@ def _find_edge() -> str | None:
     return _find_browser_exe("msedge.exe", _EDGE_PATHS)
 
 
-def _close_browser_windows_matching(terms, only_hwnd=None) -> int:
+def _close_browser_windows_matching(terms, only_hwnd=None,
+                                    title_must_match=False) -> int:
     """Close the dedicated media browser window JARVIS opened so a repeat media
     request reuses ONE window instead of piling up tabs. Returns count closed.
 
@@ -34139,7 +34140,11 @@ def _close_browser_windows_matching(terms, only_hwnd=None) -> int:
     user's own main browser window whose ACTIVE-TAB title happens to contain a
     `terms` fragment (a Spotify "Web Player" tab, an article titled "…Apple
     Music…", etc.). LEGACY mode (only_hwnd is None): the old title-substring
-    match, kept for callers with no recorded handle (e.g. the first-ever open)."""
+    match, kept for callers with no recorded handle (e.g. the first-ever open).
+
+    ``title_must_match`` (SAFE mode only, 2026-12-12): the recorded window is
+    closed only while its title is STILL a browser title holding one of
+    ``terms`` - a window he took over for his own tabs keeps living."""
     if only_hwnd is None and not terms:
         return 0
     try:
@@ -34152,6 +34157,14 @@ def _close_browser_windows_matching(terms, only_hwnd=None) -> int:
         if only_hwnd is not None:
             if getattr(w, "_hWnd", None) != only_hwnd:
                 continue
+            if title_must_match:
+                t = _strip_bidi_and_nbsp((getattr(w, "title", "") or "")).lower()
+                if not (t and terms
+                        and any(m in t for m in _MUSIC_BROWSER_MARKERS)
+                        and any(term in t for term in terms)):
+                    print(f"  [music] left window {only_hwnd} open: its title "
+                          f"is no longer JARVIS's player", flush=True)
+                    continue
             try:
                 w.close()
                 closed += 1
@@ -36349,8 +36362,10 @@ def _streaming_music_resolved(cfg: dict, service_key: str,
 # hands-off fence (core.hands_off). The result is a verbatim line; a failure
 # is TERMINAL.
 MUSIC_MINIMIZE_AFTER_CONFIRM = True
-# The media-key / browser services whose recorded windows are JARVIS's music.
-_MUSIC_SERVICE_KEYS = ("youtube_music", "youtube", "apple_music", "spotify")
+# The music services whose recorded windows are JARVIS's music players.
+# Never "youtube": a video JARVIS opened is one he may still be watching
+# (2026-12-12 verifier), so a later song never closes it.
+_MUSIC_SERVICE_KEYS = ("youtube_music", "apple_music", "spotify")
 _SW_SHOWMINNOACTIVE = 7
 
 
@@ -36365,11 +36380,15 @@ def _minimize_no_activate(hwnd) -> bool:
         return False
 
 
-def _stop_jarvis_music_players() -> int:
+def _stop_jarvis_music_players(keys=None) -> int:
     """Pause JARVIS's previous player through the media session, then close
     the music windows JARVIS himself opened (recorded handles only, WM_CLOSE
     via pygetwindow's close - never focus, never Ctrl+W). Paused first, so a
     page has nothing unsaved to ask "Leave site?" about (LIVE 115/122).
+    ``keys``: which services' windows (default _MUSIC_SERVICE_KEYS - music
+    services only, never the YouTube video window). A window is closed only
+    while its title is still that service's (2026-12-12): one he reused for
+    his own tabs survives, and its record is dropped either way.
     Returns how many windows were asked to close. Never raises."""
     try:
         from core.media_now_playing import pause_jarvis_media
@@ -36377,12 +36396,16 @@ def _stop_jarvis_music_players() -> int:
     except Exception:
         pass
     n = 0
-    for key in _MUSIC_SERVICE_KEYS:
+    for key in (keys if keys is not None else _MUSIC_SERVICE_KEYS):
+        if key not in _MUSIC_SERVICE_KEYS:
+            continue
         hw = _JARVIS_MEDIA_WINDOW_HWND.get(key)
         if hw is None:
             continue
+        terms = (_STREAMING_SERVICES.get(key) or {}).get("tab_match") or ()
         try:
-            n += _close_browser_windows_matching(None, only_hwnd=hw)
+            n += _close_browser_windows_matching(
+                terms, only_hwnd=hw, title_must_match=True)
         except Exception:
             pass
         _JARVIS_MEDIA_WINDOW_HWND.pop(key, None)
@@ -36507,7 +36530,10 @@ def _streaming_auto_play(service_key: str, query: str) -> str:
                 # Same on-screen-maximize as the query path: the homepage window
                 # JARVIS just opened must not land with its title bar off the
                 # top of a negative-origin monitor. Only the recorded handle.
-                _ensure_window_visible_maximized(_hp_hwnd)
+                # Never a music service's (2026-12-12): music never takes a
+                # monitor over.
+                if service_key not in _MUSIC_SERVICE_KEYS and not cfg.get("music"):
+                    _ensure_window_visible_maximized(_hp_hwnd)
                 _opened_ledger.note_opened(
                     "play_streaming", cfg["home"], hwnd=_hp_hwnd,
                     kind="window", monitor=_monitor_name_for_window(_hp_win),
@@ -36544,6 +36570,17 @@ def _streaming_auto_play(service_key: str, query: str) -> str:
     if quiet_music_service and cfg.get("resolve_youtube"):
         # Music Phase A: no vision, no clicks, no keys, no focus.
         return _music_quiet_play(cfg, service_key, q, yt_resolved)
+    if service_key in ("apple_music", "spotify"):
+        # MUSIC_DEFAULT_SERVICE 'apple_music' (2026-12-12): never two
+        # players at once - JARVIS's own quiet YouTube Music player is
+        # paused (media session) and its window closed first.
+        try:
+            _stopped = _stop_jarvis_music_players(keys=("youtube_music",))
+            if _stopped:
+                print(f"  [music] closed JARVIS's YouTube Music player before "
+                      f"{service_label}", flush=True)
+        except Exception:
+            pass
     if resolved:
         url = resolved["url"]
         q = (f"{resolved['name']} by {resolved['artist']}"
@@ -47603,14 +47640,14 @@ _MISSION_NARRATION_CUES = {
     "previous_song":    "Going back a track",
     "now_playing":      "Checking what's playing",
     "open_apple_music": "Opening Apple Music",
-    "music_status":     "Checking Apple Music",
-    "apple_music":      "Queueing {arg} on Apple Music",
+    "music_status":     "Checking the music",
+    "apple_music":      "Playing {arg}",
     "netflix":          "Pulling up {arg} on Netflix",
     "prime_video":      "Pulling up {arg} on Prime Video",
     "disney_plus":      "Pulling up {arg} on Disney Plus",
     "hulu":             "Pulling up {arg} on Hulu",
     "max":              "Pulling up {arg} on Max",
-    "spotify":          "Playing {arg} on Spotify",
+    "spotify":          "Looking into {arg}",
     "youtube_play":     "Playing {arg} on YouTube",
     "youtube_music":    "Playing {arg} on YouTube Music",
     "youtube_search_direct": "Opening {arg} on YouTube",

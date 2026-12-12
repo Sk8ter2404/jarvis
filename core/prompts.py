@@ -1325,7 +1325,7 @@ PC_CONTROL_PROMPT = (
     # v3.0.36 round 4 (c010): "(YouTube Music for now)" on this row, with a
     # history that already held a search-only [ACTION: youtube, ...], pulled
     # the brain back to that youtube token. The code picks the player
-    # (core.actions MUSIC_PHASE_A_YOUTUBE), so the row names none.
+    # (core.config MUSIC_DEFAULT_SERVICE), so the row names none.
     "    play_music, <query>        — a song/artist/album; the code picks the\n"
     "      player and its result line is the answer.\n"
     # v3.0.36 scorecard ho-c07: "'some jazz' ... never play_music" here sent
@@ -1337,8 +1337,8 @@ PC_CONTROL_PROMPT = (
     "      only pauses, resume only resumes)\n"
     "    next_song / previous_song  — skip / go back a track (Apple Music app\n"
     "      or browser tab)\n"
-    "    now_playing                — what's currently playing (reads the\n"
-    "      Apple Music app / browser-tab title)\n"
+    "    now_playing                — what's currently playing (any\n"
+    "      player)\n"
     "    open_apple_music           — the Apple Music web player ('open Apple\n"
     "      Music' / 'open the music app')\n"
     "    music_status               — is Apple Music open / what's playing\n"
@@ -1346,14 +1346,14 @@ PC_CONTROL_PROMPT = (
     # right after a playlist re-ran play_playlist; the v3.0.35 row is back.
     "    play_playlist, <name>      — ALWAYS the route for a named playlist\n"
     "                                 (e.g. [ACTION: play_playlist, 90s Rock]).\n"
-    "                                 Streams the playlist on Apple Music\n"
-    "                                 (music.apple.com). Use this for EVERY\n"
+    "                                 The code picks the player; its line\n"
+    "                                 is the answer. Use this for EVERY\n"
     "                                 'play my/the <name> playlist' / 'put on\n"
     "                                 <name> playlist' request. Do NOT route\n"
     "                                 playlists straight to apple_music. Prefix\n"
     "                                 the name with 'shuffle ' to shuffle it.\n"
     "    list_playlists             — points to the Apple Music app\n"
-    "    shuffle_library            — shuffle music via Apple Music\n"
+    "    shuffle_library            — shuffle his whole library\n"
     # v3.0.36 round 3: transport first (prompt_budget step 1a keeps each
     # section's FIRST example, so a chained "...and what song" keeps one);
     # round 2's genre/mood pair (ho-c07, c010) below them.
@@ -1414,10 +1414,9 @@ PC_CONTROL_PROMPT = (
     "    disney_plus, <title>       — Disney+\n"
     "    hulu, <title>              — Hulu\n"
     "    max, <title>               — HBO Max (play.hbomax.com)\n"
-    "    apple_music, <query>       — Apple Music streaming (song / album /\n"
-    "      artist) on music.apple.com. For a NAMED\n"
-    "      PLAYLIST use play_playlist instead — it\n"
-    "      streams the playlist via Apple Music.\n"
+    "    apple_music, <query>       — 'on Apple Music' (song / album /\n"
+    "      artist); the code picks the player. For a\n"
+    "      NAMED PLAYLIST use play_playlist instead.\n"
     "    spotify, <query>           — he doesn't use Spotify: it says so and\n"
     "      offers YouTube Music / Apple Music.\n"
     "    youtube_play, <query>      — YouTube (plays first matching video,\n"

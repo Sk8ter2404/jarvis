@@ -377,10 +377,16 @@ class TransportReplyTests(_BaseActTest):
 
 # ─── actions: the music requests ────────────────────────────────────────────
 class MusicRequestTests(_BaseActTest):
+    """MUSIC_DEFAULT_SERVICE 'youtube_music' (pinned: the 'apple_music'
+    side is tests/test_music_default_service.py)."""
+
     def setUp(self):
         super().setUp()
         p = mock.patch.object(A, "_turn_said", return_value="")
         self.said = p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch("core.config.MUSIC_DEFAULT_SERVICE", "youtube_music")
+        p.start()
         self.addCleanup(p.stop)
         self.bc._streaming_auto_play.return_value = (
             "playing Lofi Girl Mix on YouTube Music, sir")

@@ -1748,6 +1748,39 @@ VOICE_ID_DEVICE            = "cpu"
 # would mean more deaf gaps (core/music_gate.py).
 MUSIC_GATE_MODE            = "shadow"
 
+# ─── Default music service (2026-12-12) ─────────────────────────────────
+# Which player a plain "play <song>" uses (core.actions._music_default_service;
+# a request that names a service - "on YouTube Music", "on Apple Music" -
+# goes there whatever this says, and Spotify always gets the honest "you
+# don't use Spotify" line). Values:
+#   'youtube_music' (code default) the quiet background player: a window
+#       that is never focused, maximized or full screen, confirmed by the
+#       media session, then minimized. "on Apple Music" also plays here and
+#       says so, because the Apple Music web player is signed out and only
+#       drivable by mouse clicks until the Apple Music app path lands;
+#   'apple_music' the Apple Music web player (music.apple.com) - it comes to
+#       the front, may go full screen and is driven by clicks.
+# An unknown value falls back to 'youtube_music' with one boot line. Settings
+# > Hearing > Music > "Default music service"; applies on the next start.
+# Replaces the code-only MUSIC_PHASE_A_YOUTUBE flag (True = 'youtube_music').
+MUSIC_DEFAULT_SERVICE      = "youtube_music"
+_MUSIC_SERVICE_CHOICES = ("youtube_music", "apple_music")
+
+
+def normalize_music_service(value) -> "str | None":
+    """A saved / spoken music service -> 'youtube_music' | 'apple_music', or
+    None when it is neither ("YouTube Music", "apple", "youtube-music" are
+    accepted). Never raises."""
+    try:
+        s = "_".join(str(value or "").replace("-", " ").lower().split())
+    except Exception:
+        return None
+    s = {"youtube": "youtube_music", "yt_music": "youtube_music",
+         "ytmusic": "youtube_music", "youtubemusic": "youtube_music",
+         "apple": "apple_music", "applemusic": "apple_music",
+         "itunes": "apple_music"}.get(s, s)
+    return s if s in _MUSIC_SERVICE_CHOICES else None
+
 # ─── Listening over videos (core/listen_media.py, 2026-10-05) ───────────
 # Over a video in wake-word mode his "Jarvis, ..." landed inside a capture
 # full of the video's words and was refused, the mic was closed between
@@ -5300,6 +5333,28 @@ def _apply_user_settings() -> None:
         except Exception:
             continue
     _normalize_cameras_setting()
+    _normalize_music_default_service()
+
+
+def _normalize_music_default_service() -> None:
+    """MUSIC_DEFAULT_SERVICE is one of _MUSIC_SERVICE_CHOICES after
+    the saved settings apply: a spelling variant ("YouTube Music") is
+    canonicalised, anything else falls back to 'youtube_music' (the quiet
+    background player) with one line. Never raises."""
+    global MUSIC_DEFAULT_SERVICE
+    try:
+        raw = MUSIC_DEFAULT_SERVICE
+        canon = normalize_music_service(raw)
+        if canon is None:
+            MUSIC_DEFAULT_SERVICE = "youtube_music"
+            import sys
+            print(f"[config] MUSIC_DEFAULT_SERVICE {raw!r} is not one of "
+                  f"{', '.join(_MUSIC_SERVICE_CHOICES)} - using "
+                  f"'youtube_music'", file=sys.stderr, flush=True)
+        else:
+            MUSIC_DEFAULT_SERVICE = canon
+    except Exception:
+        MUSIC_DEFAULT_SERVICE = "youtube_music"
 
 
 def _normalize_cameras_setting() -> None:
