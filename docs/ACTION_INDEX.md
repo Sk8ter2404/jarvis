@@ -817,8 +817,8 @@ One row per action, sorted by name; aliases share their handler's location.
 | `workshop_status` | `skills/workshop_mode.py:287` | **VERBATIM** | yes | yes |
 | `workspace_setup` | `skills/daily_briefing/handoff.py:754` | **VERBATIM** | — | yes |
 | `youtube` | `core/actions.py:657` | neither | — | yes |
-| `youtube_direct` | `skills/youtube_search.py:290` | **VERBATIM** | — | yes |
+| `youtube_direct` | `skills/youtube_search.py:306` | **VERBATIM** | — | yes |
 | `youtube_music` | `core/actions.py:1080` | neither | yes | yes |
 | `youtube_play` | `core/actions.py:1053` | neither | yes | yes |
-| `youtube_search_direct` | `skills/youtube_search.py:290` | **VERBATIM** | — | yes |
-| `yt_direct` | `skills/youtube_search.py:290` | **VERBATIM** | — | yes |
+| `youtube_search_direct` | `skills/youtube_search.py:306` | **VERBATIM** | — | yes |
+| `yt_direct` | `skills/youtube_search.py:306` | **VERBATIM** | — | yes |

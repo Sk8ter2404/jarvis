@@ -346,9 +346,10 @@ class ProbeTests(_Base):
     def test_the_harness_default_never_opens_the_real_meter(self):
         # 2026-12-11: every mic capture a monolith test drives starts this
         # probe; unfaked, it opened the owner's real render-device sessions
-        # (core.media_gate._pycaw_sessions, pycaw GetSpeakers) 35-37 times a
-        # full run. load_monolith pins _media_probe_read to "nothing
-        # playing", so neither the meter nor the media session is read.
+        # (core.media_gate._pycaw_sessions, pycaw GetSpeakers): 37 refused
+        # reaches from 35 tests in the v3.0.35 full gate. load_monolith pins
+        # _media_probe_read to "nothing playing" (0.0, not unknown), so the
+        # meter is never read and no caller falls back to the media session.
         bc = self.bc
         other = np.full(16000, 0.25, dtype=np.float32)
         with mock.patch("core.media_gate._pycaw_sessions",

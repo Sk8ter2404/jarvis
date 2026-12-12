@@ -106,8 +106,8 @@ def load_monolith():
     # paths, the turn-timing and self-echo sequences) starts a "media-probe"
     # thread whose _media_probe_read -> core.media_gate.pc_audio_peak opened
     # the owner's REAL render-device sessions (pycaw GetSpeakers). The input
-    # guard refused 35-37 such reaches per full run (v3.0.33 - v3.0.35), each
-    # one a real COM read when the guard is off. Nothing playing here (0.0,
+    # guard refused 37 such reaches from 35 tests in the v3.0.35 full gate,
+    # each one a real COM read when the guard is off. Nothing playing here (0.0,
     # so no media-session read follows either); a test that needs PC audio
     # patches _media_probe_read (tests/monolith/test_monolith_media_gate.py).
     bc._media_probe_read = lambda: 0.0
