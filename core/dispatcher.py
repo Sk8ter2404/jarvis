@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Iterable
 
 from core import streaming_search as _streaming_search
-from core.failure_markers import FAILURE_MARKERS
+from core.failure_markers import FAILURE_MARKERS, TERMINAL_FAILURE_PREFIX
 from core.lead_fillers import strip_lead_filler as _strip_lead_filler
 
 
@@ -1522,6 +1522,10 @@ def _failure_phrase(result: str, fallback: str) -> str:
     if not isinstance(result, str) or not result.strip():
         return f"{fallback} failed"
     s = result.strip().split("\n", 1)[0]
+    # A TERMINAL line is already his sentence (2026-12-12: "play X on
+    # spotify and set a timer" said "failed (final): You don't use ...").
+    if s.lower().startswith(TERMINAL_FAILURE_PREFIX):
+        s = s[len(TERMINAL_FAILURE_PREFIX):].lstrip()
     s = re.split(r"[.!?](?:\s|$)", s, maxsplit=1)[0].strip()
     if not s:
         return f"{fallback} failed"

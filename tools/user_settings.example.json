@@ -57,6 +57,7 @@
   "SMART_TURN_DEVICE": "cpu",
   "VOICE_ID_DEVICE": "cpu",
   "MUSIC_GATE_MODE": "shadow",
+  "MUSIC_DEFAULT_SERVICE": "youtube_music",
   "WAKE_REANCHOR_MODE": "shadow",
   "WAKE_PREGATE_MODE": "off",
   "WAKE_PREGATE_THRESHOLD": 0.15,

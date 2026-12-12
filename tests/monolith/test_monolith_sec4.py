@@ -3120,8 +3120,11 @@ class StreamingAutoPlayBranchTests(MonolithGlobalsTestCase):
         # _find_browser_window_matching finds one of the OWNER's windows by
         # title, then activates and maximises it; the iTunes / YouTube
         # resolvers fetch the internet. A test that needs one of them
-        # re-patches it inside its own with-block.
+        # re-patches it inside its own with-block. _stop_jarvis_music_players
+        # (the Apple flow stops JARVIS's quiet player first, 2026-12-12)
+        # pauses the real media session.
         for name, value in (("_open_url_in_browser", "chrome"),
+                            ("_stop_jarvis_music_players", 0),
                             ("_find_browser_window_matching", None),
                             ("_apple_music_resolve_track", None),
                             ("_youtube_resolve_video", None)):
