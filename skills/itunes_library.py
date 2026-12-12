@@ -165,8 +165,14 @@ def _not_a_playlist_then_music(arg: str, name_q: str, fb: str | None) -> str | N
     alt = _play_as_music_request(name_q)
     if not alt:
         return None
-    return (f"There's no playlist called '{name_q}' in your library, sir, "
-            f"so I played it as music instead: {alt}")
+    # A terminal failure's prefix leads the whole line, never sits inside it
+    # (2026-12-12 LIVE music test: an unconfirmed play is terminal now).
+    from core.failure_markers import TERMINAL_FAILURE_PREFIX as _TFP
+    lead = ""
+    if alt.startswith(_TFP):
+        lead, alt = _TFP, alt[len(_TFP):].strip()
+    return (f"{lead}There's no playlist called '{name_q}' in your library, "
+            f"sir, so I played it as music instead: {alt}")
 
 
 def play_playlist(arg: str) -> str:

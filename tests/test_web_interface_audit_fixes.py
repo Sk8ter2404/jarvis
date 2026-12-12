@@ -132,6 +132,19 @@ class ReplyCaptureTests(unittest.TestCase):
         ])
         self.assertEqual(res["reply"], "The desk device is charging, sir.")
 
+    def test_a_terminal_failure_prefix_never_reaches_the_reply(self):
+        # 2026-12-12 LIVE music test: the /api/say reply carried the machine
+        # marker "failed (final): ". actions[] keeps the raw result.
+        res = wi.parse_turn_lines([
+            "[10:31:00]   JARVIS: [ACTION: youtube_music, x] One moment, sir.",
+            "[10:31:20]   [action] youtube_music: failed (final): I opened "
+            "Some Song on YouTube Music, sir, but it hasn't started playing.",
+            "[10:31:21]   [turn-timing] kind=inject outcome=ok",
+        ])
+        self.assertTrue(res["reply"].startswith("I opened Some Song"))
+        self.assertNotIn("failed (final)", res["reply"])
+        self.assertTrue(res["actions"][0]["result"].startswith("failed (final): "))
+
     def test_a_fallback_line_replaces_the_models_line(self):
         res = wi.parse_turn_lines([
             "[10:00:01]   JARVIS: I'm afraid I've run out of material, sir.",

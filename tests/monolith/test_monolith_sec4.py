@@ -1314,7 +1314,10 @@ class StreamingApplyPlayStrategyTests(MonolithGlobalsTestCase):
         self.assertIn("focused 'Desk Radio - Player'", desc)
 
     def test_playpause_strategy(self):
-        with mock.patch.object(self.bc, "ui_press") as press:
+        # No media session open at all: the global key is the last resort.
+        from core import media_now_playing as _mnp
+        with mock.patch.object(self.bc, "ui_press") as press, \
+             mock.patch.object(_mnp, "session_op", return_value=[]):
             attempted, _ = self.bc._streaming_apply_play_strategy("playpause", {}, None)
         self.assertTrue(attempted)
         press.assert_called_once_with("playpause")
@@ -1799,8 +1802,12 @@ class StreamingAutoPlayTests(MonolithGlobalsTestCase):
         real-resource edge faked: the results fetch, the screenshot + vision
         confirm, the mouse and the keyboard."""
         bc = self.bc
+        from core import media_now_playing as _mnp
+        # The playpause attempt reads the media sessions first (2026-12-12):
+        # none open, so the key is still the last resort here.
         with mock.patch.object(bc, "_youtube_resolve_video",
                                return_value=None), \
+             mock.patch.object(_mnp, "session_op", return_value=[]), \
              mock.patch.object(bc, "_open_url_in_browser",
                                return_value="chrome"), \
              mock.patch.object(bc.time, "sleep"), \
@@ -1984,6 +1991,19 @@ class AppleMusicPlayPlaylistTests(MonolithGlobalsTestCase):
     @classmethod
     def setUpClass(cls):
         cls.bc = load_monolith()
+
+    def setUp(self):
+        super().setUp()
+        # Real boundaries of the Apple path (2026-12-12): JARVIS's previous
+        # players paused and closed first, then the desk put back after a
+        # confirmed play (media-session note, minimize, foreground).
+        for name, value in (("_stop_jarvis_music_players", 0),
+                            ("_music_note_visible_session", None),
+                            ("_minimize_no_activate", True),
+                            ("_restore_foreground", False)):
+            patcher = mock.patch.object(self.bc, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_capabilities_missing(self):
         with mock.patch.object(self.bc, "_open_url_in_browser",
@@ -3123,11 +3143,16 @@ class StreamingAutoPlayBranchTests(MonolithGlobalsTestCase):
         # re-patches it inside its own with-block. _stop_jarvis_music_players
         # (the Apple flow stops JARVIS's quiet player first, 2026-12-12)
         # pauses the real media session.
+        # And the desk put back after a confirmed Apple play (2026-12-12):
+        # the media-session note, the minimize and the foreground hand-back.
         for name, value in (("_open_url_in_browser", "chrome"),
                             ("_stop_jarvis_music_players", 0),
                             ("_find_browser_window_matching", None),
                             ("_apple_music_resolve_track", None),
-                            ("_youtube_resolve_video", None)):
+                            ("_youtube_resolve_video", None),
+                            ("_music_note_visible_session", None),
+                            ("_minimize_no_activate", True),
+                            ("_restore_foreground", False)):
             patcher = mock.patch.object(self.bc, name, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -3289,7 +3314,10 @@ class AppleMusicPlaylistSidebarTests(MonolithGlobalsTestCase):
         # session call (the hermetic guard's catch).
         for name, value in (("_open_url_in_browser", "chrome"),
                             ("_find_browser_window_matching", None),
-                            ("_stop_jarvis_music_players", 0)):
+                            ("_stop_jarvis_music_players", 0),
+                            ("_music_note_visible_session", None),
+                            ("_minimize_no_activate", True),
+                            ("_restore_foreground", False)):
             patcher = mock.patch.object(self.bc, name, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -4029,6 +4057,14 @@ class AppleMusicAutoPlayNoVisionTests(MonolithGlobalsTestCase):
                                     return_value=0)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # The desk put back after a confirmed play (2026-12-12): a media-
+        # session note, a minimize and a foreground hand-back - all real.
+        for name, value in (("_music_note_visible_session", None),
+                            ("_minimize_no_activate", True),
+                            ("_restore_foreground", False)):
+            patcher = mock.patch.object(self.bc, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_plays_without_vision_via_title(self):
         bc = self.bc

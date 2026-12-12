@@ -309,7 +309,16 @@ class PlaylistFlowMonitorPinTests(MonolithGlobalsTestCase):
                 mock.patch.object(bc, "ui_click"), \
                 mock.patch.object(bc, "_streaming_play_and_verify",
                                   return_value="playing 'workout'") as pv, \
+                mock.patch.object(bc, "_stop_jarvis_music_players",
+                                  return_value=0), \
+                mock.patch.object(bc, "_music_note_visible_session"), \
+                mock.patch.object(bc, "_minimize_no_activate",
+                                  return_value=True), \
+                mock.patch.object(bc, "_restore_foreground",
+                                  return_value=False), \
                 mock.patch.dict(bc._JARVIS_MEDIA_WINDOW_HWND, {}, clear=True):
+            # (the players stop, media-session note, minimize and foreground
+            # hand-back of the Apple path - 2026-12-12 - are real boundaries)
             out = bc._apple_music_play_playlist("workout")
             self.assertEqual(bc._JARVIS_MEDIA_WINDOW_HWND.get("apple_music"), 4242)
         self.assertEqual(out, "playing 'workout'")
@@ -328,6 +337,15 @@ class PlaylistFlowMonitorPinTests(MonolithGlobalsTestCase):
 class MediaWindowIsTheNewOneTests(MonolithGlobalsTestCase):
     OWNER = "Apple Music - Web Player - Google Chrome"   # his own, on top
     NEW = "Apple Music - Web Player - Google Chrome"
+
+    def setUp(self):
+        super().setUp()
+        # The Apple path pauses JARVIS's previous players through the real
+        # media session first (2026-12-12): a real boundary.
+        patcher = mock.patch.object(self.bc, "_stop_jarvis_music_players",
+                                    return_value=0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_exclude_skips_windows_that_existed_before(self):
         bc = self.bc

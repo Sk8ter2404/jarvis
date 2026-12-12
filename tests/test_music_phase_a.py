@@ -297,6 +297,34 @@ class SessionHelperTests(_TmpDataDir):
         self.assertEqual(got["status"], "playing")
         self.assertEqual(calls.count("play_title"), 1)
 
+    def test_confirm_playing_nudges_again_while_still_paused(self):
+        # 2026-12-12 LIVE music test: one TryPlay can land before the player
+        # is ready - a match still paused is nudged every _NUDGE_EVERY_S.
+        calls = []
+
+        def runner(kind, arg=None):
+            calls.append(kind)
+            if kind == "play_title":
+                return True
+            return [{"app": "Chrome", "title": "Band - Song",
+                     "status": "playing" if calls.count("play_title") >= 3
+                     else "paused"}]
+        got = mnp.confirm_playing("Song", runner=runner, wait_s=10,
+                                  poll_s=0.5, sleep=lambda s: None)
+        self.assertEqual(got["status"], "playing")
+        self.assertEqual(calls.count("play_title"), 3)
+
+    def test_confirm_playing_never_nudges_a_playing_session(self):
+        calls = []
+
+        def runner(kind, arg=None):
+            calls.append(kind)
+            return [{"app": "Chrome", "title": "Band - Song",
+                     "status": "playing"}]
+        mnp.confirm_playing("Song", runner=runner, wait_s=2, poll_s=0.5,
+                            sleep=lambda s: None)
+        self.assertNotIn("play_title", calls)
+
     def test_confirm_playing_gives_up(self):
         got = mnp.confirm_playing("Song", runner=lambda k, a=None: [],
                                   wait_s=1, poll_s=0.5, sleep=lambda s: None)

@@ -55,7 +55,9 @@ class YouTubeMusicServiceTests(_MediaBase):
         self.assertTrue(cfg["music"])
         self.assertIn("music.youtube.com", cfg["home"])
         self.assertNotIn("playpause", cfg["play_strategies"])
-        self.assertEqual(bc._STREAMING_SERVICES["youtube"]["fullscreen_key"], "f")
+        # A plain YouTube video stays visible, never full screen (his words,
+        # 2026-12-11; 2026-12-12 LIVE music test).
+        self.assertIsNone(bc._STREAMING_SERVICES["youtube"]["fullscreen_key"])
         self.assertEqual(bc._normalize_service("youtube music"), "youtube_music")
         self.assertEqual(bc._normalize_service("yt music"), "youtube_music")
         self.assertEqual(bc._normalize_service("youtube"), "youtube")
@@ -85,8 +87,31 @@ class YouTubeMusicServiceTests(_MediaBase):
                    music=True)
         self._fullscreen_presses(cfg).assert_not_called()
 
-    def test_a_youtube_video_still_presses_f(self):
-        cfg = dict(self.bc._STREAMING_SERVICES["youtube"], service_key="youtube")
+    def test_a_youtube_video_never_goes_fullscreen(self):
+        # 2026-12-12: visible, never full screen - even a cfg that still
+        # carries 'f' (the service key decides).
+        cfg = dict(self.bc._STREAMING_SERVICES["youtube"], service_key="youtube",
+                   fullscreen_key="f")
+        self._fullscreen_presses(cfg).assert_not_called()
+
+    def test_fullscreen_key_per_service(self):
+        svc = self.bc._STREAMING_SERVICES
+        for key in ("apple_music", "spotify", "youtube", "youtube_music"):
+            with self.subTest(key=key):
+                self.assertIsNone(svc[key]["fullscreen_key"])
+        for key in ("netflix", "prime_video", "disney_plus", "hulu", "max"):
+            with self.subTest(key=key):
+                self.assertEqual(svc[key]["fullscreen_key"], "f")
+
+    def test_music_services_never_press_f_even_if_a_cfg_says_so(self):
+        for key in ("apple_music", "spotify"):
+            with self.subTest(key=key):
+                cfg = dict(self.bc._STREAMING_SERVICES[key], service_key=key,
+                           fullscreen_key="f")
+                self._fullscreen_presses(cfg).assert_not_called()
+
+    def test_a_video_service_still_presses_f(self):
+        cfg = dict(self.bc._STREAMING_SERVICES["netflix"], service_key="netflix")
         self._fullscreen_presses(cfg).assert_called_once_with("f")
 
     def _adopt(self, cfg, key):

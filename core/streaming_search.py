@@ -377,6 +377,40 @@ _FILLER_SENTENCE_RE = re.compile(
     r"actually|sorry|no|yes|yeah|again|try\s+(?:it\s+)?again|"
     r"one\s+more\s+time|jarvis)[\s,]*)+$", re.IGNORECASE)
 _ROUTE_MAX_TITLE = 120
+# "search YouTube for <title>" - the service FIRST (2026-12-12 LIVE music
+# test: "search youtube for bambu laser engraving" reached the brain, which
+# picked web_search; one turn opened nothing, the next a Google-picked
+# video). YouTube only, a search only, never "youtube music".
+_ROUTE_SVC_FIRST_RE = re.compile(
+    r"^(?P<verb>search|look\s+up|look\s+for|find|pull\s+up|bring\s+up)\s+"
+    r"(?:on\s+)?(?:the\s+)?(?P<svc>youtube|you\s+tube)\s+(?:for|about)\s+"
+    r"(?P<title>.+)$", re.IGNORECASE)
+# Politeness at the end of the title, dropped.
+_SVC_FIRST_TAIL_RE = re.compile(
+    r"(?:[\s,]+(?:please|for\s+me|sir|now|real\s+quick))+$", re.IGNORECASE)
+# A second command inside the title ("... and then close chrome") is the
+# brain's turn.
+_SVC_FIRST_CLAUSE_RE = re.compile(
+    r"(?:,|\b(?:and\s+)?then\b|\band\s+(?:open|close|play|turn|set|start|"
+    r"stop|pause|mute|show|tell|send|email|text|remind|search|put|switch|"
+    r"minimize|maximize)\b)", re.IGNORECASE)
+
+
+def _svc_first_route(body: str) -> Optional[str]:
+    """``[ACTION: streaming_search, youtube|<title>]`` for a whole "search
+    YouTube for <title>" sentence, else None."""
+    m = _ROUTE_SVC_FIRST_RE.match(body)
+    if not m:
+        return None
+    title = _SVC_FIRST_TAIL_RE.sub("", m.group("title")).strip(" ,.'\"")
+    title = " ".join(title.split())
+    if (not title or len(title) > _ROUTE_MAX_TITLE
+            or title.lower() in _VAGUE_TITLES
+            or title.lower() in ("youtube", "you tube")
+            or any(c in title for c in "[]|\r\n")
+            or _SVC_FIRST_CLAUSE_RE.search(title)):
+        return None
+    return f"[ACTION: streaming_search, youtube|{title}]"
 
 
 def _sentences(text: str) -> list:
@@ -392,7 +426,9 @@ def streaming_route(utterance, *, allow_play: bool = True,
         service ("... and start playing") ->
         ``[ACTION: play_streaming, <service>|<title>]``;
       * a find verb alone ("find", "look up", "pull up") ->
-        ``[ACTION: streaming_search, <service>|<title>]``.
+        ``[ACTION: streaming_search, <service>|<title>]``;
+      * "search YouTube for <title>" (the service first, 2026-12-12) ->
+        ``[ACTION: streaming_search, youtube|<title>]``.
 
     Only the SERVICES table's services (music stays with its own routes), never
     "play ... on YouTube" (core.dispatcher.youtube_play_route owns that), and
@@ -414,6 +450,8 @@ def streaming_route(utterance, *, allow_play: bool = True,
             return None
         m = _ROUTE_RE.match(" ".join(hits[0].split()))
         if not m:
+            if allow_find:
+                return _svc_first_route(" ".join(hits[0].split()))
             return None
         verb = " ".join(m.group("verb").lower().split())
         title = " ".join(m.group("title").split()).strip(" ,'\"")

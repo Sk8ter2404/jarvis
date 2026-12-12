@@ -71,10 +71,15 @@ class YouTubePlayRouteWiringTests(_Base):
         self.llm.assert_called_once()
         self.assertEqual(self.calls["youtube_play"], [])
 
-    def test_a_search_request_still_goes_to_the_model(self):
+    def test_a_search_request_is_a_youtube_search_never_a_play(self):
+        # Never youtube_play. Since 2026-12-12 (LIVE music test: the brain
+        # picked web_search for it) the built-in streaming route claims it
+        # as a YouTube SEARCH before the model.
+        self._stub("streaming_search", "YouTube's search is open, sir.")
         self._run("Jarvis, search YouTube for lofi beats")
-        self.llm.assert_called_once()
+        self.llm.assert_not_called()
         self.assertEqual(self.calls["youtube_play"], [])
+        self.assertEqual(self.calls["streaming_search"], ["youtube|lofi beats"])
 
     def test_no_youtube_play_action_means_no_route(self):
         self._actions.pop("youtube_play", None)

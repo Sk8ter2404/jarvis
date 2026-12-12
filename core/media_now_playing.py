@@ -1002,19 +1002,25 @@ def pause_jarvis_media(extra_titles=(), runner=None) -> int:
         return 0
 
 
+# Seconds between TryPlay nudges on a paused match inside confirm_playing.
+_NUDGE_EVERY_S = 2.0
+
+
 def confirm_playing(title_hint, before=(), runner=None, wait_s: float = 10.0,
                     poll_s: float = 0.5, sleep=None) -> "dict | None":
     """Wait (up to ``wait_s``) for the music JARVIS just opened to show up
     as a media session and PLAY: a browser session whose title matches
     ``title_hint``, or one that was not in ``before`` (the session list
-    taken before the open). A matching session that loaded paused gets ONE
-    TryPlay. The playing session's dict, or None. Never raises."""
+    taken before the open). A matching session that loaded paused gets a
+    TryPlay, again every ``_NUDGE_EVERY_S`` while it stays paused (2026-12-12
+    LIVE music test: one nudge can land before the player is ready). The
+    playing session's dict, or None. Never raises."""
     if sleep is None:
         sleep = time.sleep   # read at call time (tests patch time.sleep)
     try:
         seen = {(_fold(s.get("app")), _fold(s.get("title")))
                 for s in (before or ()) if isinstance(s, dict)}
-        waited, nudged = 0.0, False
+        waited, nudged = 0.0, None
         while True:
             rows = session_op("list", runner=runner) or []
             cand = None
@@ -1029,8 +1035,9 @@ def confirm_playing(title_hint, before=(), runner=None, wait_s: float = 10.0,
                     cand = s
             if cand is not None and cand.get("status") == "playing":
                 return dict(cand)
-            if cand is not None and cand.get("status") == "paused" and not nudged:
-                nudged = True
+            if (cand is not None and cand.get("status") == "paused"
+                    and (nudged is None or waited - nudged >= _NUDGE_EVERY_S)):
+                nudged = waited
                 session_op("play_title", cand.get("title"), runner=runner)
             if waited >= wait_s:
                 return None

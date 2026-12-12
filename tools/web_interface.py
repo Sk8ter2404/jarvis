@@ -1515,7 +1515,15 @@ def parse_turn_lines(lines) -> dict:
     if answers:
         reply = "\n".join(answers)
     elif actions and any(a["result"] for a in actions):
-        reply = "\n".join(a["result"] for a in actions if a["result"])
+        # A terminal failure's machine prefix ("failed (final): ") is never
+        # part of the reply (2026-12-12 LIVE music test); actions[] keeps the
+        # raw result for callers that classify it.
+        try:
+            from core.failure_markers import terminal_failure_text as _tft
+        except Exception:
+            _tft = None
+        reply = "\n".join((_tft(a["result"]) if _tft else "") or a["result"]
+                          for a in actions if a["result"])
     else:
         reply = "\n".join(t for t, _lead in said if t)
     return {"reply": reply, "lines": shown, "actions": actions,

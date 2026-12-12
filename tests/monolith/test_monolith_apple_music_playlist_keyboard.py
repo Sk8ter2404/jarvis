@@ -86,6 +86,12 @@ class _PlaylistBase(MonolithGlobalsTestCase):
                               side_effect=lambda k: self.keys.append(("press", k))),
             mock.patch.object(bc, "ui_click"),
             mock.patch.dict(bc._JARVIS_MEDIA_WINDOW_HWND, {}, clear=True),
+            # JARVIS's previous players paused + closed first, and the desk
+            # put back after a confirmed play (2026-12-12): all real.
+            mock.patch.object(bc, "_stop_jarvis_music_players", return_value=0),
+            mock.patch.object(bc, "_music_note_visible_session"),
+            mock.patch.object(bc, "_minimize_no_activate", return_value=True),
+            mock.patch.object(bc, "_restore_foreground", return_value=False),
         ]
         for p in patches:
             p.start()

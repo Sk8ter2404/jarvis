@@ -33931,6 +33931,53 @@ def _nudge_from_corner(pag) -> bool:
     return False
 
 
+# ── The cursor goes back where he left it (2026-12-12 LIVE music test) ─────
+# The Apple Music web player only starts on a real click, and the cursor was
+# left wherever the vision click landed (up to 4,299 px away). Inside a
+# _cursor_keep_begin() / _cursor_keep_end() scope, the first ui_click /
+# ui_double_click remembers where the cursor was, and the end puts it back.
+# Nothing is read or moved when no click happened.
+_CURSOR_KEEP = {"depth": 0, "pos": None}
+
+
+def _cursor_keep_begin() -> None:
+    if _CURSOR_KEEP["depth"] <= 0:
+        _CURSOR_KEEP["depth"] = 0
+        _CURSOR_KEEP["pos"] = None
+    _CURSOR_KEEP["depth"] += 1
+
+
+def _cursor_keep_note(pag) -> None:
+    """Remember the cursor before the scope's first click. Never raises."""
+    try:
+        if _CURSOR_KEEP["depth"] > 0 and _CURSOR_KEEP["pos"] is None:
+            x, y = pag.position()
+            _CURSOR_KEEP["pos"] = (int(x), int(y))
+    except Exception:
+        pass
+
+
+def _cursor_keep_end() -> None:
+    """Close the scope; the outermost end moves the cursor back (no
+    animation) when a click moved it. Never raises."""
+    try:
+        _CURSOR_KEEP["depth"] = max(0, _CURSOR_KEEP["depth"] - 1)
+        if _CURSOR_KEEP["depth"] or _CURSOR_KEEP["pos"] is None:
+            return
+        pos, _CURSOR_KEEP["pos"] = _CURSOR_KEEP["pos"], None
+        if _hands_off.refused("_cursor_keep_end"):
+            return
+        pag = _get_pyautogui()
+        if not pag:
+            return
+        cur = pag.position()
+        if (int(cur[0]), int(cur[1])) != pos:
+            pag.moveTo(pos[0], pos[1], duration=0)
+            print(f"  [ui] cursor put back at {pos}", flush=True)
+    except Exception:
+        pass
+
+
 def _ui_safe(pag, op, *args, **kwargs):
     """Run a pyautogui operation. On FailSafeException, nudge the mouse off
     the corner and retry once; if it still trips, raise UIFailsafeError.
@@ -33978,6 +34025,7 @@ def ui_click(x: int, y: int, button: str = "left"):
     # in ~2s — failed actions still leave a visible reticle for debugging.
     label = "click" if button == "left" else f"{button}-click"
     _publish_reticle(x, y, label)
+    _cursor_keep_note(pag)
     _ui_safe(pag, pag.click, x, y, button=button)
 
 
@@ -33986,6 +34034,7 @@ def ui_double_click(x: int, y: int):
     if not pag:
         return
     _publish_reticle(x, y, "dblclick")
+    _cursor_keep_note(pag)
     _ui_safe(pag, pag.doubleClick, x, y)
 
 def ui_type(text: str):
@@ -34974,8 +35023,10 @@ def _extract_youtube_url_from_search(query: str) -> str | None:
 # for the two click steps (open the first result, then start playback).
 #  fullscreen_key:  key (or hotkey tuple) to press once playback has actually
 #                   started, to put the player into full-screen. None = skip.
-#                   For music services (Apple Music, Spotify) 'f' opens the
-#                   full-screen Now Playing view in the web player.
+#                   Music (Apple Music, Spotify, YouTube Music) and plain
+#                   YouTube are None (2026-12-12 LIVE music test): music plays
+#                   in the background and a YouTube video stays visible, never
+#                   full screen - his words, 2026-12-11.
 #  fullscreen_wait: seconds to wait after the play click before pressing the
 #                   key — gives the player time to initialise and grab focus.
 # ── Apple Music web-player play-trigger TUNABLES ───────────────────────────
@@ -35165,8 +35216,9 @@ _STREAMING_SERVICES = {
             "artwork at the top, the sidebar, or any dark (non-red) row. If no "
             "row is clearly red-highlighted, return that no target was found."
         ),
-        "fullscreen_key":   "f",
-        "fullscreen_wait":  2.5,
+        # Never full screen (2026-12-12 LIVE music test: 'f' after the play
+        # pulled Chrome to the front; music plays in the background).
+        "fullscreen_key":   None,
         # Strict mode: after pressing Enter (or clicking play), verify
         # with vision that playback actually started and retry if it
         # didn't. Apple Music's detail pages occasionally swallow the
@@ -35227,8 +35279,7 @@ _STREAMING_SERVICES = {
         "post_click":       3.0,
         "result_hint":      "the Top Result card or the first song / album / artist in the Spotify search results",
         "play_hint":        "the big green play button on the album / artist / playlist page",
-        "fullscreen_key":   "f",
-        "fullscreen_wait":  2.5,
+        "fullscreen_key":   None,   # music: never full screen (2026-12-12)
     },
     "youtube": {
         "name":             "YouTube",
@@ -35244,8 +35295,9 @@ _STREAMING_SERVICES = {
                             "(skip ads and 'Shorts' rows — pick a normal "
                             "video result)",
         "play_hint":        None,   # YouTube auto-plays once a video is opened
-        "fullscreen_key":   "f",
-        "fullscreen_wait":  4.0,    # let the watch page + player finish loading
+        # A video he asked for stays visible, never full screen (his words,
+        # 2026-12-11; 2026-12-12 LIVE music test).
+        "fullscreen_key":   None,
         # RESOLVE + VERIFY (2026-07-10): youtube used to be click-and-ASSUME —
         # the result said "playing '<q>'" even when the vision click landed in
         # the gutter and the SEARCH page was still on screen (caught red-handed
@@ -35789,6 +35841,37 @@ def _streaming_apply_play_strategy(
         where = f" (focused '{focused[:40]}')" if focused else ""
         return True, f"pressed space (play/pause shortcut){where}"
     if strategy == "playpause":
+        # The media key is GLOBAL (2026-12-12 LIVE music test: pressed while
+        # other players were open - it toggles whichever session Windows
+        # picks). JARVIS's own session is played by title (TryPlay, never a
+        # toggle); with any other session open, or none readable while
+        # another JARVIS player is, the attempt is skipped. The key is the
+        # last resort only when no media session exists at all.
+        try:
+            from core import media_now_playing as _mnp_pp
+            rows = _mnp_pp.session_op("list")
+        except Exception:
+            _mnp_pp, rows = None, None
+        if rows:
+            want = cfg.get("expect_title") or ""
+            for r in rows:
+                if not (want and isinstance(r, dict)
+                        and _mnp_pp._is_browser_app(r.get("app"))
+                        and _mnp_pp.titles_match(r.get("title"), want)):
+                    continue
+                if r.get("status") == "playing":
+                    return True, "the media session already shows it playing"
+                if _mnp_pp.session_op("play_title", r.get("title")):
+                    return True, (f"asked its media session to play "
+                                  f"'{r.get('title')}' (no media key)")
+                return False, "its media session would not play"
+            return False, ("other players are open - not pressing the global "
+                           "media key")
+        if rows is None and any(_JARVIS_MEDIA_WINDOW_HWND.get(k)
+                                for k in _MUSIC_SERVICE_KEYS):
+            return False, ("the media sessions are unreadable and another "
+                           "JARVIS player is open - not pressing the global "
+                           "media key")
         ui_press("playpause")
         return True, "pressed media play/pause key"
     return False, f"unknown play strategy '{strategy}'"
@@ -35812,6 +35895,21 @@ def _streaming_confirm_playback(cfg: dict, verify_q: str) -> tuple[bool, str]:
     if ok:
         return True, detail
     title_detail = detail
+    # 1b) a resolved title (plain YouTube) is checked against the media
+    # sessions before any screenshot (2026-12-12 LIVE music test: vision
+    # looked at the wrong window three times). Only a PLAYING browser
+    # session whose title matches confirms; anything else falls to vision.
+    if cfg.get("expect_title") and not cfg.get("smtc_confirm"):
+        try:
+            from core import media_now_playing as _mnp_cf
+            for r in (_mnp_cf.session_op("list") or []):
+                if (isinstance(r, dict) and r.get("status") == "playing"
+                        and _mnp_cf._is_browser_app(r.get("app"))
+                        and _mnp_cf.titles_match(r.get("title"),
+                                                 cfg["expect_title"])):
+                    return True, f"media session playing: {r.get('title')}"
+        except Exception:
+            pass
 
     # 2) vision fallback — only if the capability is present. Same rule as
     # the auto-play gate: Claude OR the local VLM (ask_vision routes to it),
@@ -35963,11 +36061,15 @@ def _streaming_play_and_verify(
                 flush=True,
             )
 
-    return (
-        f"opened '{q}' on {service_label} and tried to start playback, but "
-        f"couldn't confirm it after {attempts} attempts — you may "
-        f"need to press play yourself ({last_msg})"
-    )
+    # TERMINAL, in his words (2026-12-12 LIVE music test): this used to be
+    # a plain "couldn't" result, so the follow-up round ran on it, overflowed
+    # the local window and he heard "Those results came back too long..."
+    # instead. The vision answer stays in the log.
+    from core.failure_markers import TERMINAL_FAILURE_PREFIX as _TFP
+    print(f"  [auto-play] {service_label}: unconfirmed after {attempts} "
+          f"attempts ({last_msg})", flush=True)
+    return (_TFP + f"I opened {q} on {service_label}, sir, but couldn't "
+            f"confirm it started playing - it may need a click from you.")
 
 
 def _streaming_keyboard_select_first_result(
@@ -36390,6 +36492,49 @@ def _minimize_no_activate(hwnd) -> bool:
         return False
 
 
+# Page titles that name a service or a page, never the song playing.
+_MUSIC_PAGE_TITLE_WORDS = frozenset({
+    "apple music", "youtube music", "youtube", "spotify", "web player",
+    "music", "home", "library", "playlists", "search", "browse", "listen now",
+})
+# How long a closed player gets to disappear before it counts as stuck on
+# a "Leave site?" prompt (2026-12-12 LIVE music test).
+_MUSIC_CLOSE_VERIFY_S = 1.5
+# JARVIS's player windows that did not close (a "Leave site?" prompt): hwnd
+# -> service label. Said once by the play that met them, never keyed or
+# clicked (the dialog is his).
+_MUSIC_STUCK_PLAYERS: dict = {}
+
+
+def _music_window_song_title(title) -> str:
+    """The song part of a music player window's title ("Lofi Mix - Song by
+    X - Apple Music - Google Chrome" -> "Lofi Mix"), or "" for a page title
+    ("Apple Music - Web Player"). Pure; never raises."""
+    try:
+        t = _clean_browser_title(str(title or ""))
+        first = re.split(r"\s+[\u2014\u2013-]\s+", t, maxsplit=1)[0].strip()
+        if len(first) < 2 or first.lower() in _MUSIC_PAGE_TITLE_WORDS:
+            return ""
+        return first
+    except Exception:
+        return ""
+
+
+def _live_window_titles(hwnds) -> dict:
+    """{hwnd: title} for those of ``hwnds`` that still exist (pygetwindow,
+    read only). Never raises."""
+    want = {h for h in (hwnds or ()) if h is not None}
+    if not want:
+        return {}
+    try:
+        import pygetwindow as gw
+        return {getattr(w, "_hWnd", None): (getattr(w, "title", "") or "")
+                for w in gw.getAllWindows()
+                if getattr(w, "_hWnd", None) in want}
+    except Exception:
+        return {}
+
+
 def _stop_jarvis_music_players(keys=None) -> int:
     """Pause JARVIS's previous player through the media session, then close
     the music windows JARVIS himself opened (recorded handles only, WM_CLOSE
@@ -36399,27 +36544,164 @@ def _stop_jarvis_music_players(keys=None) -> int:
     services only, never the YouTube video window). A window is closed only
     while its title is still that service's (2026-12-12): one he reused for
     his own tabs survives, and its record is dropped either way.
-    Returns how many windows were asked to close. Never raises."""
+
+    2026-12-12 LIVE music test (two Apple players and a "Leave site?" left
+    open): the song in each recorded window's own title is paused too (an
+    Apple track was never in the started list, so the pause missed it), and
+    a closed window must be GONE within _MUSIC_CLOSE_VERIFY_S: one still
+    there is held by a "Leave site?" prompt - logged, kept in
+    _MUSIC_STUCK_PLAYERS for the play to say so, never keyed or clicked.
+    Returns how many windows closed. Never raises."""
+    wanted = [k for k in (keys if keys is not None else _MUSIC_SERVICE_KEYS)
+              if k in _MUSIC_SERVICE_KEYS]
+    recorded = {k: _JARVIS_MEDIA_WINDOW_HWND.get(k) for k in wanted
+                if _JARVIS_MEDIA_WINDOW_HWND.get(k) is not None}
+    extra = []
+    try:
+        for _t in _live_window_titles(recorded.values()).values():
+            song = _music_window_song_title(_t)
+            if song:
+                extra.append(song)
+    except Exception:
+        pass
     try:
         from core.media_now_playing import pause_jarvis_media
-        pause_jarvis_media()
+        pause_jarvis_media(extra_titles=tuple(extra))
     except Exception:
         pass
     n = 0
-    for key in (keys if keys is not None else _MUSIC_SERVICE_KEYS):
-        if key not in _MUSIC_SERVICE_KEYS:
-            continue
-        hw = _JARVIS_MEDIA_WINDOW_HWND.get(key)
-        if hw is None:
-            continue
+    asked = {}
+    for key, hw in recorded.items():
         terms = (_STREAMING_SERVICES.get(key) or {}).get("tab_match") or ()
         try:
-            n += _close_browser_windows_matching(
-                terms, only_hwnd=hw, title_must_match=True)
+            if _close_browser_windows_matching(
+                    terms, only_hwnd=hw, title_must_match=True):
+                asked[hw] = key
         except Exception:
             pass
         _JARVIS_MEDIA_WINDOW_HWND.pop(key, None)
+    if asked:
+        waited = 0.0
+        left = _live_window_titles(asked)
+        while left and waited < _MUSIC_CLOSE_VERIFY_S:
+            time.sleep(0.25)
+            waited += 0.25
+            left = _live_window_titles(asked)
+        for hw, key in asked.items():
+            if hw in left:
+                label = (_STREAMING_SERVICES.get(key) or {}).get("name") or key
+                _MUSIC_STUCK_PLAYERS[hw] = label
+                print(f"  [music] JARVIS's previous {label} window did not "
+                      f"close (a 'Leave site?' prompt?) - left for him",
+                      flush=True)
+            else:
+                n += 1
     return n
+
+
+def _music_stuck_note() -> str:
+    """One honest sentence for the players a close left on a "Leave site?"
+    prompt (then forgotten), or "". Never raises."""
+    try:
+        if not _MUSIC_STUCK_PLAYERS:
+            return ""
+        labels = sorted(set(_MUSIC_STUCK_PLAYERS.values()))
+        _MUSIC_STUCK_PLAYERS.clear()
+        return (f" - my previous {' and '.join(labels)} window is waiting on "
+                f"a 'Leave site?' prompt, sir; that one needs a click from you")
+    except Exception:
+        return ""
+
+
+def _restore_foreground(hwnd) -> bool:
+    """Hand the foreground back to ``hwnd``, the window he had before a
+    visible music play (2026-12-12 LIVE music test). pygetwindow's
+    activate() only - never _focus_window_hwnd's minimize / restore
+    fallback, which would flash his window. Best effort: Windows may refuse.
+    Never raises."""
+    if _hands_off.refused("_restore_foreground"):
+        return False
+    try:
+        h = int(hwnd)
+        import pygetwindow as gw
+        for w in gw.getAllWindows():
+            if getattr(w, "_hWnd", None) != h:
+                continue
+            try:
+                w.activate()
+                return True
+            except Exception as e:
+                msg = str(e).lower()
+                return ("operation completed successfully" in msg
+                        or "error code from windows: 0" in msg)
+    except Exception:
+        pass
+    return False
+
+
+def _music_note_visible_session(service_key: str, result: str) -> None:
+    """After a confirmed web-player play ("playing '<q>' on <Service>"),
+    note the media session playing it as JARVIS's player, so the next play
+    pauses it before its window closes (2026-12-12 LIVE music test: an
+    Apple track was never noted, the pause missed it, and the close met a
+    "Leave site?" prompt). Only a PLAYING browser session whose title
+    matches - never a guess. Never raises."""
+    try:
+        from core import media_now_playing as _mnp
+        m = re.match(r"^playing '(.+)' on ", result or "")
+        hint = m.group(1).strip() if m else ""
+        if not hint:
+            return
+        for r in (_mnp.session_op("list") or []):
+            if (isinstance(r, dict) and r.get("status") == "playing"
+                    and _mnp._is_browser_app(r.get("app"))
+                    and _mnp.titles_match(r.get("title"), hint)):
+                _mnp.note_started_media(r.get("title"))
+                _mnp.note_last_player(r.get("title"), app=r.get("app") or "",
+                                      service=service_key)
+                return
+    except Exception:
+        pass
+
+
+def _music_visible_play(service_key: str, run):
+    """Run one VISIBLE web-player music play (``run()``: Apple Music's
+    vision click flow needs its page on screen) and then put the desk back
+    (2026-12-12 LIVE music test: the mouse moved up to 4,299 px, Chrome took
+    the foreground and stayed there maximized). The cursor goes back where
+    it was before the first click (always); after a CONFIRMED play the
+    player is noted for the next pause, minimized without activation
+    (MUSIC_MINIMIZE_AFTER_CONFIRM) and the window he had in front gets the
+    foreground back. An unconfirmed play stays in view for him to click.
+    A previous player left on a "Leave site?" prompt is said."""
+    _fg = _foreground_now()
+    fg_before = _fg[0] if isinstance(_fg, (tuple, list)) and _fg else None
+    _cursor_keep_begin()
+    try:
+        out = run()
+    finally:
+        _cursor_keep_end()
+    try:
+        if isinstance(out, str) and out.startswith("playing "):
+            label = (_STREAMING_SERVICES.get(service_key) or {}).get(
+                "name") or service_key
+            _music_note_visible_session(service_key, out)
+            hw = _JARVIS_MEDIA_WINDOW_HWND.get(service_key)
+            if hw is not None and globals().get(
+                    "MUSIC_MINIMIZE_AFTER_CONFIRM", True):
+                if _minimize_no_activate(hw):
+                    print(f"  [music] minimized the {label} window without "
+                          f"activating it", flush=True)
+                if fg_before and fg_before != hw:
+                    if _restore_foreground(fg_before):
+                        print("  [music] handed the foreground back",
+                              flush=True)
+        note = _music_stuck_note()
+        if note and isinstance(out, str):
+            out = out + note
+    except Exception:
+        pass
+    return out
 
 
 def _music_quiet_play(cfg: dict, service_key: str, q: str, yt_resolved) -> str:
@@ -36462,9 +36744,28 @@ def _music_quiet_play(cfg: dict, service_key: str, q: str, yt_resolved) -> str:
                         title=getattr(win, "title", "") or "")
             sess = _mnp.confirm_playing(want, before=before_sessions)
             if sess is None:
+                # 2026-12-12 LIVE music test: a player that never started was
+                # left in front, maximized. The sessions seen are logged (was
+                # there one at all? none = the browser held autoplay back),
+                # and the window goes to the taskbar without activation.
+                try:
+                    _rows = _mnp.session_op("list") or []
+                    print("  [music] no playing session for "
+                          f"{want!r}; sessions: "
+                          + ("; ".join(f"{r.get('app')}: {r.get('title')!r} "
+                                       f"({r.get('status')})"
+                                       for r in _rows if isinstance(r, dict))
+                             or "none"), flush=True)
+                except Exception:
+                    pass
+                _where = ""
+                if hw is not None and globals().get(
+                        "MUSIC_MINIMIZE_AFTER_CONFIRM", True):
+                    if _minimize_no_activate(hw):
+                        _where = " It's minimized on the taskbar."
                 return (_TFP + f"I opened {want} on {label}, sir, but it "
                         f"hasn't started playing - the page may need a click "
-                        f"from you.")
+                        f"from you.{_where}")
             title = sess.get("title") or want
             _mnp.note_started_media(title)
             _mnp.note_last_player(title, app=sess.get("app") or "",
@@ -36483,6 +36784,16 @@ def _music_quiet_play(cfg: dict, service_key: str, q: str, yt_resolved) -> str:
 
 
 def _streaming_auto_play(service_key: str, query: str) -> str:
+    """See _streaming_auto_play_steps. A web-player MUSIC play (Apple Music,
+    Spotify) runs inside _music_visible_play (2026-12-12 LIVE music test):
+    cursor back, player minimized, his window back in front."""
+    if service_key in ("apple_music", "spotify") and str(query or "").strip():
+        return _music_visible_play(
+            service_key, lambda: _streaming_auto_play_steps(service_key, query))
+    return _streaming_auto_play_steps(service_key, query)
+
+
+def _streaming_auto_play_steps(service_key: str, query: str) -> str:
     """Open a streaming service's search page for `query`, activate the first
     result, then start playback. Services with `verify_play: True` confirm
     playback and retry the play step on failure (so JARVIS doesn't silently
@@ -36588,12 +36899,15 @@ def _streaming_auto_play(service_key: str, query: str) -> str:
     if service_key in ("apple_music", "spotify"):
         # MUSIC_DEFAULT_SERVICE 'apple_music' (2026-12-12): never two
         # players at once - JARVIS's own quiet YouTube Music player is
-        # paused (media session) and its window closed first.
+        # paused (media session) and its window closed first. Every music
+        # player of his, the previous Apple Music one included (2026-12-12
+        # LIVE music test: a raw close of a PLAYING Apple page met "Leave
+        # site?" and left two players): paused first, then closed.
         try:
-            _stopped = _stop_jarvis_music_players(keys=("youtube_music",))
+            _stopped = _stop_jarvis_music_players()
             if _stopped:
-                print(f"  [music] closed JARVIS's YouTube Music player before "
-                      f"{service_label}", flush=True)
+                print(f"  [music] closed {_stopped} of JARVIS's previous "
+                      f"player window(s) before {service_label}", flush=True)
         except Exception:
             pass
     if resolved:
@@ -36661,10 +36975,15 @@ def _streaming_auto_play(service_key: str, query: str) -> str:
     # (2026-10-01) - see _find_browser_window_matching's `exclude`.
     _before = _window_handles_snapshot()
     _fg_before = _foreground_now()
+    # A music service always gets its own dedicated window (media=True,
+    # 2026-12-12 LIVE music test): the first Apple play of a session went
+    # down the tab path, so there was no player window to minimize or to
+    # close before the next song.
     opened_via = _open_url_in_browser(
         url,
         close_matching=cfg.get("tab_match") if _prior_hwnd is not None else None,
         close_hwnd=_prior_hwnd,
+        **({"media": True} if service_key in _MUSIC_SERVICE_KEYS else {}),
         **_music_close_kw,
     )
     print(
@@ -36875,7 +37194,11 @@ def _streaming_go_fullscreen(cfg: dict, service_label: str) -> None:
     # Music never goes fullscreen (2026-12-11, live 14:05: F was pressed on
     # a song): YouTube Music, and a music video played on plain YouTube
     # (cfg["music"], set by _streaming_auto_play from the resolved title).
-    if cfg.get("music"):
+    # By service too (2026-12-12 LIVE music test: Apple Music got 'f' after
+    # every play): a music service or a plain YouTube video never does,
+    # whatever a template says.
+    if (cfg.get("music")
+            or cfg.get("service_key") in _MUSIC_SERVICE_KEYS + ("youtube",)):
         print(f"  [auto-play] {service_label}: music - no full-screen key",
               flush=True)
         return
@@ -37016,6 +37339,14 @@ def _apple_music_keyboard_open_playlist(cfg: dict, name: str) -> bool:
 
 
 def _apple_music_play_playlist(name: str) -> str:
+    """_apple_music_play_playlist_steps inside _music_visible_play
+    (2026-12-12 LIVE music test): cursor back, player minimized, his window
+    back in front."""
+    return _music_visible_play(
+        "apple_music", lambda: _apple_music_play_playlist_steps(name))
+
+
+def _apple_music_play_playlist_steps(name: str) -> str:
     """Play the owner's playlist `name` on the Apple Music web player, without
     screen vision wherever possible (owner request 2026-06-03, done
     2026-10-02):
@@ -37064,13 +37395,15 @@ def _apple_music_play_playlist(name: str) -> str:
     library_url = "https://music.apple.com/library/playlists"
     direct_url = _apple_music_playlist_link(name)
     service_key = cfg["service_key"]
-    # Never two players (review 2026-12-12): JARVIS's own quiet YouTube
-    # Music player is paused and its window closed first, as the
-    # _streaming_auto_play Apple / Spotify branch does.
+    # Never two players (review 2026-12-12): JARVIS's previous music
+    # players - the Apple Music one too (2026-12-12 LIVE music test) - are
+    # paused and their windows closed first, as the _streaming_auto_play
+    # Apple / Spotify branch does.
     try:
-        if _stop_jarvis_music_players(keys=("youtube_music",)):
-            print(f"  [music] closed JARVIS's YouTube Music player before "
-                  f"{service_label}", flush=True)
+        _stopped = _stop_jarvis_music_players()
+        if _stopped:
+            print(f"  [music] closed {_stopped} of JARVIS's previous player "
+                  f"window(s) before {service_label}", flush=True)
     except Exception:
         pass
     _prior_hwnd = _JARVIS_MEDIA_WINDOW_HWND.get(service_key)
@@ -37081,6 +37414,7 @@ def _apple_music_play_playlist(name: str) -> str:
         direct_url or library_url,
         close_matching=cfg.get("tab_match") if _prior_hwnd is not None else None,
         close_hwnd=_prior_hwnd,
+        media=True,     # its own window (2026-12-12 LIVE music test)
         close_title_must_match=True,
     )
     print(
@@ -50640,6 +50974,32 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
 # a prompt Ollama would cut from the start (the identity and safety rules).
 _FOLLOWUP_TOO_LONG_REPLY = ("Those results came back too long for me to read "
                             "through properly, sir.")
+# A result this short is said as it is when the round cannot fit.
+_FOLLOWUP_OVERFLOW_SAY_MAX = 300
+
+
+def _followup_overflow_reply(action_results) -> str:
+    """What to say when a follow-up round cannot fit the window (2026-12-12
+    LIVE music test: youtube_play's short "couldn't confirm" result was
+    replaced by "Those results came back too long" - nothing was too long,
+    the prompt around it was). Every result that is short enough, in its
+    owner-facing form (a terminal failure's line), else the too-long line.
+    Never raises."""
+    try:
+        from core.failure_markers import terminal_failure_text as _tft
+        said = []
+        for _name, res in (action_results or ()):
+            txt = " ".join(str(_tft(res) or res or "").split())
+            if not txt:
+                continue
+            if len(txt) > _FOLLOWUP_OVERFLOW_SAY_MAX:
+                return _FOLLOWUP_TOO_LONG_REPLY
+            said.append(txt)
+        if said:
+            return "\n".join(said)
+    except Exception:
+        pass
+    return _FOLLOWUP_TOO_LONG_REPLY
 
 
 # The screen-target family (2026-10-05): one "click / find" attempt under
@@ -50915,7 +51275,7 @@ def get_followup_response(action_results: list[tuple[str, str]]) -> str:
             _fitted = _fit_followup_round(_local_sys, action_results,
                                           _local_parts)
             if _fitted is None:
-                return _FOLLOWUP_TOO_LONG_REPLY
+                return _followup_overflow_reply(action_results)
             return _local_then_cloud_or_honest(_local_sys, _fitted,
                                                max_tokens=400,
                                                caller="voice_followup")

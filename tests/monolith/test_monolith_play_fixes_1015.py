@@ -128,7 +128,9 @@ class TrackRowOrPlay(MonolithGlobalsTestCase):
         press.assert_not_called()
 
     def test_the_resolved_track_plan_starts_with_it(self):
-        src = self.bc._streaming_auto_play.__code__.co_consts
+        # The steps live in _streaming_auto_play_steps since 2026-12-12 (the
+        # Apple flow runs inside _music_visible_play).
+        src = self.bc._streaming_auto_play_steps.__code__.co_consts
         plans = [c for c in src if isinstance(c, tuple)
                  and "track_row_or_play" in c]
         # The list literal compiles to a tuple constant on CPython.

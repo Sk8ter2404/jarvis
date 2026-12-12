@@ -184,6 +184,43 @@ class StreamingRouteTests(unittest.TestCase):
     def test_switches(self):
         self.assertIsNone(S.streaming_route("play Dark on Netflix", allow_play=False))
         self.assertIsNone(S.streaming_route("find Dark on Netflix", allow_find=False))
+        self.assertIsNone(S.streaming_route("search youtube for lathe tips",
+                                            allow_find=False))
+
+    def test_search_youtube_for_x_searches_youtube(self):
+        # 2026-12-12 LIVE music test: "search youtube for <x>" reached the
+        # brain, which picked web_search (nothing opened / a Google-picked
+        # video). The service-first phrasing is a YouTube SEARCH.
+        for text, want in (
+                ("search youtube for bambu laser engraving",
+                 "bambu laser engraving"),
+                ("search youtube for h2d laser cutting.", "h2d laser cutting"),
+                ("Jarvis, can you search YouTube for cat videos please",
+                 "cat videos"),
+                ("look up youtube for lathe tips", "lathe tips"),
+                ("find youtube for rock and roll", "rock and roll"),
+                ("pull up YouTube about bridge building", "bridge building"),
+                ("search on youtube for printer tips", "printer tips")):
+            with self.subTest(text=text):
+                self.assertEqual(S.streaming_route(text),
+                                 f"[ACTION: streaming_search, youtube|{want}]")
+
+    def test_search_youtube_for_left_to_the_brain(self):
+        for text in (
+                "search the web for youtube tips",
+                "what is youtube",
+                "tell me about youtube",
+                "search youtube for it",
+                "search youtube for",
+                "search youtube for youtube",
+                "search youtube music for blinding lights",
+                "search youtube for cats and then close chrome",
+                "search youtube for cats, then dogs",
+                "search youtube for cats and open notepad"):
+            with self.subTest(text=text):
+                self.assertIsNone(S.streaming_route(text))
+        # "play X on youtube" stays with youtube_play_route.
+        self.assertIsNone(S.streaming_route("play lofi beats on youtube"))
 
     def test_every_token_is_a_well_formed_route_token(self):
         rx = re.compile(r"^\[ACTION:\s*([A-Za-z0-9_]+)\s*(?:,\s*([^\]\n]{0,200}?))?\s*\]$")
