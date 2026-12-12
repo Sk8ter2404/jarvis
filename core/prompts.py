@@ -2851,14 +2851,25 @@ PC_CONTROL_PROMPT = (
     "        Use this for complex multi-step tasks worth making permanent.\n"
     "    'teach yourself to <X>' → [ACTION: create_skill, X | how it should work]\n\n"
     "MULTI-STEP TASKS (using vision + UI):\n"
-    "  For things like 'find X on Steam and add to cart':\n"
+    "  'Find X on Steam, add to cart':\n"
     "   1. launch_app the program\n"
-    "   2. Wait (mention 'one moment' so TTS gives time)\n"
-    "   3. see_screen to confirm what's loaded\n"
-    "   4. click on UI elements by description ('the search box')\n"
-    "   5. type the query, press enter\n"
-    "   6. see_screen again to confirm results\n"
-    "   7. Stop BEFORE any purchase/payment step and ask for confirmation.\n\n"
+    "   2. say 'one moment'\n"
+    "   3. see_screen: what loaded\n"
+    "   4. click items by name ('search box'), type, enter\n"
+    "   5. see_screen the results\n"
+    "   6. Stop BEFORE paying; ask first.\n"
+    # v3.0.36 round 7 (scorecard n17_029, pph-c039-b): round 4's start-a-game
+    # line, moved here from skills/game_mode.py PROMPT_EXAMPLES. In that skill
+    # block it also reached every turn the block routes into on a loose word
+    # (a range question answered with game mode and a launch); this section
+    # routes on starting the game (prompt_router _SECTION_KEYWORDS). The
+    # cached head teaches the same pair under launch_app; this copy rides the
+    # turn, nearest his words. Paid for inside this section (same size).
+    # The bare line lost the game block's meaning (game mode is how you
+    # step aside for his game): a turn telling JARVIS to go away for the
+    # game was refused as a self-shutdown.
+    "  Starting 'Fortnite' -> [ACTION: game_mode_on] [ACTION: launch_app, Fortnite]\n"
+    "  Told to go away for his game: that pair (step aside, never off).\n\n"
     "SMART HOME (router across Hue / Govee / LIFX / Kasa / Ecobee / Nest / Ring):\n"
     "  smart_home_control, <natural-language command>\n"
     "                                — natural-language smart-home dispatcher.\n"

@@ -377,6 +377,20 @@ class OwnerFactRecallTests(unittest.TestCase):
         self.assertEqual(pr._stem("studies"), "study")
         self.assertEqual(pr._stem("glass"), "glass")
 
+    def test_a_command_turn_matches_whole_words_only(self):
+        # v3.0.36 round 6: short stems match only on a question about him
+        # (is_owner_memory_request); a command's "page" never pulls in a
+        # line about "pages", while whole words still match.
+        lines = ["- Owner likes tea.",
+                 "- Owner wants the same footer across all pages.",
+                 "- Owner keeps his notes in one notebook."]
+        self.assertEqual(pr.relevant_lines("open the home page", lines), [])
+        self.assertFalse(pr.is_owner_memory_request("open the home page"))
+        self.assertEqual(pr.relevant_lines("open my notebook", lines),
+                         [lines[2]])
+        self.assertEqual(pr.relevant_lines("what's my job", [
+            "- Owner has two jobs."]), ["- Owner has two jobs."])
+
 
 # ── 5. JARVIS on his own memory ───────────────────────────────────────────
 

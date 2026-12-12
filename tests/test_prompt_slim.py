@@ -154,9 +154,10 @@ class SkillExampleRoutingTests(unittest.TestCase):
         self.assertEqual(pr.select_skill_examples(
             "spin the desk robot right now", parts), [robot])
 
-    # v3.0.36 round 5 (scorecard pph-c014-a, pph-c039-b): the real HOME
-    # SERVER and GAME LOW-POWER MODE skill blocks route only on their own
-    # words or a whole quoted trigger, never on a loose word.
+    # v3.0.36 round 7: the real HOME SERVER and GAME LOW-POWER MODE skill
+    # blocks route as any part again (round 5's strict routes for them moved
+    # the last routed block of unrelated turns and broke them); the
+    # start-a-game line left the game block for MULTI-STEP TASKS.
     @staticmethod
     def _real_parts():
         from skills import game_mode, server_watch
@@ -169,43 +170,42 @@ class SkillExampleRoutingTests(unittest.TestCase):
                 if t in pr.select_skill_examples(said, self._real_parts(),
                                                  history=history)]
 
-    def test_a_home_page_is_not_the_home_server(self):
-        for said in ("open the news site's home page",
-                     "go to the home page", "put it on my home screen",
-                     "open their homepage"):
-            with self.subTest(said=said):
-                self.assertNotIn("HOME SERVER", self._routed(said))
+    def test_the_server_and_game_blocks_route_as_any_part(self):
         for said in ("how is the home server", "is the server up",
-                     "how far is the rebuild", "is the array healthy",
-                     "how far along is the parity check",
-                     "are all my containers running", "is unraid online",
-                     "any disks down"):
+                     "is the array healthy"):
             with self.subTest(said=said):
                 self.assertIn("HOME SERVER", self._routed(said))
-        # Its READ-ONLY / "never changes" tag and loose trigger words.
-        for said in ("you never answered me", "turn it down",
-                     "check the printer", "read me the news",
-                     "log my push-ups"):
-            with self.subTest(said=said):
-                self.assertNotIn("HOME SERVER", self._routed(said))
-
-    def test_the_game_block_routes_only_on_game_words(self):
-        for said in ("start game mode", "I'm gaming", "I want some Fortnite",
-                     "get out of the way", "divert power", "come back",
-                     "free up some memory", "low power mode",
-                     "add this to my games"):
+        for said in ("start game mode", "divert power", "come back",
+                     "free up some memory"):
             with self.subTest(said=said):
                 self.assertIn("GAME LOW-POWER MODE", self._routed(said))
-        for said in ("how far out does the trail go",
-                     "which way is north", "turn it off", "go back",
-                     "what is running on port 80", "is there free parking",
-                     "how much memory does a phone have"):
-            with self.subTest(said=said):
-                self.assertNotIn("GAME LOW-POWER MODE", self._routed(said))
         hist = [{"role": "user", "content": "start game mode"},
                 {"role": "assistant", "content": "Game mode is on, sir."}]
         self.assertIn("GAME LOW-POWER MODE",
                       self._routed("and again", history=hist))
+
+    def test_the_start_a_game_line_rides_multi_step_tasks(self):
+        from core import prompts
+        from skills import game_mode
+        line = "[ACTION: game_mode_on] [ACTION: launch_app, Fortnite]"
+        # Not in the game block: that block routes into turns on loose words
+        # (a range question). The block still routes on the game's name.
+        self.assertNotIn(line, game_mode.PROMPT_EXAMPLES)
+        self.assertIn("GAME LOW-POWER MODE",
+                      self._routed("I want some Fortnite"))
+        _core, sections = pr.split_pc_control(prompts.PC_CONTROL_PROMPT)
+        body = dict((h.strip(), b) for h, b in sections)["MULTI-STEP TASKS"]
+        self.assertIn(line, body)
+        for said in ("I want some Fortnite", "launch the game",
+                     "start my game"):
+            with self.subTest(said=said):
+                self.assertIn(line, pr.turn_pc_block(
+                    said, prompts.PC_CONTROL_PROMPT))
+        for said in ("how far out can that sensor see",
+                     "what range does the lidar reach", "open Discord"):
+            with self.subTest(said=said):
+                self.assertNotIn(line, pr.turn_pc_block(
+                    said, prompts.PC_CONTROL_PROMPT))
 
     def test_a_follow_up_inherits_from_history(self):
         hist = [{"role": "user", "content": "launch the gadget"},

@@ -188,10 +188,14 @@ SPEAK_VERBATIM_ACTIONS = (
 # It is being edited by another agent right now, so these examples live here for
 # tonight; move this block into core/prompts.py once that edit lands.
 PROMPT_EXAMPLES = (
-    "GAME LOW-POWER MODE (skills/game_mode.py — frees VRAM/RAM for a running\n"
+    # v3.0.36 round 7 (scorecard n17_029): the game's name sits on this
+    # first line (a route word: prompt_router.select_skill_examples), so a
+    # turn about starting it carries this block as it did with round 4's
+    # example line, now in core/prompts.py MULTI-STEP TASKS. Paid for below.
+    "GAME LOW-POWER MODE (skills/game_mode.py — Fortnite; frees VRAM/RAM for a running\n"
     "  game by downshifting the local brain and holds unsolicited speech until\n"
     "  the game ends; he can still talk to you):\n"
-    "  game_mode_status     — report whether game mode is engaged, which game,\n"
+    "  game_mode_status     — whether game mode is engaged, which game,\n"
     "                         which brain is loaded, and the MEASURED memory\n"
     "                         freed. Fire on 'are you in game mode', 'what\n"
     "                         power mode are you in', 'did you free any memory',\n"
@@ -199,20 +203,19 @@ PROMPT_EXAMPLES = (
     "  game_mode_on         — force game mode on now. Fire on 'game mode',\n"
     "                         'low power mode', 'divert power', 'I'm gaming',\n"
     "                         'get out of the way', 'free up some memory'.\n"
-    "  game_mode_off        — leave game mode and restore everything. Fire on\n"
+    "  game_mode_off        — leave game mode, restore everything. Fire on\n"
     "                         'normal power', 'full power', 'exit game mode',\n"
     "                         'game mode off', 'come back'.\n"
     "  game_mode_learn_this — treat the CURRENTLY FOCUSED app as a game from\n"
     "                         now on. Fire on 'treat this as a game', 'add this\n"
     "                         to my games', 'this is a game'.\n"
     "    Example: 'divert power' -> [ACTION: game_mode_on]\n"
-    "    Example: 'normal power' -> [ACTION: game_mode_off]\n"
-    # v3.0.36 round 4 (scorecard n17_029): starting his game routed no part
-    # of this block (core/prompts.py teaches the pair under launch_app, in
-    # the cached head only). The quoted game name routes it
-    # (prompt_router.select_skill_examples); no apostrophe inside quotes.
-    # One short line: a turn routing this block sits ~30 tokens under budget.
-    "    Starting 'Fortnite' -> [ACTION: game_mode_on] [ACTION: launch_app, Fortnite]"
+    "    Example: 'normal power' -> [ACTION: game_mode_off]"
+    # v3.0.36 round 7 (scorecard pph-c039-b): round 4's start-a-game line
+    # ("Starting '<game>' -> game_mode_on, launch_app") moved to the routed
+    # MULTI-STEP TASKS section in core/prompts.py. Here it also reached every
+    # turn this block routes into on a loose word - a range question then
+    # answered with game mode and a launch.
 )
 
 _LOG = "  [game-mode]"
