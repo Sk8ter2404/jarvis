@@ -364,7 +364,7 @@ class StepHealthTests(_Cfg):
         st, lines = W.step_health(st, self._h(disks=DISKS_OK.replace('temp="41"', 'temp="49"')))
         self.assertEqual(lines, [])                                  # 49 C: silent
         st, lines = W.step_health(st, self._h(disks=DISKS_OK.replace('temp="41"', 'temp="50"')))
-        self.assertEqual(lines, ["Sir, cache on the server is at 50 degrees Celsius."])
+        self.assertEqual(lines, ["Sir, cache on the server is at 122 degrees Fahrenheit."])
         st, lines = W.step_health(st, self._h(disks=DISKS_OK.replace('temp="41"', 'temp="51"')))
         self.assertEqual(lines, [])                                  # said once
         st, lines = W.step_health(st, self._h(disks=DISKS_OK.replace('numErrors="0"\n["disk1"]',
@@ -412,7 +412,7 @@ class StepHealthTests(_Cfg):
              "health": self._h(ups=UPS_ONBATT, disks=DISKS_OK.replace('temp="41"', 'temp="52"'))}
         line = W.describe(r, {})
         self.assertIn("It's running on battery.", line)
-        self.assertIn("Cache is at 52 degrees Celsius.", line)
+        self.assertIn("Cache is at 126 degrees Fahrenheit.", line)
         self.assertNotIn("112", line)
 
 

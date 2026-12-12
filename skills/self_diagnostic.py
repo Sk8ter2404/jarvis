@@ -4799,10 +4799,12 @@ def _summarise(run: dict, queued: list[str]) -> str:
     failed = run.get("failed") or []
     unverified = run.get("unverified") or []
     unv = _unverified_phrase(unverified, run)
-    duration_s = (run.get("duration_ms") or 0) / 1000.0
     if not failed:
         if not unverified:
-            return f"All systems nominal, sir. ({duration_s:.1f}s sweep, {len(PROBES)} probes.)"
+            # v3.0.36 (live 2026-12-11): "(1.9s sweep, 15 probes.)" was READ
+            # ALOUD - a developer note in a verbatim line. The timing stays in
+            # the run record (last_diagnostic_run), never in the voice.
+            return "All systems nominal, sir."
         # Never "nominal" while something was not checked — that is the exact
         # sentence that covered for a deaf JARVIS on 2026-08-20.
         #
@@ -4812,8 +4814,7 @@ def _summarise(run: dict, queued: list[str]) -> str:
         # re-worded by an LLM follow-up instead of being read to him. See the
         # spoken-surface wording rule at the top of this module.
         return (f"Sir, nothing is reporting a failure, but I am not able to "
-                f"call the system nominal: {unv}. ({duration_s:.1f}s sweep, "
-                f"{len(PROBES)} probes.)")
+                f"call the system nominal: {unv}.")
 
     counts: dict[str, int] = {}
     for c in failed:
@@ -4841,8 +4842,7 @@ def _summarise(run: dict, queued: list[str]) -> str:
     # Severity breakdown: 1 high.") and is meant to be: it is SPOKEN VERBATIM,
     # which is how the owner hears the subsystem names and the severity counts
     # rather than an LLM's paraphrase of them.
-    return (f"Sir, {body}. Severity breakdown: {sev_breakdown}.{qstr}{ustr} "
-            f"({duration_s:.1f}s sweep.)")
+    return f"Sir, {body}. Severity breakdown: {sev_breakdown}.{qstr}{ustr}"
 
 
 def diagnostic_status(_: str = "") -> str:
@@ -4875,12 +4875,10 @@ def diagnostic_status(_: str = "") -> str:
     unv = _unverified_phrase(unverified, run)
     if not failed:
         if not unverified:
-            return (f"All systems nominal as of {age}, sir. "
-                    f"{len(PROBES)} probes, "
-                    f"{(run['duration_ms'] / 1000):.1f}s sweep.{cleared_note}")
-        return (f"As of {age}, sir, nothing is reporting a failure — but {unv}. "
-                f"{len(PROBES)} probes, "
-                f"{(run['duration_ms'] / 1000):.1f}s sweep.{cleared_note}")
+            return (f"All systems nominal as of {age}, sir - the last "
+                    f"self-test passed.{cleared_note}")
+        return (f"As of {age}, sir, nothing is reporting a failure — but "
+                f"{unv}.{cleared_note}")
     names = ", ".join(c.replace("_", " ") for c in failed)
     ustr = f" Separately, {unv}." if unv else ""
     return (f"Last sweep was {age}, sir — {len(failed)} subsystem(s) "

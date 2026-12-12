@@ -135,3 +135,27 @@ def reply_is_temperature_conversion(reply) -> bool:
     if not (_F_TEMP_RE.search(low) and _C_TEMP_RE.search(low)):
         return False
     return not _WEATHER_CUE_RE.search(low)
+
+
+# ── hardware temperatures in °F (v3.0.36) ───────────────────────────────────
+# Owner decision 2026-12-11: every spoken temperature is Fahrenheit. The
+# sensors (HWiNFO, nvidia-smi, psutil, smartctl) all read Celsius, and the
+# readouts used to say a bare "67 degrees" - a Celsius number he hears as
+# Fahrenheit. Thresholds stay in Celsius inside each skill; only the spoken
+# number converts. "degrees Fahrenheit" (not "°F") is what the voice reads.
+
+def c_to_f(celsius) -> float | None:
+    """Celsius -> Fahrenheit; None for a missing/garbage value."""
+    try:
+        return float(celsius) * 9.0 / 5.0 + 32.0
+    except (TypeError, ValueError):
+        return None
+
+
+def spoken_temp_f(celsius) -> str:
+    """A sensor's Celsius reading said in Fahrenheit: 55 -> "131 degrees
+    Fahrenheit". "" for a missing/garbage value so callers drop the clause."""
+    f = c_to_f(celsius)
+    if f is None:
+        return ""
+    return f"{f:.0f} degrees Fahrenheit"

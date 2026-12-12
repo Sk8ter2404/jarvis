@@ -70,7 +70,7 @@ class PulseFormatTests(unittest.TestCase):
         out = self.mod._format_report(pulse)
         self.assertTrue(out.startswith("All systems nominal, sir."))
         self.assertIn("CPU 12 percent, memory 40 percent", out)
-        self.assertIn("GPU idling at 55 degrees", out)
+        self.assertIn("GPU idling at 131 degrees Fahrenheit", out)
         self.assertIn("8 windows open", out)
         self.assertTrue(out.endswith("Anything further?"))
 
@@ -92,8 +92,8 @@ class PulseFormatTests(unittest.TestCase):
         pulse = {"cpu_pct": 12.0, "ram_pct": 40.0, "cpu_temp_c": 52.0,
                  "gpu_temp_c": 55.0, "active_apps": 8}
         out = self.mod._format_report(pulse)
-        self.assertIn("CPU 12 percent at 52 degrees, memory 40 percent", out)
-        self.assertIn("GPU idling at 55 degrees", out)
+        self.assertIn("CPU 12 percent at 126 degrees Fahrenheit, memory 40 percent", out)
+        self.assertIn("GPU idling at 131 degrees Fahrenheit", out)
 
     def test_format_report_lead_replaces_opener(self):
         pulse = {"cpu_pct": 90.0, "ram_pct": 50.0}
@@ -104,7 +104,7 @@ class PulseFormatTests(unittest.TestCase):
     def test_format_report_gpu_hot_phrasing(self):
         pulse = {"cpu_pct": 10.0, "ram_pct": 30.0, "gpu_temp_c": 85.0}
         out = self.mod._format_report(pulse)
-        self.assertIn("GPU running hot at 85 degrees", out)
+        self.assertIn("GPU running hot at 185 degrees Fahrenheit", out)
 
     def test_format_report_includes_credits_and_bambu(self):
         pulse = {"cpu_pct": 10.0, "ram_pct": 30.0, "credits_dollars": 12.50,
@@ -1883,7 +1883,7 @@ class PulseAskedAtHighRamTests(unittest.TestCase):
     LIVE_PULSE = {"cpu_pct": 38.0, "cpu_temp_c": 60.0, "ram_pct": 92.0,
                   "gpu_util_pct": 8.0, "disk_free_gb": 500.0,
                   "active_apps": 12}
-    LIVE_OLD_LINE = ("All systems nominal, sir. CPU 38 percent at 60 degrees, "
+    LIVE_OLD_LINE = ("All systems nominal, sir. CPU 38 percent at 140 degrees Fahrenheit, "
                      "memory 92 percent, GPU running at 8 percent, 12 windows "
                      "open.")
     LIVE_USERS = ("The biggest memory users are my local brain model at 8 "
@@ -1929,7 +1929,7 @@ class PulseAskedAtHighRamTests(unittest.TestCase):
         self.assertEqual(
             out,
             "Memory at 92 percent, sir — getting tight. " + self.LIVE_USERS +
-            " CPU 38 percent at 60 degrees, GPU running at 8 percent, 12 "
+            " CPU 38 percent at 140 degrees Fahrenheit, GPU running at 8 percent, 12 "
             "windows open. Anything further?")
         self.assertEqual(out.count("92 percent"), 1)
 
@@ -1959,7 +1959,7 @@ class PulseAskedAtHighRamTests(unittest.TestCase):
                         "what's using all my memory")
         self.assertEqual(
             out, "Memory at 80 percent, sir. " + self.LIVE_USERS + " CPU 38 "
-                 "percent at 60 degrees, GPU running at 8 percent, 12 windows "
+                 "percent at 140 degrees Fahrenheit, GPU running at 8 percent, 12 windows "
                  "open. Anything further?")
 
     def test_memory_answer_flag_off_is_the_306_order(self):
@@ -2061,7 +2061,7 @@ class PulseAskedAtHighRamTests(unittest.TestCase):
     LIVE_1754_PULSE = {"cpu_pct": 28.0, "cpu_temp_c": 65.0, "ram_pct": 73.0,
                        "gpu_util_pct": 97.0, "disk_free_gb": 500.0,
                        "active_apps": 8}
-    LIVE_1754_OLD = ("All systems nominal, sir. CPU 28 percent at 65 degrees, "
+    LIVE_1754_OLD = ("All systems nominal, sir. CPU 28 percent at 149 degrees Fahrenheit, "
                      "memory 73 percent, GPU working hard at 97 percent, 8 "
                      "windows open.")
 
@@ -2080,7 +2080,7 @@ class PulseAskedAtHighRamTests(unittest.TestCase):
     def test_own_inference_gpu_is_me_thinking(self):
         out = self._ask_own(True)
         self.assertEqual(
-            out, "All systems nominal, sir. CPU 28 percent at 65 degrees, "
+            out, "All systems nominal, sir. CPU 28 percent at 149 degrees Fahrenheit, "
                  "memory 73 percent, 8 windows open. The GPU's busy at 97 "
                  "percent - that's me thinking. Anything further?")
         self.assertEqual(out.count("97 percent"), 1)
@@ -2123,7 +2123,7 @@ class PulseAskedAtHighRamTests(unittest.TestCase):
         out = self._ask_own(False)
         self.assertEqual(
             out, "All nominal apart from the GPU, sir: it's working hard at 97 "
-                 "percent. CPU 28 percent at 65 degrees, memory 73 percent, 8 "
+                 "percent. CPU 28 percent at 149 degrees Fahrenheit, memory 73 percent, 8 "
                  "windows open. Anything further?")
         self.assertNotIn("All systems nominal", out)
         self.assertNotIn("pinned", out)
@@ -2154,7 +2154,7 @@ class PulseAskedAtHighRamTests(unittest.TestCase):
             line = self.mod._format_report(dict(self.LIVE_PULSE), lead=lead,
                                            lead_key=key, proactive=True)
         self.assertEqual(line, "Memory at 92 percent, sir — getting tight. "
-                               "CPU 38 percent at 60 degrees, GPU running at 8 "
+                               "CPU 38 percent at 140 degrees Fahrenheit, GPU running at 8 "
                                "percent, 12 windows open.")
 
 
@@ -2171,7 +2171,7 @@ class PulseWhyIsRamHighTests(unittest.TestCase):
     PULSE = {"cpu_pct": 51.0, "cpu_temp_c": 61.0, "ram_pct": 82.0,
              "gpu_util_pct": 100.0, "disk_free_gb": 500.0, "active_apps": 8}
     # The plain report (the 3.0.5 shape) for PULSE.
-    LIVE_OLD = ("All systems nominal, sir. CPU 51 percent at 61 degrees, "
+    LIVE_OLD = ("All systems nominal, sir. CPU 51 percent at 142 degrees Fahrenheit, "
                 "memory 82 percent, GPU working hard at 100 percent, 8 windows "
                 "open.")
     USERS = ("The biggest memory users are my local brain model at 8 "
@@ -2221,7 +2221,7 @@ class PulseWhyIsRamHighTests(unittest.TestCase):
         out = self._action()
         self.assertEqual(
             out, "Memory at 82 percent, sir. " + self.USERS + " CPU 51 percent "
-                 "at 61 degrees, 8 windows open. " + self.MINE +
+                 "at 142 degrees Fahrenheit, 8 windows open. " + self.MINE +
                  " Anything further?")
         self.assertNotIn("nominal", out)
         self.assertNotIn("working hard", out)
@@ -2277,7 +2277,7 @@ class PulseWhyIsRamHighTests(unittest.TestCase):
         # The 3.0.6 asked-for pulse: nominal, GPU said as mine, no users.
         out = self._action("Jarvis, how's the computer doing?")
         self.assertEqual(
-            out, "All systems nominal, sir. CPU 51 percent at 61 degrees, "
+            out, "All systems nominal, sir. CPU 51 percent at 142 degrees Fahrenheit, "
                  "memory 82 percent, 8 windows open. " + self.MINE +
                  " Anything further?")
 

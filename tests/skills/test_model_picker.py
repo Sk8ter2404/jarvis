@@ -203,7 +203,8 @@ class CurrentModelTests(unittest.TestCase):
         with _MonolithCtx(_fake_monolith(resolved=CHAT_32B, routing={"chat": "local"})):
             out = M.current_model()
         self.assertIn("qwen 32B", out)
-        self.assertIn(CHAT_32B, out)
+        # v3.0.36 (live 2026-12-11): the raw tag is never read aloud.
+        self.assertNotIn(CHAT_32B, out)
 
     def test_falls_back_to_local_llm_model_global(self):
         # cache cold → reads LOCAL_LLM_MODEL via _get_local_llm_model absence.

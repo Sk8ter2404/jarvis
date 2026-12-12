@@ -504,7 +504,51 @@ def current_model(arg: str = "") -> str:
     if not active:
         return ("I'm not sure which local model is active, sir — I can't reach "
                 "the model selector right now.")
-    return f"I'm running on {_short_name(active)} locally, sir ({active}).{glow}"
+    # v3.0.36 (live 2026-12-11): the raw tag ("gemma4:26b-a4b-it-qat") was
+    # read aloud in brackets, and "are you using Claude or just the local
+    # one" never heard whether the Claude escalation is on. The short name
+    # only, then the escalation state.
+    return (f"I'm running on {_short_name(active)} locally, sir."
+            f"{_escalation_sentence()}{glow}")
+
+
+def _escalation_sentence() -> str:
+    """Whether a LOCAL-routed turn can reach Claude right now. Mirrors the
+    monolith's own gates, never a narrower copy (a privacy claim):
+
+    * the turn checker's retry: TURN_CHECK_MODE 'on' AND cloud_allowed =
+      _chat_cloud_allowed() or _cloud_boost_on() or
+      _turn_check_cloud_always() (the kwargs _turn_check_after builds; on
+      the local route _chat_cloud_allowed() is always False, so the boost
+      and TURN_CHECK_CLOUD_ALWAYS are what really open it);
+    * _local_then_cloud_or_honest: with the boost on, a hard turn goes to
+      Claude first; when the local model gives no answer, Claude answers if
+      _claude_reachable() or the boost is on.
+
+    "" when any gate cannot be read (never a guess). Never raises."""
+    bc = _monolith()
+    try:
+        mode = str(bc._turn_check_mode()).strip().lower()
+        chat_cloud = bool(bc._chat_cloud_allowed())
+        boost = bool(bc._cloud_boost_on())
+        always = bool(bc._turn_check_cloud_always())
+        reachable = bool(bc._claude_reachable())
+    except Exception:
+        return ""
+    retry = mode == "on" and (chat_cloud or boost or always)
+    fallback = reachable or boost
+    if boost:
+        return (" Claude boost is on: hard turns go to Claude, and so does "
+                "anything I can't answer here"
+                + (" or get wrong." if retry else "."))
+    if retry:
+        return (" Claude escalation is on: a turn I get wrong is retried on "
+                "Claude" + (", and Claude answers if the local model can't."
+                            if fallback else "."))
+    if fallback:
+        return (" Claude escalation is off, but if the local model can't "
+                "answer a turn, Claude answers it.")
+    return " Claude escalation is off right now, so everything stays on this PC."
 
 
 def _publish_brain_glow(bc) -> None:

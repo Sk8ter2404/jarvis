@@ -1156,8 +1156,8 @@ class NetworkUsageActionTests(_DecoBase):
         # up_speed/down_speed. The action must rank by speed instead of
         # giving the no-totals excuse.
         self._set_snapshot({"devices": [
-            {"name": "Streamer", "up_speed": 100, "down_speed": 9000},
-            {"name": "Browser", "up_speed": 5, "down_speed": 50},
+            {"name": "Streamer", "up_speed": 100_000, "down_speed": 9_000_000},
+            {"name": "Browser", "up_speed": 5_000, "down_speed": 50_000},
             {"name": "Idle", "up_speed": 0, "down_speed": 0},
         ]})
         out = self.actions["network_usage"]("")
@@ -1165,8 +1165,22 @@ class NetworkUsageActionTests(_DecoBase):
         self.assertIn("Streamer", out)
         self.assertLess(out.index("Streamer"), out.index("Browser"))
         self.assertNotIn("Idle", out)
-        self.assertIn("/s", out)
         self.assertNotIn("isn't reporting", out)
+
+    def test_light_speeds_are_said_as_light_in_words(self):
+        # v3.0.36 (live 2026-12-11): "3.4 KB/s", "14 B/s" were read aloud
+        # while the busiest device used a few kilobytes a second.
+        self._set_snapshot({"devices": [
+            {"name": "Phone", "up_speed": 400, "down_speed": 3081},
+            {"name": "Plug", "up_speed": 4, "down_speed": 10},
+        ]})
+        out = self.actions["network_usage"]("")
+        self.assertIn("light", out)
+        self.assertIn("Phone", out)
+        self.assertIn("3.4 kilobytes a second", out)
+        self.assertNotIn("KB", out)
+        self.assertNotIn("B/s", out)
+        self.assertNotIn("Plug", out)
 
     def test_totals_preferred_over_speeds(self):
         self._set_snapshot({"devices": [
@@ -1300,7 +1314,17 @@ class TopologyStatusRefreshActionTests(_DecoBase):
         out = self.actions["deco_status"]("")
         self.assertIn("Deco mesh nominal", out)
         self.assertIn("3 of 5", out)
-        self.assertIn("old", out)
+        # v3.0.36: a fresh reading's age is never read aloud.
+        self.assertNotIn("snapshot", out)
+        self.assertNotIn("old", out)
+
+    def test_status_says_a_stale_reading_in_minutes(self):
+        self._set_snapshot({
+            "fetched_at": time.time() - 40 * 60,
+            "topology": {"online": 3, "clients_total": 5}})
+        out = self.actions["deco_status"]("")
+        self.assertIn("40 minutes old", out)
+        self.assertNotIn("s old", out.replace("minutes old", ""))
 
     def test_status_refreshes_when_no_cache(self):
         with mock.patch.object(self.mod, "_current_snapshot", return_value=None), \

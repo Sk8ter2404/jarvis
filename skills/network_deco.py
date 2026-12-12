@@ -115,6 +115,7 @@ DECO_HOST_DEFAULT = os.environ.get("DECO_HOST", "192.168.1.1")
 # (env DECO_SUBNET_PREFIX overrides) so it follows whatever LAN you're on.
 DECO_SUBNET_PREFIX = os.environ.get("DECO_SUBNET_PREFIX") or DECO_HOST_DEFAULT.rsplit(".", 1)[0] + "."
 POLL_INTERVAL_SECONDS = 5 * 60       # cache topology snapshots every 5m
+STALE_SNAPSHOT_S = 15 * 60           # deco_status says the age past this
 INITIAL_DELAY_SECONDS = 15           # let the rest of JARVIS settle first
 
 # OUIs that identify TP-Link Deco mesh hardware. Used by the boot-time
@@ -679,6 +680,39 @@ def _fmt_bytes(n: Any) -> str:
     return f"{n:.1f} PB"
 
 
+def _spoken_bytes(n: Any) -> str:
+    """Bytes said in words for the voice: 3481 -> "3.4 kilobytes" (never
+    "KB"/"B", which the voice reads letter by letter - live 2026-12-11)."""
+    try:
+        n = float(n)
+    except Exception:
+        return "an unknown amount"
+    for unit in ("bytes", "kilobytes", "megabytes", "gigabytes", "terabytes"):
+        if n < 1024 or unit == "terabytes":
+            return f"{n:.0f} {unit}" if unit == "bytes" else f"{n:.1f} {unit}"
+        n /= 1024
+    return f"{n:.1f} terabytes"
+
+
+# A client name the Deco made up (no one named it): "Amazon-7F3A2B",
+# "android-5c1e...", "ESP_1A2B3C", a bare IP or MAC. Read by ear these are
+# noise (live 2026-12-11: the first 10 alphabetically were all of them).
+_GENERIC_NAME_RE = re.compile(
+    r"^(?:\d{1,3}(?:\.\d{1,3}){3}|(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|"
+    r"an unnamed device|unknown|.*[0-9a-f]{6,}.*|"
+    r"(?:android|amazon|esp|espressif|galaxy|wlan|tuya|smartplug|"
+    r"smart[-_ ]plug|wiz|lwip|unnamed)[-_ ]?\w*)$", re.IGNORECASE)
+
+
+def _is_generic_name(name: str) -> bool:
+    return bool(_GENERIC_NAME_RE.match(str(name or "").strip()))
+
+
+# Bandwidth below this (bytes/s, up+down, busiest device) is "light": the
+# list of a few KB/s each is not worth reading out.
+LIGHT_USAGE_BPS = 100 * 1024
+
+
 # ── registered actions ────────────────────────────────────────────
 def _act_who_is_on_wifi(_: str = "") -> str:
     snap = _current_snapshot() or _refresh_snapshot()
@@ -689,10 +723,24 @@ def _act_who_is_on_wifi(_: str = "") -> str:
     if not devices:
         return "Nobody's on the WiFi at the moment, sir."
     names = sorted({_device_name(d) for d in devices})
-    if len(names) > 12:
-        head = ", ".join(names[:10])
-        return (f"{len(names)} clients online, sir — {head}, and "
-                f"{len(names) - 10} more.")
+    # v3.0.36: the devices someone named first; the Deco's own auto-names
+    # (Amazon-7F3A2B ...) are counted, never read out.
+    named = [n for n in names if not _is_generic_name(n)]
+    generic = len(names) - len(named)
+    if len(names) > 12 or generic:
+        head = named[:8]
+        rest = len(names) - len(head)
+        if not head:
+            return (f"{len(names)} clients online, sir, none of them with a "
+                    f"real name - phones, smart plugs and the like.")
+        tail = ""
+        if rest:
+            tail = f", and {rest} more"
+            if generic:
+                tail += (" with no real name" if generic == rest
+                         else f" ({generic} with no real name)")
+        return (f"{len(names)} clients online, sir — {', '.join(head)}"
+                f"{tail}.")
     return f"{len(names)} clients online, sir: " + ", ".join(names) + "."
 
 
@@ -701,17 +749,32 @@ def _act_is_printer_online(_: str = "") -> str:
     if not snap:
         return ("I can't reach the Deco right now, sir. "
                 + (_state.get("last_error") or "Check DECO_PASSWORD."))
+    # v3.0.36 (live 2026-12-11, 2 of 2): the FIRST printer-like client was
+    # the answer, so the 3D printer was never checked when a paper printer
+    # sorted ahead of it, and the IP address was read aloud. Every printer
+    # the Deco sees is said, the 3D printer first, by name only.
+    found = []
     for d in snap.get("devices", []):
         ip   = d.get("ip") or ""
         name = (_device_name(d) or "").lower()
-        looks_like_printer = (
-            ip in _PRINTER_IPS
-            or any(hint in name for hint in _PRINTER_NAME_HINTS)
-        )
-        if looks_like_printer:
+        if ip in _PRINTER_IPS:
+            found.append((0, d))
+        elif "bambu" in name:
+            found.append((1, d))
+        elif any(hint in name for hint in _PRINTER_NAME_HINTS):
+            found.append((2, d))
+    if found:
+        found.sort(key=lambda rd: rd[0])
+        bits = []
+        for _rank, d in found[:3]:
+            state = "online" if _is_online(d) else "offline"
+            bits.append(f"{_device_name(d)} is {state}")
+        if len(bits) == 1:
+            d = found[0][1]
             if _is_online(d):
-                return f"The printer is online, sir — {_device_name(d)} at {ip}."
-            return f"The printer appears offline, sir — last known at {ip}."
+                return f"The printer is online, sir — {_device_name(d)}."
+            return f"The printer appears offline, sir — {_device_name(d)}."
+        return "Printers, sir: " + "; ".join(bits) + "."
     return ("I don't see a printer in the Deco client list, sir. "
             "Try `is_device_online printer` with a more specific name.")
 
@@ -757,7 +820,7 @@ def _act_network_usage(_: str = "") -> str:
     ranked = [d for d in ranked if total(d) > 0]
     if ranked:
         top = ranked[:5]
-        parts = [f"{_device_name(d)} ({_fmt_bytes(total(d))})" for d in top]
+        parts = [f"{_device_name(d)} ({_spoken_bytes(total(d))})" for d in top]
         return "Top bandwidth users, sir: " + "; ".join(parts) + "."
     # No byte totals on this firmware — fall back to instantaneous
     # up/down speeds, which the Deco does report per client.
@@ -766,8 +829,16 @@ def _act_network_usage(_: str = "") -> str:
     if not ranked:
         return ("The Deco isn't reporting per-client byte totals on this "
                 "firmware, sir. Topology and online state only.")
-    top = ranked[:5]
-    parts = [f"{_device_name(d)} ({_fmt_bytes(speed(d))}/s)" for d in top]
+    # v3.0.36 (live 2026-12-11): a list of "3.4 KB/s", "14 B/s" was read out
+    # when the busiest client used a few kilobytes a second. Light use is
+    # said as light; the rates are said in words.
+    if speed(ranked[0]) < LIGHT_USAGE_BPS:
+        return (f"Bandwidth use is light right now, sir - the busiest device, "
+                f"{_device_name(ranked[0])}, is only using about "
+                f"{_spoken_bytes(speed(ranked[0]))} a second.")
+    top = [d for d in ranked[:5] if speed(d) >= LIGHT_USAGE_BPS / 10] or ranked[:1]
+    parts = [f"{_device_name(d)} ({_spoken_bytes(speed(d))} a second)"
+             for d in top]
     return "Top bandwidth users right now, sir: " + "; ".join(parts) + "."
 
 
@@ -839,9 +910,13 @@ def _act_deco_status(_: str = "") -> str:
                 + (_state.get("last_error") or ""))
     age = max(0.0, time.time() - float(snap.get("fetched_at") or 0))
     topo = snap.get("topology") or {}
+    # v3.0.36: "snapshot 253s old" was read aloud (live 2026-12-11). The
+    # age is said only when the reading is stale, in minutes.
+    stale = ""
+    if age >= STALE_SNAPSHOT_S:
+        stale = f" That reading is {int(age // 60)} minutes old."
     return (f"Deco mesh nominal, sir — {topo.get('online', 0)} of "
-            f"{topo.get('clients_total', 0)} clients online, "
-            f"snapshot {int(age)}s old.")
+            f"{topo.get('clients_total', 0)} clients online.{stale}")
 
 
 def _act_deco_refresh(_: str = "") -> str:
