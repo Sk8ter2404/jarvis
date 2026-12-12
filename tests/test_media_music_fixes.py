@@ -361,10 +361,14 @@ class PromptTests(unittest.TestCase):
         self.assertIn("While music is paused", section)
 
     def test_music_examples(self):
+        # Kept short (scorecard 12-11 multi-01 / n066: these lines must not
+        # push a streaming turn over the prompt budget). A bare 'resume' is
+        # the music; "on YouTube Music" is youtube_music (also code-routed by
+        # dispatcher.youtube_music_route).
         text = prompts.PC_CONTROL_PROMPT
-        self.assertIn("'resume' / 'resume it' / 'unpause' (music paused)", text)
-        self.assertIn("[ACTION: resume_music]", text)
-        self.assertIn("[ACTION: youtube_music, Clair de Lune]", text)
+        self.assertIn("'resume' / 'resume the music'    → [ACTION: resume_music]",
+                      text)
+        self.assertIn("youtube_music, <query>     — YouTube Music\n", text)
 
 
 if __name__ == "__main__":
