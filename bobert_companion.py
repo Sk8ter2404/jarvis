@@ -36327,47 +36327,52 @@ def _streaming_find_text_and_activate(cfg: dict, text: str) -> bool:
     return True
 
 
+def _itunes_get_json(url: str) -> dict:
+    """GET one public iTunes Search / Lookup API URL and parse its JSON (no
+    auth, no key; 6 s timeout). Raises on any failure."""
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": "JARVIS/1.0"})
+    with urllib.request.urlopen(req, timeout=6.0) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
 def _apple_music_resolve_track(query: str) -> dict | None:
     """Resolve a free-text music query to an EXACT Apple Music track via the
     public iTunes Search API (no auth, no key). Returns
-    {"name", "artist", "track_id", "url"} for the top song match, or None on
-    any failure (network, no results, bad JSON) so the caller falls back to the
-    ordinary search-page flow.
+    {"name", "artist", "track_id", "url"} for the song he meant, or None on
+    any failure (network, no results, bad JSON) or a weak match with no
+    artist named, so the caller falls back to the ordinary search-page flow.
 
     Why this exists: the modern music.apple.com SEARCH page cannot be driven
     reliably by keyboard — Tab+Enter lands on a song row's "..." overflow menu
     and never starts playback (confirmed live, 2026-06-04). Opening the track's
     own detail page (the API's trackViewUrl) instead lands on a page with the
-    single large Play button the play_button strategy already targets."""
+    single large Play button the play_button strategy already targets.
+
+    v3.0.38 (brief L, sheet J-551): live 2026-12-13 a misheard title took the
+    API's FIRST hit - a different song by the same artist. core.song_match
+    now scores every candidate's title and artist against what was heard
+    (sound-alike words, dropped words, version tags) with a second lookup
+    among the artist's own songs when the title is weak, and logs one
+    '[music-resolve]' line. A "<title> by <artist>" ask with no clear good
+    match returns {"unsure": True, "line": <honest line>} - the caller says
+    it instead of playing a random hit. Never raises."""
     q = (query or "").strip()
     if not q:
         return None
-    import urllib.request
-    api = ("https://itunes.apple.com/search?term="
-           + urllib.parse.quote(q)
-           + "&entity=song&limit=1&media=music")
     try:
-        req = urllib.request.Request(api, headers={"User-Agent": "JARVIS/1.0"})
-        with urllib.request.urlopen(req, timeout=6.0) as resp:
-            data = json.loads(resp.read().decode("utf-8", "replace"))
+        from core import song_match as _sm
+        res = _sm.resolve(q, _itunes_get_json,
+                          log=lambda line: print(f"  {line}", flush=True))
     except Exception as e:
         print(f"  [auto-play] iTunes resolve failed for '{q}': {e}", flush=True)
         return None
-    results = data.get("results") or []
-    if not results:
-        print(f"  [auto-play] iTunes resolve: no song match for '{q}'", flush=True)
-        return None
-    r = results[0]
-    url, name = r.get("trackViewUrl"), r.get("trackName")
-    if not url or not name:
-        return None
-    url = url.split("&uo=")[0]   # drop the affiliate tracking param
-    return {
-        "name": name,
-        "artist": r.get("artistName") or "",
-        "track_id": r.get("trackId"),
-        "url": url,
-    }
+    if res.status == "match" and res.track and res.track.get("url"):
+        return dict(res.track)
+    if res.status == "unsure":
+        return {"unsure": True, "line": _sm.unsure_line(res),
+                "closest": list(res.closest)}
+    return None
 
 
 def _vision_click_backend_available() -> bool:
@@ -37792,6 +37797,11 @@ def _streaming_auto_play_steps(service_key: str, query: str) -> str:
         # that cannot press anything (_music_quiet_play_steps).
         return _music_quiet_play(cfg, service_key, q, None, uia=True)
     resolved = _apple_music_resolve_track(q) if cfg.get("resolve_itunes") else None
+    if resolved and resolved.get("unsure"):
+        # Brief L: a "<title> by <artist>" ask with no clear catalog match is
+        # said honestly (the closest 1-3) - never a random hit played.
+        from core.failure_markers import TERMINAL_FAILURE_PREFIX as _TFP
+        return _TFP + str(resolved.get("line") or "")
     yt_resolved = None
     if not resolved and cfg.get("resolve_youtube"):
         # Deterministic YouTube activation: first organic videoId from the
@@ -47508,6 +47518,83 @@ def _emit_mid_task_status(name: str, arg: str, fired_flag: list[bool]) -> None:
         print(f"  [mid_task_status] speak failed for {name}: {_e}")
 
 
+# ── Music progress line (v3.0.38, brief K) ─────────────────────────────────
+# Live 2026-12-13: after the early mid-task line a slow play (cold Chrome, a
+# playlist page loading, a retry) ran 30+ s in silence. A music / video play
+# still running MUSIC_PROGRESS_LINE_DELAY_S after it started says ONE short
+# line (core.music_progress): never twice, never after it returned, never
+# over his voice or a line already playing, never muted / standby / focus /
+# DND / night-owl / game (the processing filler's gates). Spoken by _speak
+# on a daemon thread - the mid-task status line's path.
+_music_progress_line = None
+
+
+def _music_progress_wanted(name: str) -> bool:
+    """A music / video play action that gets the progress line. Never
+    raises."""
+    try:
+        return bool(globals().get("MUSIC_PROGRESS_LINE_ENABLED", True)
+                    and name in LONG_RUNNING_ACTIONS
+                    and name not in _FIRE_AND_EXIT_ACTIONS
+                    and _MID_TASK_STATUS_BUCKET.get(name) in ("music",
+                                                              "streaming"))
+    except Exception:
+        return False
+
+
+def _music_progress_suppressed() -> str | None:
+    """Why the progress line must wait now, or None. Never raises (an error
+    is a reason)."""
+    try:
+        why = _filler_suppressed(transient_ok=True, for_status=True)
+        if why:
+            return why
+        if _utterance_in_progress[0]:
+            return "owner speaking"
+        if (_SPEAK_LOCK.locked() or _tts_playback_active[0]
+                or _filler_on_device[0]):
+            return "speaking"
+        return None
+    except Exception:
+        return "error"
+
+
+def _music_progress_start(name: str):
+    """Arm the progress line for this play and start its watcher; the token
+    for _music_progress_stop, or None. Never raises."""
+    global _music_progress_line
+    try:
+        if not _music_progress_wanted(name):
+            return None
+        from core import music_progress as _mp
+        if _music_progress_line is None:
+            _music_progress_line = _mp.ProgressLine()
+        pl = _music_progress_line
+        delay = float(globals().get("MUSIC_PROGRESS_LINE_DELAY_S",
+                                    _mp.DEFAULT_DELAY_S))
+        token = pl.arm(name, delay_s=delay)
+        threading.Thread(
+            target=_mp.run_watch, args=(pl, token),
+            kwargs={"suppressed": _music_progress_suppressed,
+                    "speak": _speak,
+                    "log": lambda line: print(f"  {line}", flush=True)},
+            name="music-progress", daemon=True).start()
+        return token
+    except Exception as _e:
+        print(f"  [music-progress] start failed for {name}: {_e}")
+        return None
+
+
+def _music_progress_stop(token) -> None:
+    """The play returned: its progress line can no longer be said. Never
+    raises."""
+    try:
+        if token is not None and _music_progress_line is not None:
+            _music_progress_line.finish(token)
+    except Exception:
+        pass
+
+
 # Reactive hallucinated-execution check. When a reply with no [ACTION: ...]
 # token CLAIMS JARVIS acted ("Restarting now, sir." with no restart emitted),
 # parse_and_run_actions appends a synthetic _unverified_claim result so the
@@ -51462,6 +51549,7 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
             except Exception as _e:
                 print(f"  [mid_task_status] timer start failed for {name}: {_e}")
                 _mid_task_timer = None
+        _music_progress_token = _music_progress_start(name)
         try:
             # Draft preview / confirmation gate. Every send_* action routes
             # through the middleware so the user always hears the draft body
@@ -51536,6 +51624,7 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
                 except Exception:
                     pass
         finally:
+            _music_progress_stop(_music_progress_token)
             # Stop the mid-task status timer. If it hasn't fired yet,
             # cancel() prevents it from firing. If it's already mid-speech,
             # join() briefly so the bridge line finishes before the main
@@ -54262,7 +54351,8 @@ def _filler_barge_in_live() -> bool:
     return False
 
 
-def _filler_suppressed(transient_ok: bool = False) -> str | None:
+def _filler_suppressed(transient_ok: bool = False,
+                       for_status: bool = False) -> str | None:
     """First reason the filler must stay silent, or None. Checked at arm time
     AND again inside _SPEAK_LOCK right before claim(). With ``transient_ok``
     (arm time, warm) a live mic capture is not a reason: at arm time the only
@@ -54271,9 +54361,14 @@ def _filler_suppressed(transient_ok: bool = False) -> str | None:
     the filler on a third of all turns — the in-lock check and claim() still
     keep every clip out of every capture. Uses sys.modules.get
     only — skills load as skill_<name>, and importing skills.x would create a
-    second, stale copy. Never raises (an error is itself a reason)."""
+    second, stale copy. With ``for_status`` (the music progress line,
+    v3.0.38 brief K, spoken through _speak in any voice) the filler's own
+    switch, its clip backend and the barge-in listener are not reasons - the
+    mute / standby / focus / DND / night-owl / game / realtime gates are.
+    Never raises (an error is itself a reason)."""
     try:
-        if not globals().get("PROCESSING_FILLER_ENABLED", False):
+        if (not for_status
+                and not globals().get("PROCESSING_FILLER_ENABLED", False)):
             return "disabled"
         if _tts_muted[0]:
             return "tray-mute"
@@ -54286,7 +54381,7 @@ def _filler_suppressed(transient_ok: bool = False) -> str | None:
         # Raw read on purpose: focus_mode_active() self-heals and fires a recap.
         if _focus_mode[0]:
             return "focus"
-        if _tts_engine_kind() not in ("kokoro", "clone"):
+        if not for_status and _tts_engine_kind() not in ("kokoro", "clone"):
             # Clips are rendered on CPU Kokoro, or by the clone voice server
             # while it is active (a bounded HTTP render, cached); anything
             # else (network edge-tts under the lock, the in-process GPU
@@ -54305,7 +54400,7 @@ def _filler_suppressed(transient_ok: bool = False) -> str | None:
         if getattr(getattr(sys.modules.get("skill_game_mode"), "_st", None),
                    "active", False):
             return "game"
-        if _filler_barge_in_live():
+        if not for_status and _filler_barge_in_live():
             return "barge-in"
         if not transient_ok and _filler_mic_capture_live():
             return "mic-capture"

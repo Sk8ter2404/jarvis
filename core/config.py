@@ -1919,6 +1919,19 @@ MID_TASK_STATUS_ENABLED = True
 MID_TASK_STATUS_DELAY   = 8.0      # seconds before the dry status line fires
 
 
+# ─── Music progress line (v3.0.38) ─────────────────────────────────────
+# A music / video play (play_music, play_playlist, apple_music, YouTube,
+# the streaming services ...) still running MUSIC_PROGRESS_LINE_DELAY_S
+# seconds after it started (a cold Chrome, a slow playlist page, a retry)
+# says ONE short "Still working on it, sir." style line
+# (core/music_progress.py): never twice per request, never after the play
+# returned, never over the owner's voice or another line, never muted /
+# standby / focus / do-not-disturb / night-owl / game mode. A busy moment
+# waits for a gap of up to 20 s, then the line is dropped. False: no line.
+MUSIC_PROGRESS_LINE_ENABLED = True
+MUSIC_PROGRESS_LINE_DELAY_S = 13.0   # seconds into the play before the line
+
+
 # ─── Processing filler ("Just a moment, sir." while a voice turn thinks) ──
 # Owner request 2026-09-06. When a SPOKEN command is still being processed
 # PROCESSING_FILLER_DELAY seconds after the transcript was accepted and
