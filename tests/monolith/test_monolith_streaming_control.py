@@ -77,6 +77,12 @@ class _StreamingBase(_Base):
         self.find = self._p(self.bc, "find_click_target", return_value=None)
         self.fg = self._p(self.bc, "_read_focused_window",
                           return_value=(None, "", None))
+        # v3.0.38 takes a media-session snapshot before every open (review S4).
+        # Fake it as unreadable (None) - what the real call returns when the
+        # session list cannot be read - so no test reaches the owner's real
+        # media sessions (the hermetic input-guard refused 5 such reaches).
+        self.snap = self._p(self.bc, "_streaming_sessions_snapshot",
+                            return_value=None)
 
 
 # ════════════════════════════════════════════════════════════════════════════
