@@ -573,6 +573,75 @@ def settle_transport(op: str, before: dict, after: dict, verdict: str) -> str:
         return "stuck"
 
 
+# Round 2 live retest (2026-12-14, R5): "skip this song" said "skipped to
+# <A>" while the session went on to <B> a moment later - the first title
+# change was taken as the answer. After a skip the title must hold this
+# long (polled, up to _SKIP_SETTLE_MAX_S, never a second skip).
+_SKIP_STABLE_S = 1.0
+_SKIP_SETTLE_MAX_S = 3.5
+
+
+async def _settle_after_skip(read_state, first: dict, sleep=None,
+                             max_s: float = _SKIP_SETTLE_MAX_S,
+                             stable_s: float = _SKIP_STABLE_S,
+                             poll_s: float = _VERIFY_POLL_S) -> dict:
+    """The session state once a skip's new title has HELD for ``stable_s``
+    (``first``: the read that first showed the change; ``read_state``: an
+    async re-read of the same session), or the last read after ``max_s``.
+    Only reads - never calls the transport again. Never raises (``first``
+    on an error)."""
+    try:
+        sleep = sleep or asyncio.sleep
+        last = dict(first or {})
+        title = _fold(last.get("title"))
+        held, waited = 0.0, 0.0
+        while waited < max_s and held < stable_s:
+            await sleep(poll_s)
+            waited += poll_s
+            cur = await read_state()
+            t = _fold((cur or {}).get("title"))
+            if t and t != title:
+                title, held = t, 0.0
+                last = dict(cur)
+            else:
+                held += poll_s
+                if t:
+                    last = dict(cur)
+        return last
+    except Exception:
+        return dict(first or {})
+
+
+def no_next_outcome(status, span_s) -> str:
+    """What a disabled next / previous means (round 2, R6: a PAUSED video
+    was answered "That's a live stream"): ``"idle"`` when the session is not
+    playing (nothing JARVIS can skip is playing), ``"no_next"`` (a live
+    stream) only when it plays and its timeline has no end, ``"no_queue"``
+    when it plays a track with an end but has nothing queued. ``span_s``:
+    the timeline's end - start in seconds, None when unreadable. Pure."""
+    try:
+        if str(status or "") != "playing":
+            return "idle"
+        if span_s is None or float(span_s) <= 0:
+            return "no_next"
+        return "no_queue"
+    except Exception:
+        return "idle"
+
+
+def _timeline_span_s(sess) -> "float | None":  # pragma: no cover - winrt-only
+    """end - start of a WinRT session's timeline in seconds, or None."""
+    try:
+        tl = sess.get_timeline_properties()
+
+        def _s(v):
+            return (v.total_seconds() if hasattr(v, "total_seconds")
+                    else float(getattr(v, "duration", v)) / 1e7)
+        return _s(tl.end_time) - _s(tl.start_time)
+    except Exception:
+        return None
+
+
 _last_transport: dict = {"title": "", "artist": "", "op": "",
                          "before_title": None}
 
@@ -641,7 +710,8 @@ async def _transport_async(op: str, web_player_titles,
             enabled = (ctl.is_next_enabled if op == "next"
                        else ctl.is_previous_enabled)
             if not enabled:
-                return "no_next", app
+                return (no_next_outcome(infos[idx].get("status"),
+                                        _timeline_span_s(sess)), app)
         except Exception:
             pass
 
@@ -681,6 +751,9 @@ async def _transport_async(op: str, web_player_titles,
             break
         await asyncio.sleep(_VERIFY_POLL_S)
         waited += _VERIFY_POLL_S
+    if verdict == "done" and op in ("next", "prev"):
+        # R5: answer with the title that SETTLED, not the first change.
+        last = await _settle_after_skip(_read_state, last)
     verdict = settle_transport(op, before, last, verdict)
     if verdict == "stuck":
         return "stuck", app
@@ -715,18 +788,21 @@ def _default_transport(op: str, web_player_titles=(),
 
     t = threading.Thread(target=_run, name="smtc-transport", daemon=True)
     t.start()
-    t.join(_TRANSPORT_TIMEOUT_S + _VERIFY_WAIT_S)
+    t.join(_TRANSPORT_TIMEOUT_S + _VERIFY_WAIT_S + _SKIP_SETTLE_MAX_S)
     if "e" in box:
         raise box["e"]
     return box.get("v", ("failed", None))
 
 
 # "stuck": the session accepted the call but its state never changed (LIVE
-# 123). "no_next": next / previous are disabled (a live stream).
+# 123). "no_next": next / previous are disabled on a playing live stream;
+# "idle": disabled on a session that is not playing (nothing JARVIS can
+# skip plays); "no_queue": disabled on a playing track with nothing queued
+# (round 2, no_next_outcome).
 # "restarted": a previous that started the same track over, proved by the
 # session's timeline (settle_transport).
 _TRANSPORT_OUTCOMES = ("done", "already", "none", "failed", "not_music",
-                       "stuck", "no_next", "restarted")
+                       "stuck", "no_next", "restarted", "idle", "no_queue")
 
 
 def transport(op: str, web_player_titles=(),

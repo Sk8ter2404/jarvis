@@ -288,47 +288,35 @@ class ShufflePlaylistEndToEndTests(MonolithGlobalsTestCase):
 @requires_monolith
 @mock.patch("core.media_now_playing._available", False)   # no real SMTC
 class PlaylistFlowMonitorPinTests(MonolithGlobalsTestCase):
-    def test_every_vision_step_uses_the_player_monitor(self):
+    def test_no_vision_step_runs_for_a_playlist(self):
+        # v3.0.38 round 2 review (2026-12-14): the vision steps this pinned
+        # to the player's monitor moved his mouse - a playlist never runs
+        # them now (UI Automation by name, or an honest line).
         bc = self.bc
-        win = _Win(4242, "Apple Music - Web Player - Google Chrome")
-        with mock.patch.object(bc, "_open_url_in_browser", return_value="chrome"), \
-                mock.patch.object(bc, "_find_browser_window_matching",
-                                  return_value=win), \
-                mock.patch.object(bc, "_ensure_window_visible_maximized",
-                                  return_value=True), \
-                mock.patch.object(bc, "_monitor_name_for_window",
-                                  return_value="left"), \
+        with mock.patch.object(bc, "_open_url_in_browser",
+                               return_value="chrome") as oub, \
                 mock.patch.object(bc.time, "sleep"), \
                 mock.patch.multiple(bc, SCREEN_VISION_ENABLED=True,
                                     UI_AUTOMATION_ENABLED=True), \
                 mock.patch.object(bc, "_vision_click_backend_available",
                                   return_value=True), \
-                mock.patch.object(bc, "_streaming_find_with_retry",
-                                  side_effect=[None, (12, 13)]) as fwr, \
-                mock.patch.object(bc, "find_click_target",
-                                  side_effect=[(1, 1), (2, 2)]) as fct, \
-                mock.patch.object(bc, "ui_click"), \
-                mock.patch.object(bc, "_streaming_play_and_verify",
-                                  return_value="playing 'workout'") as pv, \
+                mock.patch.object(bc, "_music_uia_ready", return_value=False), \
+                mock.patch.object(bc, "_streaming_find_with_retry") as fwr, \
+                mock.patch.object(bc, "find_click_target") as fct, \
+                mock.patch.object(bc, "ui_click") as click, \
+                mock.patch.object(bc, "_streaming_play_and_verify") as pv, \
                 mock.patch.object(bc, "_stop_jarvis_music_players",
                                   return_value=0), \
-                mock.patch.object(bc, "_music_note_visible_session"), \
                 mock.patch.object(bc, "_minimize_no_activate",
-                                  return_value=True), \
+                                  return_value=True) as mini, \
                 mock.patch.object(bc, "_restore_foreground",
                                   return_value=False), \
                 mock.patch.dict(bc._JARVIS_MEDIA_WINDOW_HWND, {}, clear=True):
-            # (the players stop, media-session note, minimize and foreground
-            # hand-back of the Apple path - 2026-12-12 - are real boundaries)
             out = bc._apple_music_play_playlist("workout")
-            self.assertEqual(bc._JARVIS_MEDIA_WINDOW_HWND.get("apple_music"), 4242)
-        self.assertEqual(out, "playing 'workout'")
-        self.assertEqual(fwr.call_count, 2)
-        self.assertEqual(fct.call_count, 2)
-        for call in fwr.call_args_list + fct.call_args_list:
-            self.assertEqual(call.kwargs.get("monitor"), "left", call)
-        # ...and the play / verify step inherits it through cfg.
-        self.assertEqual(pv.call_args.args[0].get("vision_monitor"), "left")
+            self.assertNotIn("apple_music", bc._JARVIS_MEDIA_WINDOW_HWND)
+        self.assertIn("won't take your mouse or keyboard", out)
+        for m in (oub, fwr, fct, click, pv, mini):
+            m.assert_not_called()
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -367,11 +355,13 @@ class MediaWindowIsTheNewOneTests(MonolithGlobalsTestCase):
             self.assertIsNone(bc._find_browser_window_matching(
                 ["apple music"], exclude={111, 222}))
 
-    def test_search_flow_records_and_maximizes_only_the_new_window(self):
+    def test_a_song_without_ui_automation_touches_no_window(self):
+        # v3.0.38 round 2 review (2026-12-14): the search flow this pinned
+        # (open, adopt, MAXIMIZE the new window) is the old keyboard /
+        # vision route music never takes now - with UI Automation not ready
+        # nothing is opened, recorded, maximized or activated.
         bc = self.bc
         owner, new = _Win(111, self.OWNER), _Win(222, self.NEW)
-        # Before the open only the owner's window exists; after it, his window
-        # is STILL first in z-order (the new one was refused the foreground).
         gw = _fake_gw([owner], [owner, new])
         with mock.patch.dict(sys.modules, {"pygetwindow": gw}), \
                 mock.patch.object(bc, "_apple_music_resolve_track",
@@ -385,11 +375,14 @@ class MediaWindowIsTheNewOneTests(MonolithGlobalsTestCase):
                 mock.patch.object(bc.time, "sleep"), \
                 mock.patch.multiple(bc, SCREEN_VISION_ENABLED=False,
                                     UI_AUTOMATION_ENABLED=False), \
+                mock.patch.object(bc, "_music_uia_ready", return_value=False), \
                 mock.patch.dict(bc._JARVIS_MEDIA_WINDOW_HWND, {}, clear=True):
-            bc._streaming_auto_play("apple_music", "thriller")
-            self.assertEqual(bc._JARVIS_MEDIA_WINDOW_HWND.get("apple_music"), 222)
-        maxi.assert_called_once_with(222)
+            out = bc._streaming_auto_play("apple_music", "thriller")
+            self.assertNotIn("apple_music", bc._JARVIS_MEDIA_WINDOW_HWND)
+        self.assertIn("won't take your mouse or keyboard", out)
+        maxi.assert_not_called()
         self.assertEqual(owner.activated, 0, "the owner's window was touched")
+        self.assertEqual(new.activated, 0)
 
     def test_no_new_window_records_nothing(self):
         bc = self.bc

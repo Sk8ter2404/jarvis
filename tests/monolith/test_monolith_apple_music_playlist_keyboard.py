@@ -18,6 +18,12 @@ Now:
   * the play step presses "Shuffle" the same way before any vision click;
   * keys only ever go to the window JARVIS opened, re-checked before each.
 
+v3.0.38 round 2 review (2026-12-14): that keyboard / vision route took the
+focus and moved his mouse, so a playlist never reaches it any more (UI
+Automation by name, or an honest line - NoKeyboardOrVisionFallbackTests).
+What stays tested here: the link lookup, the title check and the
+find_text_play strategy itself.
+
 Every UI / window call is mocked: nothing here reaches a real window.
 """
 from __future__ import annotations
@@ -126,59 +132,20 @@ class _PlaylistBase(MonolithGlobalsTestCase):
 class DirectLinkTests(_PlaylistBase):
     links = {"Road Trip": "https://music.apple.com/library/playlist/p.AbC123"}
 
-    def test_a_named_link_opens_the_playlist_page_without_any_vision(self):
-        out = self.bc._apple_music_play_playlist("road trip")
-        self.assertEqual(self.opened,
-                         ["https://music.apple.com/library/playlist/p.AbC123"])
-        self.find.assert_not_called()
-        self.fct.assert_not_called()
-        self.assertEqual(out, "playing 'road trip' on Apple Music")
-        cfg = self.pv.call_args.args[0]
-        self.assertEqual(cfg["play_strategies"][0], "find_text_play")
-        self.assertEqual(cfg["keyboard_play_text"], "Shuffle")
-
     def test_apostrophes_and_case_do_not_matter(self):
         with mock.patch.object(self.bc, "APPLE_MUSIC_PLAYLIST_LINKS",
                                {"Taylor’s Mix": "https://music.apple.com/x"}):
             self.assertEqual(self.bc._apple_music_playlist_link("taylors mix"),
                              "https://music.apple.com/x")
 
-    def test_a_link_that_is_not_apple_music_is_never_opened(self):
+    def test_a_link_that_is_not_apple_music_is_never_used(self):
         with mock.patch.object(self.bc, "APPLE_MUSIC_PLAYLIST_LINKS",
-                               {"road trip": "https://example.com/p"}), \
-                self._titles(_LIB_TITLE):
-            self.bc._apple_music_play_playlist("road trip")
-        # v3.0.38: the library's real playlists page (the old
-        # /library/playlists was a dead page, live 2026-12-13).
-        self.assertEqual(self.opened,
-                         ["https://music.apple.com/library/all-playlists/"])
+                               {"road trip": "https://example.com/p"}):
+            self.assertIsNone(self.bc._apple_music_playlist_link(
+                "road trip", saved=False))
 
 
-class KeyboardOpenTests(_PlaylistBase):
-    def test_the_playlist_opens_by_keyboard_and_vision_is_never_asked(self):
-        with self._titles(_LIB_TITLE, _PL_TITLE):
-            out = self.bc._apple_music_play_playlist("road trip")
-        self.assertEqual(self.keys, [("hotkey", "ctrl", "f"),
-                                     ("type", "road trip"),
-                                     ("press", "esc"),
-                                     ("press", "enter")])
-        self.find.assert_not_called()
-        self.fct.assert_not_called()
-        self.pv.assert_called_once()
-        self.assertEqual(out, "playing 'road trip' on Apple Music")
-
-    def test_a_playlist_whose_name_holds_the_one_asked_for_is_not_it(self):
-        """Chrome's find matches substrings, so asking for "Mix" can land on
-        "Taylor's Mix" earlier on the page and Enter opens it. Its title holds
-        "mix", which used to confirm it: the wrong playlist played and JARVIS
-        said "playing 'Mix'" (2026-10-02 review). Vision gets the next try."""
-        with self._titles(_LIB_TITLE,
-                          "\u200eTaylor\u2019s Mix - Apple Music - Google Chrome"):
-            out = self.bc._apple_music_play_playlist("mix")
-        self.pv.assert_not_called()
-        self.assertTrue(self.find.called, "the vision tile search never ran")
-        self.assertIn("couldn't find a playlist named 'mix'", out)
-
+class TitleCheckTests(_PlaylistBase):
     def test_the_title_must_lead_with_the_playlist_name(self):
         names = self.bc._title_names_playlist
         for title, name in (
@@ -196,48 +163,46 @@ class KeyboardOpenTests(_PlaylistBase):
                 ("Mix - Apple Music", "")):
             self.assertFalse(names(title, name), (title, name))
 
-    def test_an_unconfirmed_keyboard_open_falls_back_to_vision(self):
-        # The title never changes: the find matched nothing it could open.
-        with self._titles(_LIB_TITLE):
-            out = self.bc._apple_music_play_playlist("road trip")
-        self.assertTrue(self.find.called)        # the vision tile search ran
-        self.assertIn("couldn't find a playlist named 'road trip'", out)
 
-    def test_keys_stop_the_moment_the_media_window_loses_focus(self):
-        # The owner clicks into another window after Ctrl+F: the name and the
-        # Enter must never reach it.
-        def _press_ctrl_f(*k):
-            self.keys.append(("hotkey",) + k)
-            self.focused = 999
-        with mock.patch.object(self.bc, "ui_hotkey", side_effect=_press_ctrl_f), \
-                self._titles(_LIB_TITLE):
-            self.bc._apple_music_play_playlist("road trip")
-        self.assertEqual(self.keys, [("hotkey", "ctrl", "f")])
+class NoKeyboardOrVisionFallbackTests(_PlaylistBase):
+    """v3.0.38 round 2 review (2026-12-14): the keyboard / vision route
+    (Ctrl+F into the page, vision clicks on the tile and Play) took the
+    focus and moved his mouse - a playlist NEVER reaches it, whether UI
+    Automation is not ready (a wedged, disabled host; a slow cold start;
+    the switch off) or ready but could press nothing. Nothing is typed or
+    clicked; an honest line is said."""
+    links = {"Road Trip": "https://music.apple.com/library/playlist/p.AbC123"}
 
-    def test_nothing_is_typed_when_the_window_is_not_in_front(self):
-        self.focused = 999
-        with self._titles(_LIB_TITLE):
-            self.bc._apple_music_play_playlist("road trip")
+    def _play(self, name, ready, uia_out=None):
+        uia = self._start(mock.patch.object(
+            self.bc, "_apple_music_uia_playlist", return_value=uia_out))
+        with mock.patch.object(self.bc, "_music_uia_ready",
+                               return_value=ready), \
+                self._titles(_LIB_TITLE, _PL_TITLE):
+            out = self.bc._apple_music_play_playlist(name)
         self.assertEqual(self.keys, [])
+        self.find.assert_not_called()
+        self.fct.assert_not_called()
+        self.pv.assert_not_called()
+        return out, uia
 
-    def test_a_name_the_keyboard_cannot_type_is_not_typed(self):
-        with self._titles(_LIB_TITLE):
-            self.bc._apple_music_play_playlist("café del mar")
-        self.assertEqual(self.keys, [])
-        self.assertTrue(self.find.called)
+    def test_ui_automation_not_ready_opens_types_and_clicks_nothing(self):
+        for name in ("road trip", "mix", "caf\u00e9 del mar"):
+            self.opened.clear()
+            out, uia = self._play(name, ready=False)
+            self.assertEqual(self.opened, [], name)
+            uia.assert_not_called()
+            self.assertIn("won't take your mouse or keyboard", out)
+            self.assertNotIn("minimized", out)
+
+    def test_ui_automation_that_pressed_nothing_never_falls_back(self):
+        out, uia = self._play("road trip", ready=True)
+        uia.assert_called_once()
+        self.assertIn("without taking your mouse or keyboard", out)
 
 
-class KeyboardWithoutVisionTests(_PlaylistBase):
+class NoFallbackWithoutVisionTests(NoKeyboardOrVisionFallbackTests):
     vision = False
-
-    def test_vision_off_no_longer_blocks_the_keyboard_route(self):
-        # It used to return "auto-click needs SCREEN_VISION_ENABLED ..." before
-        # trying anything.
-        with self._titles(_LIB_TITLE, _PL_TITLE):
-            out = self.bc._apple_music_play_playlist("road trip")
-        self.assertEqual(out, "playing 'road trip' on Apple Music")
-        cfg = self.pv.call_args.args[0]
-        self.assertEqual(cfg["play_strategies"], ["find_text_play", "recheck"])
 
 
 @requires_monolith

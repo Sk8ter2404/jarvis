@@ -9,10 +9,14 @@ Add to Playlist ...), one landed above the song, and a vision "YES playing"
 was taken as proof while Chrome made no sound. The same pages expose every
 control to UI Automation by name: "Play <Title> by <Artist>", the sidebar's
 one button per library playlist, YouTube Music's "Play <Title> - <Artist>".
-An InvokePattern.Invoke on one of them plays exactly that (measured live: it
-works with the window unfocused or minimized, never moves the cursor, never
-changes the foreground, and counts as a user activation, so YouTube Music's
-held-back autoplay starts too).
+An InvokePattern.Invoke on one of them plays exactly that and never moves
+the cursor. Round 2 live retest (2026-12-14, measured): in a page that is
+HIDDEN (minimized) and has not played yet, Chrome holds the media back - the
+Invoke returns OK, nothing plays, and the press fires later when the window
+is shown; once the page is visible (shown without activation) it plays, and
+an Invoke can move the foreground to Chrome. The caller shows the window
+without activation for the press and minimizes it after the media session
+confirms (the monolith's _music_show_player).
 
 Rules:
   * every real UIA call goes through core.uia_host.call (one thread, bounded
@@ -64,6 +68,9 @@ __all__ = [
     "PlaylistMatch", "match_playlist", "save_playlist_cache",
     "load_playlist_cache", "playlist_cache_path",
     "APPLE_PLAY", "APPLE_SHUFFLE", "YT_PLAY", "YT_PAUSE",
+    "YTM_PLAY", "YTM_PAUSE",
+    "press_default", "apple_grid_link_url", "save_playlist_links",
+    "load_playlist_links", "forget_playlist_link",
 ]
 
 # ── UIA ids (the same values core.screen_text uses) ─────────────────────────
@@ -71,6 +78,11 @@ P_CTYPE, P_NAME = 30003, 30005
 P_AUTOMATION_ID, P_CLASS = 30011, 30012
 PAT_INVOKE = 10000
 PAT_SCROLL = 10004
+# LegacyIAccessible (round 2, 2026-12-14): the sidebar's playlist links have
+# no InvokePattern - their accessible default action ("Press") is the only
+# way to follow one without the mouse (see press_default).
+PAT_LEGACY = 10018
+P_VALUE = 30045                      # ValuePattern.Value (a link's URL)
 SCROLL_NO_CHANGE = -1.0
 TS_DESCENDANTS = 4
 CT_BUTTON, CT_HYPERLINK, CT_LISTITEM, CT_DOCUMENT = 50000, 50005, 50007, 50030
@@ -114,8 +126,16 @@ APPLE_NAV_CLASS = "navigation-item__link"
 APPLE_TILE_PLAY_CLASS = "play-button"
 APPLE_TILE_LINK_CLASS = "product-lockup__link"
 APPLE_GRID_SCROLLER_ID = "scrollable-page-override"
+# Round 2 (2026-12-14, probed): other Apple pages scroll in
+# "scrollable-page" - tried when the override id is not there.
+APPLE_GRID_SCROLLER_IDS = (APPLE_GRID_SCROLLER_ID, "scrollable-page")
 YT_PLAY = "Play (k)"
 YT_PAUSE = "Pause (k)"
+# YouTube Music's player bar (round 2 review, 2026-12-14, probed read-only
+# on JARVIS's own music.youtube.com window): plain "Play" / "Pause" - the
+# "(k)" names are the YouTube VIDEO player's only.
+YTM_PLAY = "Play"
+YTM_PAUSE = "Pause"
 
 # ── allow / deny ────────────────────────────────────────────────────────────
 _ALLOW_EXACT = frozenset({
@@ -227,6 +247,7 @@ class Read(NamedTuple):
     items: tuple        # ((kind, raw name), ...) in document order
     why: str = ""
     classes: tuple = ()  # each item's ClassName, parallel to items (v3.0.38)
+    values: tuple = ()   # each item's Value (a link's URL) or '' (round 2)
 
     def names(self, kind=None) -> list:
         return [n for k, n in self.items if kind is None or k == kind]
@@ -237,6 +258,14 @@ class Read(NamedTuple):
         cls = self.classes if len(self.classes) == len(self.items) else (
             ("",) * len(self.items))
         return [c for (k, _n), c in zip(self.items, cls)
+                if kind is None or k == kind]
+
+    def values_of(self, kind=None) -> list:
+        """The Value (a Hyperlink's URL) of each ``kind`` item, parallel to
+        names(kind); '' for each when the read carried none."""
+        val = self.values if len(self.values) == len(self.items) else (
+            ("",) * len(self.items))
+        return [v for (k, _n), v in zip(self.items, val)
                 if kind is None or k == kind]
 
 
@@ -289,20 +318,24 @@ def read(hwnd, kinds=DEFAULT_KINDS, timeout_s: float = LIST_TIMEOUT_S) -> Read:
         cr.AddProperty(P_NAME)
         cr.AddProperty(P_CTYPE)
         cr.AddProperty(P_CLASS)
+        cr.AddProperty(P_VALUE)
         arr = d.FindAllBuildCache(TS_DESCENDANTS, cond, cr)
-        out, cls = [], []
+        out, cls, vals = [], [], []
         for i in range(int(getattr(arr, "Length", 0) or 0)):
             try:
                 e = arr.GetElement(i)
                 ct = int(_cached(e, P_CTYPE) or 0)
                 name = str(_cached(e, P_NAME) or "")
                 cn = str(_cached(e, P_CLASS) or "")
+                v = _cached(e, P_VALUE)
+                v = v if isinstance(v, str) else ""
             except Exception:
                 continue
             if name.strip() and ct in _ID_KINDS:
                 out.append((_ID_KINDS[ct], name))
                 cls.append(cn)
-        return (True, tuple(out), tuple(cls))
+                vals.append(v)
+        return (True, tuple(out), tuple(cls), tuple(vals))
     try:
         ok, val = uia_host.call(job, timeout_s=timeout_s)
     except Exception as e:
@@ -312,8 +345,9 @@ def read(hwnd, kinds=DEFAULT_KINDS, timeout_s: float = LIST_TIMEOUT_S) -> Read:
     try:
         has_doc, items = val[0], val[1]
         cls = tuple(val[2]) if len(val) > 2 else ()
+        vals = tuple(val[3]) if len(val) > 3 else ()
         return Read(True, bool(has_doc), tuple(items),
-                    "" if has_doc else "no web document", cls)
+                    "" if has_doc else "no web document", cls, vals)
     except Exception:
         return Read(False, False, (), "bad answer")
 
@@ -450,6 +484,86 @@ def invoke(hwnd, name, kind: str = "Button", allow_exact=(),
                   f"page answered late)")
         return None
     _log(log, f"  [media-uia] could not press {raw[:60]!r}: {val}")
+    return False
+
+
+def press_default(hwnd, name, allow_exact=(), timeout_s: float = INVOKE_TIMEOUT_S,
+                  log=print) -> Optional[bool]:
+    """Follow ONE Apple Music sidebar playlist link by its accessible
+    default action (LegacyIAccessible DoDefaultAction - Chrome's own
+    accessibility click: no mouse, no keys, no focus). Round 2 live retest
+    (2026-12-14, probed): the sidebar's links (class APPLE_NAV_CLASS) have
+    NO InvokePattern, so invoke() could not press them and the play fell
+    into the old vision clicks that moved the mouse.
+
+    Narrow on purpose: ``name`` must be exactly one of ``allow_exact`` (the
+    playlist the matcher chose from this page), pass is_allowed / the deny
+    list, and the element's live class must carry APPLE_NAV_CLASS. Never a
+    general fallback for invoke(): the player bar's "Shuffle"
+    (button--shuffle, also LegacyIAccessible) would TOGGLE shuffle mode.
+    True pressed / False not / None sent but unconfirmed. Never raises."""
+    raw = str(name or "")
+    allow = tuple(a for a in (allow_exact or ()) if a)
+    if (not raw.strip() or _fold_name(raw) not in {_fold_name(a) for a in allow}
+            or not is_allowed(raw, allow)):
+        _log(log, f"  [media-uia] refused to follow {raw[:60]!r} (not the "
+                  f"chosen playlist link)")
+        return False
+    if not enabled():
+        return False
+    try:
+        h = int(hwnd)
+    except Exception:
+        return False
+
+    def job(uia):
+        d = _doc(uia, h)
+        if d is None:
+            return "no web document"
+        cond = uia.CreateAndCondition(
+            uia.CreatePropertyCondition(P_CTYPE, CT_BUTTON),
+            uia.CreatePropertyCondition(P_NAME, raw))
+        arr = d.FindAll(TS_DESCENDANTS, cond)
+        n = int(getattr(arr, "Length", 0) or 0) if not _nil(arr) else 0
+        if n <= 0:
+            return "not on the page"
+        why = "not a sidebar link"
+        for i in range(n):
+            e = arr.GetElement(i)
+            if _nil(e):
+                continue
+            try:
+                live = str(e.CurrentName or "")
+                cls = str(e.CurrentClassName or "")
+            except Exception:
+                continue
+            if not is_allowed(live, allow) or _fold_name(live) != _fold_name(
+                    raw):
+                why = "refused (its live name)"
+                continue
+            if not _has_class(cls, APPLE_NAV_CLASS):
+                continue
+            p = e.GetCurrentPattern(PAT_LEGACY)
+            if _nil(p):
+                why = "no default action"
+                continue
+            from comtypes.gen import UIAutomationClient as UIA
+            p.QueryInterface(
+                UIA.IUIAutomationLegacyIAccessiblePattern).DoDefaultAction()
+            return "pressed"
+        return why
+    try:
+        ok, val = uia_host.call(job, timeout_s=timeout_s)
+    except Exception as e:
+        ok, val = False, type(e).__name__
+    if ok and val == "pressed":
+        _log(log, f"  [media-uia] followed the sidebar link {raw[:70]!r}")
+        return True
+    if not ok and val == "timeout":
+        _log(log, f"  [media-uia] followed {raw[:70]!r} - unconfirmed (the "
+                  f"page answered late)")
+        return None
+    _log(log, f"  [media-uia] could not follow {raw[:60]!r}: {val}")
     return False
 
 
@@ -656,6 +770,31 @@ def apple_grid_link(names, classes, playlist) -> Optional[str]:
     return starts
 
 
+def apple_grid_link_url(names, classes, values, playlist,
+                        exact: bool = False) -> Optional[str]:
+    """The URL of ``playlist``'s grid tile link (its Hyperlink's Value -
+    measured round 2: https://music.apple.com/... on every tile link), or
+    None when the tile is not rendered or its Value is no Apple Music URL.
+    ``exact`` (round 2 review): only a tile whose link reads exactly the
+    name - never apple_grid_link's "<name>, ..." fallback, which takes
+    "Chill, Vol. 2" for a "Chill" with no tile rendered. Pure."""
+    link = apple_grid_link(names, classes, playlist)
+    if not link:
+        return None
+    if exact and _fold_name(link) != _fold_name(playlist):
+        return None
+    seq = [str(n or "") for n in (names or ())]
+    vals = [str(v or "") for v in (values or ())]
+    if len(vals) != len(seq):
+        return None
+    cls = _classes_for(seq, classes)
+    for n, c, v in zip(seq, cls, vals):
+        if n == link and _has_class(c, APPLE_TILE_LINK_CLASS):
+            v = v.strip()
+            return v if v.startswith("https://music.apple.com/") else None
+    return None
+
+
 def library_playlists(r) -> list:
     """Every playlist one read of the All Playlists page shows: the
     sidebar's (apple_sidebar_playlists), then the grid's rendered tiles
@@ -741,8 +880,12 @@ def scroll_page(hwnd, percent, timeout_s: float = INVOKE_TIMEOUT_S) -> bool:
         d = _doc(uia, h)
         if d is None:
             return "no web document"
-        e = d.FindFirst(TS_DESCENDANTS, uia.CreatePropertyCondition(
-            P_AUTOMATION_ID, APPLE_GRID_SCROLLER_ID))
+        e = None
+        for aid in APPLE_GRID_SCROLLER_IDS:
+            e = d.FindFirst(TS_DESCENDANTS, uia.CreatePropertyCondition(
+                P_AUTOMATION_ID, aid))
+            if not _nil(e):
+                break
         if _nil(e):
             return "no grid"
         p = e.GetCurrentPattern(PAT_SCROLL)
@@ -1152,11 +1295,14 @@ def save_playlist_cache(names, path=None, now=None) -> bool:
             return False
         p = path or playlist_cache_path()
         old = load_playlist_cache(path=p)
+        links = load_playlist_links(path=p)
         tmp = p + ".tmp"
+        data = {"names": lst, "count": len(lst),
+                "updated": float(time.time() if now is None else now)}
+        if links:
+            data["links"] = links
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"names": lst, "count": len(lst),
-                       "updated": float(time.time() if now is None else now)},
-                      f, ensure_ascii=False, indent=1)
+            json.dump(data, f, ensure_ascii=False, indent=1)
         os.replace(tmp, p)
         if old != lst:
             print(f"  [media-uia] library playlists noted: {len(lst)}",
@@ -1175,3 +1321,79 @@ def load_playlist_cache(path=None) -> list:
         return [str(n) for n in names or () if str(n or "").strip()]
     except Exception:
         return []
+
+
+def load_playlist_links(path=None) -> dict:
+    """{playlist name: its https://music.apple.com/ URL} kept from the grid
+    tiles' links ({} when none). Never raises."""
+    try:
+        with open(path or playlist_cache_path(), encoding="utf-8") as f:
+            data = json.load(f)
+        links = data.get("links") if isinstance(data, dict) else None
+        return {str(k): str(v) for k, v in (links or {}).items()
+                if str(k or "").strip()
+                and str(v or "").startswith("https://music.apple.com/")}
+    except Exception:
+        return {}
+
+
+def forget_playlist_link(name, path=None) -> bool:
+    """Drop the kept link of playlist ``name`` (its exact key) from the
+    playlist cache - round 2 review: a kept link whose page did not turn
+    out to be that playlist (a wrong tile, a playlist deleted and made
+    again) is never used again. True when one was dropped. Never raises."""
+    try:
+        key = str(name or "")
+        p = path or playlist_cache_path()
+        with open(p, encoding="utf-8") as f:
+            data = json.load(f)
+        links = data.get("links") if isinstance(data, dict) else None
+        if not isinstance(links, dict) or key not in links:
+            return False
+        links.pop(key, None)
+        data["links"] = links
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, p)
+        print("  [media-uia] dropped a kept playlist link that did not open "
+              "its playlist", flush=True)
+        return True
+    except Exception:
+        return False
+
+
+def save_playlist_links(links, path=None) -> bool:
+    """Add ``links`` ({name: Apple Music URL}) to the playlist cache
+    (data/apple_playlists.json, git-ignored), keeping its names. Round 2:
+    a playlist whose URL is known opens its own page next time - no
+    sidebar, no grid. True when something new was written. Never raises."""
+    try:
+        new = {str(k): str(v).strip() for k, v in (links or {}).items()
+               if str(k or "").strip()
+               and str(v or "").strip().startswith("https://music.apple.com/")}
+        if not new:
+            return False
+        p = path or playlist_cache_path()
+        old = load_playlist_links(path=p)
+        merged = dict(old)
+        merged.update(new)
+        if merged == old:
+            return False
+        try:
+            with open(p, encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict):
+                data = {}
+        except Exception:
+            data = {}
+        data["links"] = merged
+        tmp = p + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, p)
+        print(f"  [media-uia] playlist links noted: {len(merged)}",
+              flush=True)
+        return True
+    except Exception:
+        return False

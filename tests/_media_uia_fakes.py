@@ -21,6 +21,7 @@ from unittest import mock
 
 BUTTON, HYPERLINK, LISTITEM, DOCUMENT = 50000, 50005, 50007, 50030
 P_CTYPE, P_NAME, P_AUTOMATION_ID, P_CLASS = 30003, 30005, 30011, 30012
+P_VALUE = 30045
 
 # An Apple Music page's sidebar and player bar (shape measured live
 # 2026-12-13; the playlist names are invented).
@@ -39,9 +40,10 @@ def links(*names):
     return [(HYPERLINK, n) for n in names]
 
 
-def el(ctype, name, cls="", invoke=True):
-    """One item with its ClassName and whether it can be invoked."""
-    return (ctype, name, cls, invoke)
+def el(ctype, name, cls="", invoke=True, value=""):
+    """One item with its ClassName, whether it can be invoked and its
+    Value (a link's URL)."""
+    return (ctype, name, cls, invoke, value)
 
 
 def apple_page(playlists, *main):
@@ -71,17 +73,20 @@ APPLE_LIBRARY_TAIL = [
 ]
 
 
-def apple_library_page(sidebar, grid=(), subtitles=None):
+def apple_library_page(sidebar, grid=(), subtitles=None, urls=None):
     """The measured All Playlists page: ``sidebar`` playlists (none yet =
     the library still loading), then the tail, then a grid tile per
-    ``grid`` name (default: the sidebar's)."""
+    ``grid`` name (default: the sidebar's); ``urls`` {name: URL} gives a
+    tile link its Value."""
     subtitles = subtitles or {}
+    urls = urls or {}
     items = [el(BUTTON, n, NAV, invoke=False)
              for n in APPLE_SIDEBAR_HEAD + list(sidebar)]
     items += APPLE_LIBRARY_TAIL
     for n in grid:
         sub = subtitles.get(n)
-        items.append(el(HYPERLINK, f"{n}, {sub}" if sub else n, TILE_LINK))
+        items.append(el(HYPERLINK, f"{n}, {sub}" if sub else n, TILE_LINK,
+                        value=urls.get(n, "")))
         items.append(el(BUTTON, f"Play {n}", TILE_PLAY))
         items.append(el(BUTTON, "More", "contextual-menu__trigger",
                         invoke=False))
@@ -96,6 +101,7 @@ class FakePage:
         self.doc_after = doc_after      # Document lookups before it shows
         self.doc_lookups = 0
         self.invoked = []
+        self.defaulted = []             # LegacyIAccessible default actions
         self.on_invoke = {}             # name -> callable(page)
         self.live_names = {}            # name -> CurrentName override
         self.reads = 0                  # FindAllBuildCache calls so far
@@ -120,26 +126,53 @@ class _Arr:
 
 
 def _parts(item):
-    """(ctype, name, class, invokable) of a 2- or 4-item page entry."""
+    """(ctype, name, class, invokable, value) of a 2-, 4- or 5-item page
+    entry."""
+    if len(item) >= 5:
+        return item[0], item[1], item[2], item[3], item[4]
     if len(item) >= 4:
-        return item[0], item[1], item[2], item[3]
-    return item[0], item[1], "", True
+        return item[0], item[1], item[2], item[3], ""
+    return item[0], item[1], "", True, ""
+
+
+class _Legacy:
+    """LegacyIAccessible: DoDefaultAction is Chrome's accessibility click
+    (recorded in page.defaulted; runs the page's on_invoke callback)."""
+
+    def __init__(self, el):
+        self.el = el
+
+    def QueryInterface(self, iface):
+        return self
+
+    def DoDefaultAction(self):
+        page = self.el.page
+        page.defaulted.append(self.el.name)
+        cb = page.on_invoke.get(self.el.name)
+        if cb is not None:
+            cb(page)
 
 
 class _El:
-    def __init__(self, page, ctype, name, cls="", invoke=True):
+    def __init__(self, page, ctype, name, cls="", invoke=True, value=""):
         self.page, self.ctype, self.name = page, ctype, name
-        self.cls, self.invokable = cls, invoke
+        self.cls, self.invokable, self.value = cls, invoke, value
 
     def GetCachedPropertyValue(self, pid):
         return {P_NAME: self.name, P_CTYPE: self.ctype,
-                P_CLASS: self.cls}.get(pid)
+                P_CLASS: self.cls, P_VALUE: self.value}.get(pid)
 
     @property
     def CurrentName(self):
         return self.page.live_names.get(self.name, self.name)
 
+    @property
+    def CurrentClassName(self):
+        return self.cls
+
     def GetCurrentPattern(self, pid):
+        if pid == 10018:
+            return _Legacy(self)
         return self if (pid == 10000 and self.invokable) else _Null()
 
     def QueryInterface(self, iface):
@@ -205,7 +238,8 @@ class _Doc:
 
     def FindFirst(self, scope, cond):
         if (isinstance(cond, tuple) and cond[:2] == ("prop", P_AUTOMATION_ID)
-                and cond[2] == "scrollable-page-override"):
+                and cond[2] == getattr(self.page, "scroller_id",
+                                       "scrollable-page-override")):
             return _Scroller(self.page) if self.page.scroller else _Null()
         found = self._matches(cond)
         return found[0] if found else _Null()
@@ -257,6 +291,7 @@ def fake_uia(pages):
     gen = types.ModuleType("comtypes.gen.UIAutomationClient")
     gen.IUIAutomationInvokePattern = object()
     gen.IUIAutomationScrollPattern = object()
+    gen.IUIAutomationLegacyIAccessiblePattern = object()
     pkg = types.ModuleType("comtypes.gen")
     pkg.UIAutomationClient = gen
 

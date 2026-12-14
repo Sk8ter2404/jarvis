@@ -975,17 +975,19 @@ class RealCallTests(_Armed):
 _FIXED_OFFENDERS = (
     ("tests.monolith.test_monolith_sec4.StreamingAutoPlayBranchTests."
      "test_vision_click_failsafe_returns_message", "a real browser"),
+    # (v3.0.38 round 2 review: the Apple keyboard / vision route these
+    # three drove is gone - their successors assert it is never taken.)
     ("tests.monolith.test_monolith_sec4.StreamingAutoPlayBranchTests."
-     "test_keyboard_path_delegates_to_play_and_verify",
+     "test_apple_music_never_takes_the_keyboard_select_path",
      "itunes.apple.com + a real browser"),
     ("tests.monolith.test_monolith_sec4.AppleMusicAutoPlayNoVisionTests."
      "test_no_ui_automation_degrades_clearly", "itunes.apple.com"),
     # (2026-10-02, the tripwire run of the monolith tier)
     ("tests.monolith.test_monolith_sec4.AppleMusicAutoPlayNoVisionTests."
-     "test_space_fires_when_enter_did_not_start",
+     "test_apple_music_never_focuses_types_or_presses",
      "the real screen - two whole-desktop captures (mss, PIL.ImageGrab)"),
     ("tests.monolith.test_monolith_sec4.AppleMusicPlaylistSidebarTests."
-     "test_sidebar_playlists_click_failsafe", "a real browser"),
+     "test_the_sidebar_vision_route_is_never_taken", "a real browser"),
     ("tests.monolith.test_monolith_sec4.StreamingApplyPlayStrategyTests."
      "test_space_strategy", "SetForegroundWindow"),
     ("tests.monolith.test_monolith_sec7.StartupPreflightTests."

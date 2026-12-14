@@ -2041,47 +2041,28 @@ class AppleMusicPlayPlaylistTests(MonolithGlobalsTestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def test_capabilities_missing(self):
-        with mock.patch.object(self.bc, "_open_url_in_browser",
-                               return_value="chrome"), \
-             mock.patch.object(self.bc.time, "sleep"), \
-             mock.patch.object(self.bc, "SCREEN_VISION_ENABLED", False):
-            out = self.bc._apple_music_play_playlist("chill")
-        self.assertIn("auto-click needs", out)
-
-    def test_playlist_not_found_after_sidebar_fallback(self):
-        with mock.patch.object(self.bc, "_open_url_in_browser",
-                               return_value="chrome"), \
-             mock.patch.object(self.bc.time, "sleep"), \
-             mock.patch.object(self.bc, "SCREEN_VISION_ENABLED", True), \
-             mock.patch.object(self.bc, "UI_AUTOMATION_ENABLED", True), \
-             mock.patch.object(self.bc, "AI_BACKEND", "claude"), \
-             mock.patch.object(self.bc, "_streaming_find_with_retry", return_value=None), \
-             mock.patch.object(self.bc, "find_click_target", return_value=None):
-            out = self.bc._apple_music_play_playlist("chill")
-        self.assertIn("couldn't find a playlist named 'chill'", out)
-
-    def test_playlist_found_delegates_to_play_and_verify(self):
-        with mock.patch.object(self.bc, "_open_url_in_browser",
-                               return_value="chrome"), \
-             mock.patch.object(self.bc.time, "sleep"), \
-             mock.patch.object(self.bc, "SCREEN_VISION_ENABLED", True), \
-             mock.patch.object(self.bc, "UI_AUTOMATION_ENABLED", True), \
-             mock.patch.object(self.bc, "AI_BACKEND", "claude"), \
-             mock.patch.object(self.bc, "_streaming_find_with_retry", return_value=(11, 22)), \
-             mock.patch.object(self.bc, "ui_click"), \
-             mock.patch.object(self.bc, "_streaming_play_and_verify",
-                               return_value="playing 'chill' on Apple Music") as pv:
-            out = self.bc._apple_music_play_playlist("chill")
-        self.assertEqual(out, "playing 'chill' on Apple Music")
-        pv.assert_called_once()
-        # v1.84.0 [10]: the playlist flow passes a cfg COPY with verify_first
-        # disabled (a freshly-opened Library>Playlists view has nothing "already
-        # playing"), so _streaming_play_and_verify never skips the real play step;
-        # and it must not mutate the shared _STREAMING_SERVICES template.
-        cfg_arg = pv.call_args[0][0]
-        self.assertFalse(cfg_arg.get("verify_first"))
-        self.assertIsNot(cfg_arg, self.bc._STREAMING_SERVICES["apple_music"])
+    def test_no_ui_automation_never_runs_the_vision_route(self):
+        # v3.0.38 round 2 review (2026-12-14): Apple Music's old keyboard /
+        # vision route (focus, Ctrl+F / Enter / SPACE, coordinate clicks)
+        # moved his mouse and took his keyboard - music never reaches it.
+        # With UI Automation not ready nothing opens: an honest line.
+        bc = self.bc
+        for vision in (False, True):
+            with self.subTest(vision=vision), \
+                 mock.patch.object(bc, "_open_url_in_browser",
+                                   return_value="chrome") as oub, \
+                 mock.patch.object(bc.time, "sleep"), \
+                 mock.patch.object(bc, "SCREEN_VISION_ENABLED", vision), \
+                 mock.patch.object(bc, "UI_AUTOMATION_ENABLED", True), \
+                 mock.patch.object(bc, "_music_uia_ready", return_value=False), \
+                 mock.patch.object(bc, "_streaming_find_with_retry") as fwr, \
+                 mock.patch.object(bc, "find_click_target") as fct, \
+                 mock.patch.object(bc, "ui_click") as click, \
+                 mock.patch.object(bc, "_streaming_play_and_verify") as pv:
+                out = bc._apple_music_play_playlist("chill")
+            self.assertIn("won't take your mouse or keyboard", out)
+            for m in (oub, fwr, fct, click, pv):
+                m.assert_not_called()
 
 
 @requires_monolith
@@ -3204,62 +3185,31 @@ class StreamingAutoPlayBranchTests(MonolithGlobalsTestCase):
             mock.patch.object(self.bc, "AI_BACKEND", "claude"),
         ]
 
-    def test_keyboard_select_failsafe_returns_message(self):
-        # Apple Music uses select_method=keyboard; the keyboard select raising
-        # UIFailsafeError surfaces a friendly message. (lines 8233-8236)
-        # resolve->None forces the SEARCH-PAGE (select_method="keyboard") path:
-        # v1.35.0 (#56) added resolve_itunes, whose live iTunes call otherwise
-        # switches to the resolved-track-page ("none") path and bypasses the
-        # keyboard branch this test exercises.
-        with self._caps()[0], self._caps()[1], \
-             mock.patch.object(self.bc, "_apple_music_resolve_track",
-                               return_value=None), \
-             mock.patch.object(self.bc, "SCREEN_VISION_ENABLED", True), \
-             mock.patch.object(self.bc, "UI_AUTOMATION_ENABLED", True), \
-             mock.patch.object(self.bc, "AI_BACKEND", "claude"), \
-             mock.patch.object(self.bc, "_streaming_keyboard_select_first_result",
-                               side_effect=self.bc.UIFailsafeError("in a corner, sir")):
-            out = self.bc._streaming_auto_play("apple_music", "some song")
-        self.assertIn("in a corner", out)
-
-    def test_keyboard_select_not_sent_returns_hint(self):
-        # keyboard select returns False (UI automation unavailable) → hint.
-        # (lines 8237-8242)
-        # resolve->None forces the search-page keyboard path (see above /
-        # v1.35.0 resolve_itunes note).
-        with self._caps()[0], self._caps()[1], \
-             mock.patch.object(self.bc, "_apple_music_resolve_track",
-                               return_value=None), \
-             mock.patch.object(self.bc, "SCREEN_VISION_ENABLED", True), \
-             mock.patch.object(self.bc, "UI_AUTOMATION_ENABLED", True), \
-             mock.patch.object(self.bc, "AI_BACKEND", "claude"), \
-             mock.patch.object(self.bc, "_streaming_keyboard_select_first_result",
-                               return_value=False):
-            out = self.bc._streaming_auto_play("apple_music", "some song")
-        # v2.0.67 (2026-07-14) reworded this line on purpose: it must carry a
-        # canonical FAILURE_MARKER ("couldn't") or it sits in neither speak
-        # set and the owner hears nothing about why nothing played. The old
-        # "... click the first result yourself" wording is gone.
-        from core.failure_markers import FAILURE_MARKERS
-        self.assertIn("UI automation is unavailable", out)
-        self.assertIn("couldn't select the first result", out)
-        self.assertIn("click it yourself", out)
-        self.assertTrue(any(m in out.lower() for m in FAILURE_MARKERS), out)
-
-    def test_keyboard_path_delegates_to_play_and_verify(self):
-        # keyboard select succeeds, play_hint present, strict → delegates to
-        # _streaming_play_and_verify. (lines 8249-context, 8279)
-        with self._caps()[0], self._caps()[1], \
-             mock.patch.object(self.bc, "SCREEN_VISION_ENABLED", True), \
-             mock.patch.object(self.bc, "UI_AUTOMATION_ENABLED", True), \
-             mock.patch.object(self.bc, "AI_BACKEND", "claude"), \
-             mock.patch.object(self.bc, "_streaming_keyboard_select_first_result",
-                               return_value=True), \
-             mock.patch.object(self.bc, "_streaming_play_and_verify",
-                               return_value="playing 'x' on Apple Music") as pv:
-            out = self.bc._streaming_auto_play("apple_music", "x")
-        self.assertEqual(out, "playing 'x' on Apple Music")
-        pv.assert_called_once()
+    def test_apple_music_never_takes_the_keyboard_select_path(self):
+        # v3.0.38 round 2 review (2026-12-14): Apple Music's old keyboard /
+        # vision route (focus, Ctrl+F / Enter / SPACE, coordinate clicks)
+        # moved his mouse and took his keyboard - music never reaches it.
+        # Not ready: nothing opens; ready but nothing pressed by name: the
+        # same - never the search page's keyboard select.
+        for ready in (False, True):
+            with self.subTest(ready=ready), \
+                 self._caps()[0], self._caps()[1], \
+                 mock.patch.object(self.bc, "SCREEN_VISION_ENABLED", True), \
+                 mock.patch.object(self.bc, "UI_AUTOMATION_ENABLED", True), \
+                 mock.patch.object(self.bc, "AI_BACKEND", "claude"), \
+                 mock.patch.object(self.bc, "_music_uia_ready",
+                                   return_value=ready), \
+                 mock.patch.object(self.bc, "_apple_music_uia_play",
+                                   return_value=None) as uia, \
+                 mock.patch.object(self.bc,
+                                   "_streaming_keyboard_select_first_result",
+                                   return_value=True) as ks, \
+                 mock.patch.object(self.bc, "_streaming_play_and_verify") as pv:
+                out = self.bc._streaming_auto_play("apple_music", "x")
+            self.assertIn("mouse or keyboard", out)
+            ks.assert_not_called()
+            pv.assert_not_called()
+            self.assertEqual(uia.called, ready)
 
     def test_strict_vision_find_miss_returns_hint(self):
         # Spotify is vision-select; force it strict via a patched cfg so the
@@ -3365,62 +3315,27 @@ class AppleMusicPlaylistSidebarTests(MonolithGlobalsTestCase):
             self.bc, SCREEN_VISION_ENABLED=True, UI_AUTOMATION_ENABLED=True,
             AI_BACKEND="claude")
 
-    def test_sidebar_fallback_then_found_delegates(self):
-        # find_with_retry: miss, then hit after sidebar clicks. Library and
-        # Playlists links both found and clicked. (lines 8398-8425, 8434-8438)
-        with mock.patch.object(self.bc.webbrowser, "open"), \
-             mock.patch.object(self.bc.time, "sleep"), \
-             self._caps(), \
-             mock.patch.object(self.bc, "_streaming_find_with_retry",
-                               side_effect=[None, (12, 13)]), \
-             mock.patch.object(self.bc, "find_click_target",
-                               side_effect=[(1, 1), (2, 2)]), \
-             mock.patch.object(self.bc, "ui_click") as click, \
-             mock.patch.object(self.bc, "_streaming_play_and_verify",
-                               return_value="playing 'chill' on Apple Music") as pv:
-            out = self.bc._apple_music_play_playlist("chill")
-        self.assertEqual(out, "playing 'chill' on Apple Music")
-        # Library click, Playlists click, then the playlist tile click.
-        self.assertEqual(click.call_count, 3)
-        pv.assert_called_once()
-
-    def test_sidebar_library_click_failsafe(self):
-        # Library sidebar click raises UIFailsafeError → friendly message.
-        # (lines 8408-8411)
-        with mock.patch.object(self.bc.webbrowser, "open"), \
-             mock.patch.object(self.bc.time, "sleep"), \
-             self._caps(), \
-             mock.patch.object(self.bc, "_streaming_find_with_retry", return_value=None), \
-             mock.patch.object(self.bc, "find_click_target", return_value=(1, 1)), \
-             mock.patch.object(self.bc, "ui_click",
-                               side_effect=self.bc.UIFailsafeError("corner")):
-            out = self.bc._apple_music_play_playlist("chill")
-        self.assertIn("couldn't navigate to Apple Music Library", out)
-
-    def test_sidebar_playlists_click_failsafe(self):
-        # Library click OK, Playlists sub-link click raises. (lines 8417-8421)
-        with mock.patch.object(self.bc.webbrowser, "open"), \
-             mock.patch.object(self.bc.time, "sleep"), \
-             self._caps(), \
-             mock.patch.object(self.bc, "_streaming_find_with_retry", return_value=None), \
-             mock.patch.object(self.bc, "find_click_target",
-                               side_effect=[(1, 1), (2, 2)]), \
-             mock.patch.object(self.bc, "ui_click",
-                               side_effect=[None, self.bc.UIFailsafeError("corner")]):
-            out = self.bc._apple_music_play_playlist("chill")
-        self.assertIn("couldn't open Apple Music Playlists", out)
-
-    def test_playlist_tile_click_failsafe(self):
-        # Playlist found on first try, but the tile click raises. (8434-8438)
-        with mock.patch.object(self.bc.webbrowser, "open"), \
-             mock.patch.object(self.bc.time, "sleep"), \
-             self._caps(), \
-             mock.patch.object(self.bc, "_streaming_find_with_retry", return_value=(7, 8)), \
-             mock.patch.object(self.bc, "ui_click",
-                               side_effect=self.bc.UIFailsafeError("corner")):
-            out = self.bc._apple_music_play_playlist("chill")
-        self.assertIn("found playlist 'chill'", out)
-        self.assertIn("corner", out)
+    def test_the_sidebar_vision_route_is_never_taken(self):
+        # v3.0.38 round 2 review (2026-12-14): Apple Music's old keyboard /
+        # vision route (focus, Ctrl+F / Enter / SPACE, coordinate clicks)
+        # moved his mouse and took his keyboard - music never reaches it.
+        for ready in (False, True):
+            with self.subTest(ready=ready), \
+                 mock.patch.object(self.bc.webbrowser, "open"), \
+                 mock.patch.object(self.bc.time, "sleep"), \
+                 self._caps(), \
+                 mock.patch.object(self.bc, "_music_uia_ready",
+                                   return_value=ready), \
+                 mock.patch.object(self.bc, "_apple_music_uia_playlist",
+                                   return_value=None), \
+                 mock.patch.object(self.bc, "_streaming_find_with_retry") as fwr, \
+                 mock.patch.object(self.bc, "find_click_target") as fct, \
+                 mock.patch.object(self.bc, "ui_click") as click, \
+                 mock.patch.object(self.bc, "_streaming_play_and_verify") as pv:
+                out = self.bc._apple_music_play_playlist("chill")
+            self.assertIn("mouse or keyboard", out)
+            for m in (fwr, fct, click, pv):
+                m.assert_not_called()
 
 
 @requires_monolith
@@ -4140,83 +4055,44 @@ class AppleMusicAutoPlayNoVisionTests(MonolithGlobalsTestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def test_plays_without_vision_via_title(self):
+    def test_apple_music_never_focuses_types_or_presses(self):
+        # v3.0.38 round 2 review (2026-12-14): Apple Music's old keyboard /
+        # vision route (focus, Ctrl+F / Enter / SPACE, coordinate clicks)
+        # moved his mouse and took his keyboard - music never reaches it.
         bc = self.bc
-        with mock.patch.object(bc, "_apple_music_resolve_track",
-                               return_value=None), \
-             mock.patch.object(bc, "_open_url_in_browser",
+        with mock.patch.object(bc, "_open_url_in_browser",
                                return_value="chrome") as oub, \
              mock.patch.object(bc.webbrowser, "open") as wbo, \
              mock.patch.object(bc.time, "sleep"), \
              mock.patch.object(bc, "SCREEN_VISION_ENABLED", False), \
              mock.patch.object(bc, "UI_AUTOMATION_ENABLED", True), \
              mock.patch.object(bc, "AI_BACKEND", "ollama"), \
+             mock.patch.object(bc, "_music_uia_ready", return_value=False), \
              mock.patch.object(bc, "_streaming_keyboard_select_first_result",
-                               return_value=True), \
-             mock.patch.object(bc, "_focus_music_window", return_value="win"), \
-             mock.patch.object(bc, "ui_press"), \
-             mock.patch.object(bc, "_streaming_go_fullscreen"), \
-             mock.patch.object(bc, "take_screenshot") as ts, \
-             mock.patch.object(bc, "find_click_target") as fct, \
-             mock.patch.object(bc, "_apple_music_title_now_playing",
-                               return_value="Billie Jean — Michael Jackson"):
-            out = bc._streaming_auto_play("apple_music", "Michael Jackson")
-        self.assertEqual(out, "playing 'Michael Jackson' on Apple Music")
-        # The search URL must be opened through the force-a-real-browser
-        # helper, NOT the default handler (which is the UWP app on this box).
-        oub.assert_called_once()
-        self.assertIn("music.apple.com", oub.call_args.args[0])
-        wbo.assert_not_called()
-        ts.assert_not_called()           # no vision screenshot
-        fct.assert_not_called()          # no vision click-target search
-
-    def test_space_fires_when_enter_did_not_start(self):
-        # verify_first reports idle (title None), so the SPACE strategy runs;
-        # after SPACE the title shows a track and playback is confirmed.
-        bc = self.bc
-        titles = iter([None, "Africa — Toto"])
-
-        def _title(*_a, **_k):
-            try:
-                return next(titles)
-            except StopIteration:
-                return "Africa — Toto"
-
-        # resolve->None forces the search-page fallback so the play_strategies
-        # loop runs; play_button (attempt 1) is a vision no-op with vision OFF
-        # (find_click_target pinned to None in setUp - the real one captures
-        # the screen first), so it advances to SPACE (attempt 2). See class
-        # note (v1.35.0).
-        with mock.patch.object(bc, "_apple_music_resolve_track",
-                               return_value=None), \
-             mock.patch.object(bc, "_open_url_in_browser",
-                               return_value="chrome"), \
-             mock.patch.object(bc.time, "sleep"), \
-             mock.patch.object(bc, "SCREEN_VISION_ENABLED", False), \
-             mock.patch.object(bc, "UI_AUTOMATION_ENABLED", True), \
-             mock.patch.object(bc, "AI_BACKEND", "ollama"), \
-             mock.patch.object(bc, "_streaming_keyboard_select_first_result",
-                               return_value=True), \
-             mock.patch.object(bc, "_focus_music_window", return_value="win"), \
+                               return_value=True) as ks, \
+             mock.patch.object(bc, "_focus_music_window",
+                               return_value="win") as focus, \
              mock.patch.object(bc, "ui_press") as up, \
-             mock.patch.object(bc, "_streaming_go_fullscreen"), \
-             mock.patch.object(bc, "_apple_music_title_now_playing",
-                               side_effect=_title):
+             mock.patch.object(bc, "_streaming_go_fullscreen") as fs:
             out = bc._streaming_auto_play("apple_music", "Africa by Toto")
-        self.assertEqual(out, "playing 'Africa by Toto' on Apple Music")
-        up.assert_any_call("space")      # SPACE was the trigger
-        bc.take_screenshot.assert_not_called()   # no vision screenshot
+        self.assertIn("won't take your mouse or keyboard", out)
+        for m in (oub, wbo, ks, focus, up, fs, bc.take_screenshot,
+                  bc.find_click_target):
+            m.assert_not_called()
 
     def test_no_ui_automation_degrades_clearly(self):
-        # The honest message replaces the old silent vision-timeout.
+        # The honest message replaces the old silent vision-timeout - and
+        # (round 2 review) nothing is opened for a play that cannot run.
         bc = self.bc
         with mock.patch.object(bc, "_open_url_in_browser",
-                               return_value="chrome"), \
+                               return_value="chrome") as oub, \
              mock.patch.object(bc.time, "sleep"), \
-             mock.patch.object(bc, "UI_AUTOMATION_ENABLED", False):
+             mock.patch.object(bc, "UI_AUTOMATION_ENABLED", False), \
+             mock.patch.object(bc, "_music_uia_ready", return_value=False):
             out = bc._streaming_auto_play("apple_music", "Thriller")
-        self.assertIn("UI automation", out)
+        self.assertIn("play buttons by name", out)
         self.assertIn("Thriller", out)
+        oub.assert_not_called()
 
 
 # ─────────────────────────────────────────────────────────────────────────

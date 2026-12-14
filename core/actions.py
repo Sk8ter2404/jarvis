@@ -2336,6 +2336,23 @@ def _terminal(line: str) -> str:
     return TERMINAL_FAILURE_PREFIX + line
 
 
+_NOTHING_TO_SKIP_MSG = "Nothing I can skip is playing, sir."
+
+
+def _no_next_line(op: str, app: str, outcome: str) -> str:
+    """The spoken line for a next / previous the session has disabled
+    (core.media_now_playing.no_next_outcome). Round 2 live retest (R6): a
+    PAUSED video was answered "That's a live stream" - only a playing live
+    stream is said to be one. Pure."""
+    which = "next" if op == "next" else "previous"
+    if outcome == "no_next":
+        return (f"That's a live stream in {app}, sir, there's no {which} "
+                f"track.")
+    if outcome == "no_queue":
+        return f"There's no {which} track queued in {app}, sir."
+    return _NOTHING_TO_SKIP_MSG
+
+
 def _smtc_transport_reply(op: str) -> "str | None":
     """Drive pause/resume/next/previous through the Windows media session
     (SMTC) and return the spoken result, or None when SMTC is unavailable
@@ -2380,9 +2397,8 @@ def _smtc_transport_reply(op: str) -> "str | None":
         still = {"pause": "it's still playing", "play": "it's still paused",
                  }.get(op, "the track didn't change")
         return _terminal(f"I asked {app} to {want}, sir, but {still}.")
-    if outcome == "no_next":
-        return _terminal(f"That's a live stream in {app}, sir, there's no "
-                         f"{'next' if op == 'next' else 'previous'} track.")
+    if outcome in ("no_next", "idle", "no_queue"):
+        return _terminal(_no_next_line(op, app, outcome))
     if outcome == "restarted":
         # A verified restart (the timeline went back to the start), never
         # "went back to" the same title as if the track changed.

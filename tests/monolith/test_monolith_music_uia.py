@@ -173,17 +173,20 @@ class AppleSongTests(_MusicUiaBase):
         self.assertTrue(out.startswith("playing Glass Harbor"), out)
         self.assertEqual(pg.invoked, ["Play"])
 
-    def test_pressed_but_silent_is_honest_minimized_and_never_pressed_twice(self):
+    def test_pressed_but_silent_is_honest_closed_and_never_pressed_twice(self):
+        # Round 2: the unconfirmed press may be queued in the page - the
+        # window is paused and closed, never left minimized to start later.
         pg = self.song_page()                  # the press starts nothing
         with fake_uia(self.pages):
             out = self.bc._streaming_auto_play("apple_music", "glass harbor")
         self.assertTrue(out.startswith(TFP), out)
         self.assertIn("hasn't started playing", out)
-        self.assertTrue(out.endswith("It's minimized on the taskbar."), out)
+        self.assertTrue(out.endswith(
+            "I closed that window so it can't start on its own later."), out)
         self.assertEqual(pg.invoked, ["Play Glass Harbor by The Example Tides"])
-        self.minimize.assert_called_once_with(HW)
-        # Still noted as JARVIS's player: the next play / pause handles it.
-        self.assertEqual(self.bc._JARVIS_MEDIA_WINDOW_HWND["apple_music"], HW)
+        self.stop.assert_called_with(keys=["apple_music"])
+        self.minimize.assert_not_called()
+        self.assertNotIn("apple_music", self.bc._JARVIS_MEDIA_WINDOW_HWND)
         self.noted.assert_not_called()
         self.assert_hands_off()
 
@@ -284,31 +287,32 @@ class AppleSongTests(_MusicUiaBase):
         self.assertTrue(out.startswith("playing Glass Harbor"), out)
         self.assertEqual(len(self.opened), 1)
 
-    def test_the_older_steps_run_when_uia_pressed_nothing(self):
-        class _Stop(Exception):
-            pass
+    def test_the_older_steps_never_run_when_uia_pressed_nothing(self):
+        # Round 2 live retest: the older keyboard / vision steps moved his
+        # mouse. With UI Automation up they are never reached from music.
         bc = self.bc
         uia = self.p(bc, "_apple_music_uia_play", return_value=None)
         self.p(bc, "_music_uia_ready", return_value=True)
-        self.open.side_effect = _Stop
-        with self.assertRaises(_Stop):
-            bc._streaming_auto_play_steps("apple_music", "glass harbor")
+        out = bc._streaming_auto_play_steps("apple_music", "glass harbor")
+        self.assertTrue(out.startswith(TFP), out)
+        self.assertIn("without taking your mouse or keyboard", out)
         uia.assert_called_once()
-        self.open.assert_called_once()          # the older path's own open
+        self.open.assert_not_called()           # no older path's own open
+        self.assert_hands_off()
 
     def test_the_kill_switch_skips_uia(self):
+        # Round 2 review (2026-12-14): and never the old keyboard / vision
+        # steps either (they double-click by coordinates) - nothing is
+        # opened, an honest line is said.
         from core import config
-
-        class _Stop(Exception):
-            pass
         uia = self.p(self.bc, "_apple_music_uia_play")
-        self.open.side_effect = _Stop
         with fake_uia(self.pages), \
                 mock.patch.object(config, "MUSIC_UIA_ENABLED", False):
             self.assertFalse(self.bc._music_uia_ready())
-            with self.assertRaises(_Stop):
-                self.bc._streaming_auto_play_steps("apple_music", "x")
+            out = self.bc._streaming_auto_play_steps("apple_music", "x")
         uia.assert_not_called()
+        self.open.assert_not_called()
+        self.assertIn("won't take your mouse or keyboard", out)
 
 
 @requires_monolith
@@ -469,7 +473,10 @@ class ApplePlaylistTests(_MusicUiaBase):
         self.assertIn("didn't finish loading", out)
         self.assertEqual(pg.invoked, ["Indie Evenings"])
 
-    def test_pressed_but_silent_is_honest_and_put_away(self):
+    def test_pressed_but_silent_is_honest_and_closed(self):
+        # Round 2 (2026-12-14, measured): an unconfirmed press may still be
+        # queued in the page and start when the window is next shown - the
+        # window is paused and closed, never left minimized.
         pg = self.library()
         self.navigates(pg, "Indie Evenings")
         pg.on_invoke.pop("Play")
@@ -477,8 +484,10 @@ class ApplePlaylistTests(_MusicUiaBase):
             out = self.bc._apple_music_play_playlist("indie evenings")
         self.assertTrue(out.startswith(TFP), out)
         self.assertIn("hasn't started playing", out)
-        self.minimize.assert_called_once_with(HW)
-        self.assertEqual(self.bc._JARVIS_MEDIA_WINDOW_HWND["apple_music"], HW)
+        self.assertIn("closed that window", out)
+        self.stop.assert_called_with(keys=["apple_music"])
+        self.minimize.assert_not_called()
+        self.assertNotIn("apple_music", self.bc._JARVIS_MEDIA_WINDOW_HWND)
 
     def test_a_sidebar_still_filling_in_never_shrinks_the_cache(self):
         media_uia.save_playlist_cache(LIBRARY, path=self.cache)
@@ -828,8 +837,10 @@ class MusicBeatTests(MonolithGlobalsTestCase):
         self.assertEqual(find.call_count, 3)
         self.assertGreaterEqual(beat.call_count, 3 + 2)
 
-    def test_the_playlist_vision_chain_beats_between_vision_calls(self):
-        # Review M6: step 2c ran ~6 vision calls with no heartbeat.
+    def test_the_playlist_never_runs_the_vision_chain(self):
+        # Review M6 gave the old vision chain (step 2c) its heartbeats; round
+        # 2 review (2026-12-14): with UI Automation not ready a playlist
+        # never reaches that chain at all - no open, no vision, no click.
         bc = self.bc
         order = []
         with mock.patch.object(bc, "_music_beat",
@@ -840,32 +851,32 @@ class MusicBeatTests(MonolithGlobalsTestCase):
                 mock.patch.object(bc, "_streaming_find_with_retry",
                                   side_effect=lambda *a, **k: (
                                       order.append("retry"), None)[1]), \
-                mock.patch.object(bc, "ui_click"), \
+                mock.patch.object(bc, "ui_click") as click, \
                 mock.patch.object(bc, "_music_uia_ready", return_value=False), \
                 mock.patch.object(bc, "_stop_jarvis_music_players",
                                   return_value=0), \
                 mock.patch.object(bc, "_apple_music_playlist_link",
                                   return_value=None), \
-                mock.patch.object(bc, "_open_url_in_browser"), \
+                mock.patch.object(bc, "_open_url_in_browser") as opened, \
                 mock.patch.object(bc, "_window_handles_snapshot",
                                   return_value=set()), \
                 mock.patch.object(bc, "_adopt_media_window"), \
                 mock.patch.object(bc, "_streaming_sessions_snapshot",
                                   return_value=[]), \
                 mock.patch.object(bc, "_apple_music_keyboard_open_playlist",
-                                  return_value=False), \
+                                  return_value=False) as kb, \
                 mock.patch.object(bc, "SCREEN_VISION_ENABLED", True), \
                 mock.patch.object(bc, "UI_AUTOMATION_ENABLED", True), \
                 mock.patch.object(bc, "_vision_click_backend_available",
                                   return_value=True), \
                 mock.patch.object(bc.time, "sleep"):
             out = bc._apple_music_play_playlist_steps("back porch")
-        self.assertIn("couldn't find a playlist", out)
-        self.assertEqual(order.count("retry"), 2)   # they beat inside (above)
-        finds = [i for i, x in enumerate(order) if x == "find"]
-        self.assertEqual(len(finds), 2)             # Library, Playlists
-        for i in finds:
-            self.assertEqual(order[i + 1], "beat", order)
+        self.assertIn("won't take your mouse or keyboard", out)
+        self.assertNotIn("find", order)
+        self.assertNotIn("retry", order)
+        opened.assert_not_called()
+        click.assert_not_called()
+        kb.assert_not_called()
 
 
 @requires_monolith

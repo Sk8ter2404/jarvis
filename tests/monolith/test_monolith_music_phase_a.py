@@ -626,6 +626,9 @@ class AppleWebFlowStopsQuietPlayerTests(MonolithGlobalsTestCase):
                                return_value=set()), \
              mock.patch.object(bc, "_JARVIS_MEDIA_WINDOW_HWND",
                                {"youtube_music": 22}), \
+             mock.patch.object(bc, "_music_uia_ready", return_value=True), \
+             mock.patch.object(bc, "_apple_music_uia_playlist",
+                               side_effect=opened), \
              mock.patch.object(bc.time, "sleep"):
             try:
                 bc._apple_music_play_playlist("gym")
@@ -730,14 +733,19 @@ class ReusedMusicWindowSurvivesOpenTests(MonolithGlobalsTestCase):
         for p in common:
             p.start()
             self.addCleanup(p.stop)
-        for call in (lambda: bc._streaming_auto_play("apple_music", "x"),
-                     lambda: bc._streaming_auto_play("apple_music", ""),
-                     lambda: bc._apple_music_play_playlist("gym")):
-            try:
-                call()
-            except _Stop:
-                pass
-        self.assertEqual(seen, [True, True, True])
+        # v3.0.38 round 2 review: a song or playlist without UI Automation
+        # opens nothing (never the old keyboard / vision steps); with it,
+        # its own new window (_music_quiet_open) - only the home page still
+        # reuses the recorded window.
+        with mock.patch.object(bc, "_music_uia_ready", return_value=False):
+            for call in (lambda: bc._streaming_auto_play("apple_music", "x"),
+                         lambda: bc._streaming_auto_play("apple_music", ""),
+                         lambda: bc._apple_music_play_playlist("gym")):
+                try:
+                    call()
+                except _Stop:
+                    pass
+        self.assertEqual(seen, [True])
 
 
 @requires_monolith
@@ -950,14 +958,18 @@ class VisibleMusicPlayTests(MonolithGlobalsTestCase):
 
 
 @requires_monolith
+@mock.patch.object(mnp, "session_op",                    # no real SMTC
+                   new=mock.Mock(return_value=[]))
 class AppleOwnWindowTests(MonolithGlobalsTestCase):
     def test_the_first_apple_play_gets_its_own_window(self):
         # 2026-12-12 LIVE music test: with no recorded window the open went
-        # down the tab path - nothing to minimize or close later.
+        # down the tab path - nothing to minimize or close later. (Round 2
+        # review: the UI Automation path's open - without it nothing opens.)
         bc = self.bc
         seen = []
 
-        class _Stop(Exception):
+        class _Stop(BaseException):
+            # Past the open's own "never raises" guard: the test ends there.
             pass
 
         def opened(*a, **k):
@@ -972,6 +984,7 @@ class AppleOwnWindowTests(MonolithGlobalsTestCase):
              mock.patch.object(bc, "_streaming_sessions_snapshot",
                                return_value=[]), \
              mock.patch.object(bc, "_JARVIS_MEDIA_WINDOW_HWND", {}), \
+             mock.patch.object(bc, "_music_uia_ready", return_value=True), \
              mock.patch.object(bc.time, "sleep"):
             for call in (lambda: bc._streaming_auto_play("apple_music", "x"),
                          lambda: bc._apple_music_play_playlist("gym")):

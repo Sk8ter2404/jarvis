@@ -464,21 +464,25 @@ class ForegroundReleaseTests(MonolithGlobalsTestCase):
                 self.assertIsNone(hw)
                 self.minimize.assert_not_called()
 
-    def test_a_press_minimizes_a_shown_player_first(self):
+    def test_a_press_shows_a_minimized_player_without_activation(self):
+        # Round 2 (2026-12-14, measured): a press in a minimized,
+        # never-played page is held back by Chrome - the player is SHOWN
+        # without activation for the press (it used to be minimized).
         bc = self.bc
+        shown = []
         self.facts.return_value = {"cls": "Chrome_WidgetWin_1",
-                                   "iconic": False, "visible": True,
-                                   "root_owner": 4242}
-        bc._music_minimize_for_press(4242)            # it holds the foreground
-        self.minimize.assert_called_once_with(4242, release=True)
-        self.minimize.reset_mock()
-        self.fg[:] = [(999, "His Editor")]
-        bc._music_minimize_for_press(4242)
-        self.minimize.assert_called_once_with(4242)
-        self.minimize.reset_mock()
-        self.facts.return_value = {}                  # not a real window
-        bc._music_minimize_for_press(4242)
+                                   "iconic": True, "visible": True}
+        with mock.patch.object(media_uia, "show_no_activate",
+                               side_effect=lambda h: shown.append(h) or True):
+            self.assertTrue(bc._music_show_player(4242))
+            self.facts.return_value = {"cls": "Chrome_WidgetWin_1",
+                                       "iconic": False, "visible": True}
+            self.assertFalse(bc._music_show_player(4242))   # already shown
+            self.facts.return_value = {}                    # not a window
+            self.assertFalse(bc._music_show_player(4242))
+        self.assertEqual(shown, [4242])
         self.minimize.assert_not_called()
+        self.assertFalse(hasattr(bc, "_music_minimize_for_press"))
 
 
 @requires_monolith

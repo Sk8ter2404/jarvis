@@ -1702,39 +1702,55 @@ class ApplePlaylistMediaWindowContractTests(unittest.TestCase):
         cls.bc = load_monolith()
 
     def test_playlist_open_closes_prior_and_records_new_hwnd(self):
+        # v3.0.38 (round 2 review): the playlist opens through the UI
+        # Automation path - JARVIS's prior players are paused and closed
+        # FIRST (_stop_jarvis_music_players), then the new window is opened
+        # as its own media window and recorded.
         bc = self.bc
-        opened = {}
+        from core import media_uia
+        order = []
 
-        def _fake_open(url, close_matching=None, close_hwnd=None, **kw):
-            opened["url"] = url
-            opened["close_hwnd"] = close_hwnd
-            # 2026-12-12: closed only while it is still Apple Music's.
-            opened["title_check"] = kw.get("close_title_must_match")
+        def _fake_open(url, **kw):
+            order.append(("open", url, kw.get("media")))
             return "chrome"
 
         fake_win = mock.Mock()
         fake_win._hWnd = 4242
+        saved = dict(bc._JARVIS_MEDIA_WINDOW_HWND)
+        self.addCleanup(lambda: (bc._JARVIS_MEDIA_WINDOW_HWND.clear(),
+                                 bc._JARVIS_MEDIA_WINDOW_HWND.update(saved)))
         bc._JARVIS_MEDIA_WINDOW_HWND["apple_music"] = 111   # a prior window
+        unread = media_uia.Read(False, False, (), "unreadable")
 
         with mock.patch.object(bc, "_open_url_in_browser", side_effect=_fake_open), \
-             mock.patch.object(bc, "_stop_jarvis_music_players", return_value=0), \
+             mock.patch.object(bc, "_stop_jarvis_music_players",
+                               side_effect=lambda keys=None: order.append(
+                                   ("stop", keys)) or 1), \
+             mock.patch.object(bc, "_music_uia_ready", return_value=True), \
+             mock.patch.object(bc, "_apple_music_playlist_link", return_value=None), \
+             mock.patch.object(bc, "_window_handles_snapshot", return_value=set()), \
              mock.patch.object(bc, "_find_browser_window_matching", return_value=fake_win), \
-             mock.patch.object(bc, "_ensure_window_visible_maximized", return_value=True), \
-             mock.patch.object(bc, "SCREEN_VISION_ENABLED", False), \
+             mock.patch.object(bc, "_foreground_now", return_value=None), \
+             mock.patch.object(bc, "_music_window_facts", return_value={}), \
              mock.patch.object(bc, "_minimize_no_activate", return_value=True), \
              mock.patch.object(bc, "_restore_foreground", return_value=False), \
+             mock.patch.object(bc, "_cursor_keep_begin"), \
+             mock.patch.object(bc, "_cursor_keep_end"), \
+             mock.patch.object(bc, "_music_beat"), \
+             mock.patch.object(media_uia, "wait_library",
+                               return_value=(unread, [], False)), \
+             mock.patch("core.media_now_playing.session_op", return_value=[]), \
              mock.patch("time.sleep"):
-            # SCREEN_VISION_ENABLED False makes it return right after the open +
-            # record block — which is all this test needs to observe.
             bc._apple_music_play_playlist("workout")
+            recorded = bc._JARVIS_MEDIA_WINDOW_HWND.get("apple_music")
 
-        self.assertEqual(opened.get("close_hwnd"), 111,
-                         "must close the window JARVIS opened last time")
-        self.assertIs(opened.get("title_check"), True,
-                      "never a window he took over for his own page")
-        self.assertEqual(bc._JARVIS_MEDIA_WINDOW_HWND.get("apple_music"), 4242,
+        self.assertEqual(order[0], ("stop", None),
+                         "JARVIS's previous players are closed first")
+        self.assertEqual(order[1], ("open", bc.APPLE_MUSIC_LIBRARY_URL, True),
+                         "its own media window")
+        self.assertEqual(recorded, 4242,
                          "must record the freshly-opened window's hwnd so the "
-                         "confirm + fullscreen target it, not a stale sibling")
+                         "confirm targets it, not a stale sibling")
 
 
 class CheckNoPiiImportIsSafeTests(unittest.TestCase):
