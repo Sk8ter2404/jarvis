@@ -313,7 +313,10 @@ class NoNextTests(unittest.TestCase):
                                return_value=("idle", "Chrome")), \
                 mock.patch.object(A, "_turn_music_intent", return_value=None), \
                 mock.patch.object(A, "_turn_names_music", return_value=True), \
-                mock.patch.object(A, "_music_session_titles", return_value=()):
+                mock.patch.object(A, "_music_session_titles", return_value=()), \
+                mock.patch.object(A, "_bc", return_value=None):
+            # _bc() imports the Windows-only monolith; stub it so the reply
+            # is tested on every platform (the Linux gate raised there).
             out = A._smtc_transport_reply("next")
         self.assertIn("Nothing I can skip is playing", out)
         self.assertNotIn("live stream", out)
