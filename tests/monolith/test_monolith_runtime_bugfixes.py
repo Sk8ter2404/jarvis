@@ -288,8 +288,10 @@ class VerbatimResultSpokenTests(MonolithGlobalsTestCase):
         # (see test_readout_family_in_verbatim_set).
         # play_music left this list (Music Phase A, 2026-12-11): its result
         # IS the answer now, spoken word for word with no follow-up round.
+        # next_song too (v3.0.38 live retest 2026-12-14: one "skip this
+        # song" ran it 9 times through the follow-up chain).
         for name in ("volume_up", "set_timer", "launch_app",
-                     "pause_music", "next_song"):
+                     "pause_music"):
             self.assertNotIn(name, self.bc.SPEAK_RESULT_VERBATIM_ACTIONS)
 
     # ── _speak_verbatim_results() unit behaviour ────────────────────────────

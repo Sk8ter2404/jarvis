@@ -60,9 +60,31 @@ ALBUM_MIN = 0.80      # a heard "title" this close to an album of his artist
 
 # Version tags that make a DIFFERENT recording; others (remastered, radio
 # edit, single, deluxe ...) are the same song.
+# v3.0.38 live retest (2026-12-14): "version" and "sessions" too - a
+# "(Country Version)" / "(Piano Version)" / "(... Sessions)" row scored a
+# full 1.0 for a bare title and tied the original.
 VERSION_TAGS = frozenset({
     "remix", "live", "acoustic", "instrumental", "sped", "slowed", "karaoke",
-    "cover", "demo", "reprise", "extended", "unplugged", "orchestral"})
+    "cover", "demo", "reprise", "extended", "unplugged", "orchestral",
+    "version", "sessions"})
+# A cover / children's / tribute / karaoke recording (v3.0.38 live retest
+# 2026-12-14: "play blinding lights" chose a cover over the original, which
+# iTunes listed 8th). Matched as whole words on the candidate's normalised
+# artist + album + title tags, or the genre; never held against a row when
+# he asked for that kind (COVER_ASK_WORDS) or named its artist.
+COVER_MARKS = (
+    "kidz bop", "kids bop", "lullaby", "lullabies", "lullapop",
+    "rockabye baby", "tribute", "karaoke", "made famous by",
+    "in the style of", "originally performed", "renditions", "covers",
+    "cover", "piano version", "instrumental version", "acoustic version",
+    "string quartet", "vitamin string", "8 bit", "music box", "workout remix",
+)
+COVER_GENRES = frozenset({"childrens music", "children s music", "karaoke",
+                          "fitness and workout"})
+COVER_ASK_WORDS = frozenset({
+    "karaoke", "cover", "covers", "tribute", "lullaby", "lullabies", "kidz",
+    "kids", "piano", "instrumental", "rendition", "renditions", "bop",
+    "version", "acoustic"})
 # Title words that say nothing about WHICH song ("songs by <artist>").
 _GENERIC_TITLE = frozenset({
     "song", "songs", "music", "something", "anything", "stuff", "track",
@@ -347,8 +369,30 @@ def candidates(data) -> list:
                     "album": r.get("collectionName") or "",
                     "track_id": r.get("trackId"),
                     "artist_id": r.get("artistId"),
-                    "url": str(url).split("&uo=")[0]})
+                    "url": str(url).split("&uo=")[0],
+                    # v3.0.38: for the original-over-cover tie break (rank)
+                    "released": str(r.get("releaseDate") or "")[:10],
+                    "genre": r.get("primaryGenreName") or ""})
     return out
+
+
+def _is_cover(c) -> bool:
+    """True when the candidate looks like a cover / karaoke / children's /
+    tribute / instrumental recording (COVER_MARKS on its artist, album and
+    title tags; COVER_GENRES). Pure."""
+    _bare, tags = split_title(c.get("name"))
+    text = " " + " ".join([norm(c.get("artist")), norm(c.get("album")),
+                           " ".join(sorted(tags)),
+                           norm(c.get("name"))]) + " "
+    if any(f" {m} " in text for m in COVER_MARKS):
+        return True
+    return norm(c.get("genre")) in COVER_GENRES
+
+
+def _asked_cover(query) -> bool:
+    """His words ask for a cover-like version ("... karaoke", "... piano
+    version", "kidz bop ..."). Pure."""
+    return bool(set(norm(query).split()) & COVER_ASK_WORDS)
 
 
 def _key(c) -> tuple:
@@ -369,9 +413,17 @@ def _merge(*lists) -> list:
 
 def rank(query, cands) -> list:
     """[(score, title score, reading, cand), ...] best first, one per
-    distinct song (same bare title and artist: the API's earlier row), ties
-    to the API's order. ``reading`` is the (title, artist) that scored. Pure."""
+    distinct song (same bare title and artist: the API's earlier row).
+    ``reading`` is the (title, artist) that scored. Pure.
+
+    Equal scores (v3.0.38 live retest 2026-12-14: a bare "blinding lights"
+    tied the original with a dozen covers, and iTunes listed a cover first
+    and the original 8th) are broken by, in order: not a cover (_is_cover -
+    unless he asked for one, _asked_cover), the most catalog rows by that
+    artist for that title (the original sits on the album, the deluxe and
+    the hits), the earliest release date, then the API's order."""
     readings = heard_parts(query)
+    covers_ok = _asked_cover(query)
     rows = []
     for i, c in enumerate(cands):
         best = None
@@ -381,7 +433,16 @@ def rank(query, cands) -> list:
                 best = (s, ts, (t, a))
         if best is not None:
             rows.append((best[0], best[1], best[2], i, c))
-    rows.sort(key=lambda r: (-r[0], r[3]))
+    per_song: dict = {}
+    for c in cands:
+        per_song[_key(c)] = per_song.get(_key(c), 0) + 1
+
+    def _order(r):
+        c = r[4]
+        cover = 0 if covers_ok else int(_is_cover(c))
+        return (-round(r[0], 9), cover, -per_song.get(_key(c), 0),
+                str(c.get("released") or "") or "9999", r[3])
+    rows.sort(key=_order)
     seen, out = set(), []
     for s, ts, reading, _i, c in rows:
         k = _key(c)

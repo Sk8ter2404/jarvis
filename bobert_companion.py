@@ -36636,6 +36636,7 @@ MUSIC_MINIMIZE_AFTER_CONFIRM = True
 # (2026-12-12 verifier), so a later song never closes it.
 _MUSIC_SERVICE_KEYS = ("youtube_music", "apple_music", "spotify")
 _SW_SHOWMINNOACTIVE = 7
+_SW_MINIMIZE = 6
 
 # ── v3.0.38: music by NAME through UI Automation (core.media_uia) ──────────
 # Live 2026-12-13 (v3.0.37): the Apple Music web player was driven by vision
@@ -36732,12 +36733,14 @@ def _music_uia_save_playlists(names, authoritative: bool = False) -> list:
         return []
 
 
-def _music_uia_note_playlists(buttons) -> list:
-    """The sidebar playlists among an Apple Music page's Button names, kept
-    (_music_uia_save_playlists). Never raises."""
+def _music_uia_note_playlists(buttons, classes=()) -> list:
+    """The sidebar playlists among an Apple Music page's Button names (and
+    their class names when the read has them - v3.0.38 live retest), kept
+    (_music_uia_save_playlists, never shrinking the cache). Never raises."""
     try:
         from core import media_uia as _mu
-        return _music_uia_save_playlists(_mu.apple_sidebar_playlists(buttons))
+        return _music_uia_save_playlists(
+            _mu.apple_sidebar_playlists(buttons, classes))
     except Exception:
         return []
 
@@ -36847,7 +36850,8 @@ def _apple_music_uia_play(cfg: dict, q: str, resolved) -> str | None:
             rd = _mu.wait_for(hw, lambda r: _pick(r) is not None,
                               beat=_music_beat)
             buttons = rd.names("Button") if rd.ok else []
-            _music_uia_note_playlists(buttons)
+            _music_uia_note_playlists(buttons, rd.classes_of("Button")
+                                      if rd.ok else ())
             target = _pick(rd) if (rd.ok and rd.doc) else None
             main_play = False
             if target is None and title and rd.ok:
@@ -36858,6 +36862,7 @@ def _apple_music_uia_play(cfg: dict, q: str, resolved) -> str | None:
                       f"({rd.why or 'no matching play button'}) - the older "
                       f"strategies take over", flush=True)
                 return None
+            _music_minimize_for_press(hw)
             pressed = _mu.invoke(hw, target, "Button")
             if pressed is False:
                 return None
@@ -36889,6 +36894,92 @@ def _apple_music_uia_play(cfg: dict, q: str, resolved) -> str | None:
     except Exception as e:
         return (_TFP + f"I couldn't start {what} on {label}, sir "
                 f"({type(e).__name__}).")
+
+
+# The All Playlists grid is virtualised (v3.0.38 live retest 2026-12-14: 48
+# tiles rendered of a larger library): a playlist not rendered yet is
+# looked for by scrolling the grid through UI Automation (ScrollPattern -
+# never the mouse or keys) to these percents, one read after each.
+_APPLE_GRID_SCROLL_STEPS = (25, 50, 75, 100)
+
+
+def _apple_library_find(hw, playlist):
+    """The read of the All Playlists page once ``playlist``'s grid tile
+    shows (scrolling the grid by UI Automation when it is not rendered
+    yet), or None. Never raises."""
+    try:
+        from core import media_uia as _mu
+
+        def _has(r):
+            if not (r.ok and r.doc):
+                return False
+            b, c = r.names("Button"), r.classes_of("Button")
+            return bool(_mu.apple_grid_play_button(b, c, playlist)
+                        or _mu.apple_grid_link(r.names("Hyperlink"),
+                                               r.classes_of("Hyperlink"),
+                                               playlist))
+        rd = _mu.read(hw, ("Button", "Hyperlink"))
+        if _has(rd):
+            return rd
+        for pct in _APPLE_GRID_SCROLL_STEPS:
+            if not _mu.scroll_page(hw, pct):
+                return None
+            _music_sleep(0.5)
+            rd = _mu.read(hw, ("Button", "Hyperlink"))
+            if _has(rd):
+                print(f"  [music] found the playlist's tile after scrolling "
+                      f"the grid to {pct}%", flush=True)
+                return rd
+    except Exception:
+        pass
+    return None
+
+
+def _apple_library_press(hw, target, shuffle, rd=None) -> tuple:
+    """Press playlist ``target`` on the All Playlists page by UI Automation
+    (v3.0.38 live retest 2026-12-14: the sidebar's playlist links have NO
+    InvokePattern; the grid tiles do). (how, pressed): "tile" - its own
+    "Play <name>" started it where it is (not for shuffle); "page" - its
+    tile link (or, failing that, the sidebar link) opened the playlist's
+    page; pressed as core.media_uia.invoke (False = nothing pressed).
+    Never raises."""
+    try:
+        from core import media_uia as _mu
+        if rd is None or _apple_library_find_none(rd, target):
+            rd = _apple_library_find(hw, target) or rd
+        b = rd.names("Button") if rd is not None else []
+        bc_ = rd.classes_of("Button") if rd is not None else []
+        if not shuffle:
+            btn = _mu.apple_grid_play_button(b, bc_, target)
+            if btn:
+                _music_minimize_for_press(hw)
+                pressed = _mu.invoke(hw, btn, "Button", allow_exact=(btn,))
+                if pressed is not False:
+                    return "tile", pressed
+        link = (_mu.apple_grid_link(rd.names("Hyperlink"),
+                                    rd.classes_of("Hyperlink"), target)
+                if rd is not None else None)
+        if link:
+            pressed = _mu.invoke(hw, link, "Hyperlink", allow_exact=(link,))
+            if pressed is not False:
+                return "page", pressed
+        return "page", _mu.invoke(hw, target, "Button",
+                                  allow_exact=(target,))
+    except Exception:
+        return "page", False
+
+
+def _apple_library_find_none(rd, target) -> bool:
+    """True when the read ``rd`` shows neither ``target``'s grid tile play
+    button nor its tile link. Never raises (True)."""
+    try:
+        from core import media_uia as _mu
+        return not (_mu.apple_grid_play_button(
+            rd.names("Button"), rd.classes_of("Button"), target)
+            or _mu.apple_grid_link(rd.names("Hyperlink"),
+                                   rd.classes_of("Hyperlink"), target))
+    except Exception:
+        return True
 
 
 def _apple_music_uia_playlist(cfg: dict, name: str,
@@ -36930,26 +37021,20 @@ def _apple_music_uia_playlist(cfg: dict, name: str,
                       f"- the older steps take over", flush=True)
                 return None
             target = name
+            tile_pressed = False
             if not direct:
-                rd = _mu.wait_for(
-                    hw, lambda r: bool(_mu.apple_sidebar_playlists(
-                        r.names("Button"))), beat=_music_beat)
+                # v3.0.38 live retest (2026-12-14): the library read waits
+                # until it SETTLES (core.media_uia.wait_library) - the
+                # sidebar shows "All Playlists" ~1.3 s before its playlists,
+                # and that early read was taken as a library of 3 page
+                # buttons. The sidebar's links (class-scoped) plus the
+                # grid's rendered tiles (folder playlists too).
+                rd, names, settled = _mu.wait_library(hw, beat=_music_beat)
                 if not rd.ok:
                     print(f"  [music] {label}: UI Automation could not read "
                           f"the page ({rd.why}) - the older steps take over",
                           flush=True)
                     return None
-                names = _mu.apple_sidebar_playlists(rd.names("Button"))
-                for _ in range(3):        # the sidebar fills in as it loads
-                    if not names:
-                        break
-                    _music_sleep(0.6)
-                    again = _mu.read(hw, ("Button",))
-                    more = (_mu.apple_sidebar_playlists(again.names("Button"))
-                            if again.ok else [])
-                    if not more or more == names:
-                        break
-                    names = more
                 if not names:
                     if not rd.doc:
                         print(f"  [music] {label}: the page never showed - "
@@ -36958,11 +37043,27 @@ def _apple_music_uia_playlist(cfg: dict, name: str,
                     return (_TFP + f"I opened your {label} library, sir, but "
                             f"I couldn't read your playlists there - {label} "
                             f"may need you to sign in in that window.")
-                _music_uia_save_playlists(names, authoritative=True)
+                cached = _mu.load_playlist_cache()
+                _music_uia_save_playlists(names, authoritative=settled)
                 m = _mu.match_playlist(name, names)
+                if m.verdict != "match":
+                    # Known from an earlier read but not on the page yet (a
+                    # folder playlist below the rendered grid rows, a page
+                    # still filling in): look for it before saying "none".
+                    mc = _mu.match_playlist(
+                        name, names + [c for c in cached if c not in names
+                                       and c not in _mu.APPLE_SIDEBAR_END])
+                    if (mc.verdict == "match" and mc.name
+                            and mc.name not in names):
+                        rd_more = _apple_library_find(hw, mc.name)
+                        if rd_more is not None:
+                            names = names + [mc.name]
+                            m = mc
+                            rd = rd_more
                 print(f"  [music] playlist {name!r}: {m.verdict} "
                       f"{m.name or list(m.closest)!r} ({m.score:.2f}) among "
-                      f"{len(names)}", flush=True)
+                      f"{len(names)}{'' if settled else ' (unsettled read)'}",
+                      flush=True)
                 if (m.verdict in ("ambiguous", "weak")
                         and _music_turn_says_playlist() is False):
                     # Review M3: he never said "playlist" ("shuffle <artist>"
@@ -36985,22 +37086,46 @@ def _apple_music_uia_playlist(cfg: dict, name: str,
                     return (_TFP + f"I couldn't find a playlist named "
                             f"'{name}' in your {label} library, sir.")
                 target = m.name
-                pressed = _mu.invoke(hw, target, "Button",
-                                     allow_exact=(target,))
+                how_pressed, pressed = _apple_library_press(hw, target,
+                                                            shuffle, rd)
                 if pressed is False:
                     return None
+                tile_pressed = how_pressed == "tile"
+            if tile_pressed:
+                # The grid tile's own "Play <name>" started the playlist
+                # where it is (no page to load). What JARVIS's own player
+                # window shows playing confirms it - never just any new
+                # browser session (review S1).
+                sess = _mnp.confirm_playing(
+                    "", before=before_sessions,
+                    titles_fn=lambda: _apple_player_titles(hw),
+                    sleep=_music_sleep)
+                if sess is None:
+                    _music_log_sessions(target)
+                    return (_TFP + f"I pressed play on your '{target}' "
+                            f"playlist, sir, but it hasn't started playing - "
+                            f"the page may need a click from you.")
+                _music_uia_confirmed(sess, label, "apple_music")
+                return f"playing your {target} playlist on {label}, sir"
             want_btn = _mu.APPLE_SHUFFLE if shuffle else _mu.APPLE_PLAY
 
             def _on_page(r):
-                return (want_btn in r.names("Button") and _title_names_playlist(
-                    _window_title_for_hwnd(hw), target))
+                # The collection's own title-case "Play" marks its page (the
+                # player bar's is "PLAY"; its plain "Shuffle" is on every
+                # page - v3.0.38 live retest), and the tab leads with it.
+                b = r.names("Button")
+                return (_mu.APPLE_PLAY in b and want_btn in b
+                        and _title_names_playlist(
+                            _window_title_for_hwnd(hw), target))
 
             rd2 = _mu.wait_for(hw, _on_page, beat=_music_beat)
             if not (rd2.ok and rd2.doc and _on_page(rd2)):
                 return (_TFP + f"I opened your '{target}' playlist in "
                         f"{label}, sir, but its page didn't finish loading, "
                         f"so I didn't press play.")
-            _music_uia_note_playlists(rd2.names("Button"))
+            _music_uia_note_playlists(rd2.names("Button"),
+                                      rd2.classes_of("Button"))
+            _music_minimize_for_press(hw)
             pressed = _mu.invoke(hw, want_btn, "Button")
             if pressed is False:
                 return (_TFP + f"I opened your '{target}' playlist in "
@@ -37050,6 +37175,7 @@ def _ytm_uia_press(hw, q: str, yt_resolved=None) -> tuple:
         target = _mu.pick_ytm_track(rd.names("Button"), q, rt)
         if not target:
             return (False, "")
+        _music_minimize_for_press(hw)
         pressed = _mu.invoke(hw, target, "Button")
         if pressed is False:
             return (False, "")
@@ -37116,15 +37242,161 @@ def _youtube_uia_press_play(cfg: dict) -> tuple[bool, str]:
         return False, f"UI Automation failed ({type(e).__name__})"
 
 
-def _minimize_no_activate(hwnd) -> bool:
+def _minimize_no_activate(hwnd, release: bool = False) -> bool:
     """Minimize ``hwnd`` without activating anything (SW_SHOWMINNOACTIVE).
-    The real-window boundary - tests patch it. Never raises."""
+    The real-window boundary - tests patch it. Never raises.
+
+    ``release`` (v3.0.38 live retest 2026-12-14, measured): SW_MINIMIZE
+    instead - only for a JARVIS player that HOLDS the foreground. Windows
+    then gives the foreground to the window below it (his). The no-activate
+    minimize of the active window leaves a minimized Chrome window as the
+    foreground, so his keyboard went to a window he could not see."""
     try:
         import ctypes
         return bool(ctypes.windll.user32.ShowWindow(
-            ctypes.c_void_p(int(hwnd)), _SW_SHOWMINNOACTIVE))
+            ctypes.c_void_p(int(hwnd)),
+            _SW_MINIMIZE if release else _SW_SHOWMINNOACTIVE))
     except Exception:
         return False
+
+
+# ── Foreground hand-back (v3.0.38 live retest 2026-12-14) ───────────────────
+# Measured on his PC: the foreground lock never expires
+# (ForegroundLockTimeout 2147483647), so SetForegroundWindow from the
+# background is refused; a new Chrome window takes the foreground when a
+# Chrome window already holds it; a no-activate minimize of the ACTIVE
+# window leaves it the (minimized) foreground; SW_MINIMIZE hands the
+# foreground to the window below. And after a first theft, the "window he
+# had before" was JARVIS's previous player, already closed - the hand-back
+# looked for a dead window. So: his last real foreground window is
+# remembered, JARVIS's players (open or closed by JARVIS) are never "his",
+# and a player that holds the foreground is minimized with SW_MINIMIZE.
+_MUSIC_HIS_FOREGROUND: dict = {"hwnd": None}
+_MUSIC_PAST_PLAYERS: set = set()       # player windows JARVIS closed
+_CHROME_WINDOW_CLASS = "Chrome_WidgetWin_1"
+
+
+def _music_window_facts(hwnd) -> dict:
+    """Read-only facts about a real window: {"cls", "iconic", "visible",
+    "root_owner"}; {} when it is not a window (or unreadable). The
+    window-table boundary - tests patch it. Never raises."""
+    try:
+        import ctypes
+        u = ctypes.windll.user32
+        h = ctypes.c_void_p(int(hwnd))
+        if not u.IsWindow(h):
+            return {}
+        buf = ctypes.create_unicode_buffer(256)
+        u.GetClassNameW(h, buf, 256)
+        root = int(u.GetAncestor(h, 3) or 0) & 0xFFFFFFFF   # GA_ROOTOWNER
+        return {"cls": buf.value, "iconic": bool(u.IsIconic(h)),
+                "visible": bool(u.IsWindowVisible(h)),
+                "root_owner": root or None}
+    except Exception:
+        return {}
+
+
+def _music_players_now(hw=None) -> set:
+    """JARVIS's open player windows: the recorded ones and ``hw``. Never
+    raises."""
+    try:
+        mine = {h for h in _JARVIS_MEDIA_WINDOW_HWND.values() if h is not None}
+        if hw is not None:
+            mine.add(hw)
+        return mine
+    except Exception:
+        return {hw} if hw is not None else set()
+
+
+def _music_jarvis_window(h, hw=None) -> bool:
+    """True when window ``h`` is one of JARVIS's players (open, or closed by
+    JARVIS and gone) or a window owned by one - never a window he works in.
+    Never raises."""
+    try:
+        if h is None:
+            return False
+        mine = _music_players_now(hw)
+        if h in mine:
+            return True
+        f = _music_window_facts(h) or {}
+        if h in _MUSIC_PAST_PLAYERS and not f:
+            # A player JARVIS closed, gone now (a live handle may have been
+            # reused by a window of his - that one is his).
+            return True
+        return f.get("root_owner") is not None and f.get("root_owner") in mine
+    except Exception:
+        return False
+
+
+def _music_note_his_foreground(fg) -> None:
+    """Remember ``fg`` as his last foreground window when it is not one of
+    JARVIS's players. Never raises."""
+    try:
+        if fg is not None and not _music_jarvis_window(fg):
+            _MUSIC_HIS_FOREGROUND["hwnd"] = fg
+    except Exception:
+        pass
+
+
+def _music_release_foreground(hw, fg_before, label: str = "") -> bool:
+    """Put JARVIS's player ``hw`` on the taskbar and give his keyboard back
+    (v3.0.38 live retest). When the foreground is ``hw`` or another of
+    JARVIS's players: SW_MINIMIZE (_minimize_no_activate release=True),
+    then a best-effort hand-back to the window he had - ``fg_before``, or
+    the last window of his JARVIS saw when that was a player. When the
+    foreground is a window HE switched to: the no-activate minimize only,
+    his window untouched. True when ``hw`` was minimized. Not a focus grab:
+    it only ever returns the foreground. Never raises."""
+    try:
+        _now = _foreground_now()
+        fg = _now[0] if isinstance(_now, (tuple, list)) and _now else None
+        if fg is None or not _music_jarvis_window(fg, hw):
+            if hw is None or not _minimize_no_activate(hw):
+                return False
+            print(f"  [music] minimized the {label or 'player'} window "
+                  f"without activating it", flush=True)
+            return True
+        if fg == hw:
+            ok = _minimize_no_activate(hw, release=True)
+        else:
+            ok = hw is not None and _minimize_no_activate(hw)
+            _minimize_no_activate(fg, release=True)
+        print(f"  [music] minimized the {label or 'player'} window and "
+              f"released the foreground it held", flush=True)
+        for his in (fg_before, _MUSIC_HIS_FOREGROUND.get("hwnd")):
+            if his is None or _music_jarvis_window(his, hw):
+                continue
+            _now = _foreground_now()
+            if (_now[0] if isinstance(_now, (tuple, list)) and _now
+                    else None) == his:
+                break
+            if _restore_foreground(his):
+                print("  [music] handed the foreground back", flush=True)
+                break
+        return bool(ok)
+    except Exception:
+        return False
+
+
+def _music_minimize_for_press(hw) -> None:
+    """Minimize JARVIS's player ``hw`` right before a UI Automation press
+    (an Invoke works on a minimized window - MUSIC_UIA_BRIEF - and then
+    cannot bring it to the front). Only a real, shown, not-minimized
+    window; the foreground is released if it held it. Never raises."""
+    try:
+        f = _music_window_facts(hw) or {}
+        if not f or f.get("iconic") or not f.get("visible"):
+            return
+        _now = _foreground_now()
+        fg = _now[0] if isinstance(_now, (tuple, list)) and _now else None
+        if fg == hw:
+            _minimize_no_activate(hw, release=True)
+            print("  [music] released the foreground the player took before "
+                  "pressing play", flush=True)
+        else:
+            _minimize_no_activate(hw)
+    except Exception:
+        pass
 
 
 # Page titles that name a service or a page, never the song playing.
@@ -37221,6 +37493,11 @@ def _stop_jarvis_music_players(keys=None) -> int:
         except Exception:
             pass
         _JARVIS_MEDIA_WINDOW_HWND.pop(key, None)
+        # Still JARVIS's after it closes: a foreground it held is never
+        # "his window" to hand back to (v3.0.38 live retest).
+        _MUSIC_PAST_PLAYERS.add(hw)
+        while len(_MUSIC_PAST_PLAYERS) > 32:
+            _MUSIC_PAST_PLAYERS.pop()
     if asked:
         # The close above is WM_CLOSE (pygetwindow's close() posts it), which
         # closes a MINIMIZED Chrome window too - UIA WindowPattern.Close()
@@ -37304,11 +37581,18 @@ def _restore_foreground(hwnd) -> bool:
                 continue
             try:
                 w.activate()
-                return True
             except Exception as e:
                 msg = str(e).lower()
-                return ("operation completed successfully" in msg
-                        or "error code from windows: 0" in msg)
+                if not ("operation completed successfully" in msg
+                        or "error code from windows: 0" in msg):
+                    return False
+            # v3.0.38 live retest (2026-12-14): pygetwindow raises "Error
+            # code from Windows: 0" for a REFUSED SetForegroundWindow too
+            # (the foreground lock): only a foreground that is his window
+            # now counts.
+            _now = _foreground_now()
+            return (_now[0] if isinstance(_now, (tuple, list)) and _now
+                    else None) == h
     except Exception:
         pass
     return False
@@ -37427,6 +37711,7 @@ def _music_visible_play(service_key: str, run):
     window he switched to meanwhile keeps it (_music_put_desk_back)."""
     _fg = _foreground_now()
     fg_before = _fg[0] if isinstance(_fg, (tuple, list)) and _fg else None
+    _music_note_his_foreground(fg_before)
     _cursor_keep_begin()
     try:
         out = run()
@@ -37476,18 +37761,10 @@ def _music_put_desk_back(hw, fg_before, label: str = "") -> bool:
     - hand it back to ``fg_before``, the window he had in front. True when
     the player was minimized. Never raises."""
     try:
-        _now = _foreground_now()
-        fg_at = _now[0] if isinstance(_now, (tuple, list)) and _now else None
-        if not _minimize_no_activate(hw):
-            return False
-        print(f"  [music] minimized the {label or 'player'} window without "
-              f"activating it", flush=True)
-        mine = {h for h in _JARVIS_MEDIA_WINDOW_HWND.values() if h is not None}
-        mine.add(hw)
-        if fg_before and fg_before not in mine and fg_at in mine:
-            if _restore_foreground(fg_before):
-                print("  [music] handed the foreground back", flush=True)
-        return True
+        # v3.0.38 live retest: SW_MINIMIZE when the player holds the
+        # foreground, and the hand-back finds his window even when the one
+        # in front before was JARVIS's previous (closed) player.
+        return _music_release_foreground(hw, fg_before, label)
     except Exception:
         return False
 
@@ -37511,20 +37788,28 @@ def _music_quiet_play(cfg: dict, service_key: str, q: str, yt_resolved,
     service's search page - the YouTube Music autoplay fix."""
     _fg = _foreground_now()
     fg_before = _fg[0] if isinstance(_fg, (tuple, list)) and _fg else None
+    _music_note_his_foreground(fg_before)
     seen: dict = {}
     out = _music_quiet_play_steps(cfg, service_key, q, yt_resolved, seen,
                                   uia=uia)
     try:
         hw = seen.get("hwnd")
-        mine = {h for h in _JARVIS_MEDIA_WINDOW_HWND.values() if h is not None}
-        if hw is not None:
-            mine.add(hw)
-        if (seen.get("minimized") and fg_before and fg_before not in mine
-                and seen.get("fg_at_minimize") in mine):
+        if (seen.get("minimized") and seen.get("fg_at_minimize") is not None
+                and _music_jarvis_window(seen.get("fg_at_minimize"), hw)):
+            # The player (or another of JARVIS's) held the foreground when
+            # it was minimized: hand it back now the fence is down - to the
+            # window he had, or his last one when that was a player
+            # (v3.0.38 live retest).
             _now = _foreground_now()
             fg_now = _now[0] if isinstance(_now, (tuple, list)) and _now else None
-            if fg_now != fg_before and _restore_foreground(fg_before):
-                print("  [music] handed the foreground back", flush=True)
+            for his in (fg_before, _MUSIC_HIS_FOREGROUND.get("hwnd")):
+                if his is None or _music_jarvis_window(his, hw):
+                    continue
+                if fg_now == his:
+                    break
+                if _restore_foreground(his):
+                    print("  [music] handed the foreground back", flush=True)
+                    break
     except Exception:
         pass
     return out
@@ -37536,9 +37821,14 @@ def _music_quiet_minimize(hw, seen: dict) -> bool:
     (_music_quiet_play's hand-back guard). Never raises."""
     try:
         _now = _foreground_now()
-        seen["fg_at_minimize"] = (_now[0] if isinstance(_now, (tuple, list))
-                                  and _now else None)
-        if _minimize_no_activate(hw):
+        fg = _now[0] if isinstance(_now, (tuple, list)) and _now else None
+        seen["fg_at_minimize"] = fg
+        # v3.0.38 live retest: a player holding the foreground is minimized
+        # with SW_MINIMIZE (it releases the foreground); otherwise without
+        # activation, as before.
+        held = fg is not None and _music_jarvis_window(fg, hw)
+        if _minimize_no_activate(hw, release=True) if held else (
+                _minimize_no_activate(hw)):
             seen["minimized"] = True
             return True
     except Exception:
@@ -37553,18 +37843,34 @@ def _music_quiet_open(cfg: dict, service_key: str, url: str, seen: dict):
     try:
         before = _window_handles_snapshot()
         seen["open_before"] = before        # for _music_quiet_find_late
+        _fg0 = _foreground_now()
+        fg0 = _fg0[0] if isinstance(_fg0, (tuple, list)) and _fg0 else None
+        _music_note_his_foreground(fg0)
         via = _open_url_in_browser(url, media=True)
         print(f"  [music] opened {cfg.get('name') or service_key} at "
-              f"{url[:90]!r} (via {via}), unfocused", flush=True)
+              f"{url[:90]!r} (via {via})", flush=True)
         terms = cfg.get("tab_match")
         win = None
-        for _ in range(8):
-            _music_sleep(0.5)
-            win = (_find_browser_window_matching(terms, exclude=before)
-                   if terms else None)
-            if win is not None:
-                break
+        released = False
+        # v3.0.38 live retest (2026-12-14, measured): Chrome gives the NEW
+        # window the foreground (~0.2 s) whenever a Chrome window holds it,
+        # whatever the launch asks. Watched every ~0.1 s: a new Chrome
+        # window (a handle that was not there before) in front is minimized
+        # at once with SW_MINIMIZE, which hands the foreground straight
+        # back. A page minimized before it ever showed is shown later
+        # WITHOUT activation by the UIA read (core.media_uia.wait_for).
+        for i in range(40):
+            _music_sleep(0.1)
+            if not released:
+                released = _music_release_new_window(before, fg0=fg0)
+            if i % 5 == 4:
+                win = (_find_browser_window_matching(terms, exclude=before)
+                       if terms else None)
+                if win is not None:
+                    break
         hw = getattr(win, "_hWnd", None) if win is not None else None
+        if hw is not None and not released:
+            _music_release_new_window(before, hw, fg0=fg0)
         if hw is not None:
             seen["hwnd"] = hw
             _JARVIS_MEDIA_WINDOW_HWND[service_key] = hw
@@ -37574,6 +37880,30 @@ def _music_quiet_open(cfg: dict, service_key: str, url: str, seen: dict):
         return hw
     except Exception:
         return None
+
+
+def _music_release_new_window(before, hw=None, fg0=None) -> bool:
+    """When the foreground is a window the open just made (``hw``, or a new
+    Chrome window: not in the non-empty ``before`` snapshot and not ``fg0``,
+    the foreground when the open started), minimize it with SW_MINIMIZE so
+    the foreground goes back to the window below (v3.0.38 live retest).
+    Never a window that was in front before the open. True when it did.
+    Never raises."""
+    try:
+        _now = _foreground_now()
+        fg = _now[0] if isinstance(_now, (tuple, list)) and _now else None
+        if fg is None or fg == fg0 or fg in (before or ()):
+            return False
+        if fg != hw and (not before or (_music_window_facts(fg) or {}).get(
+                "cls") != _CHROME_WINDOW_CLASS):
+            return False
+        if _minimize_no_activate(fg, release=True):
+            print("  [music] the new player window took the foreground - "
+                  "minimized it at once", flush=True)
+            return True
+    except Exception:
+        pass
+    return False
 
 
 def _music_quiet_find_late(cfg: dict, service_key: str, seen: dict):
@@ -37834,13 +38164,19 @@ def _streaming_auto_play_steps(service_key: str, query: str) -> str:
     if quiet_music_service and cfg.get("resolve_youtube"):
         # Music Phase A: no vision, no clicks, no keys, no focus.
         return _music_quiet_play(cfg, service_key, q, yt_resolved)
-    if service_key in ("apple_music", "spotify"):
+    if service_key in ("apple_music", "spotify") or (
+            service_key not in _MUSIC_SERVICE_KEYS):
         # MUSIC_DEFAULT_SERVICE 'apple_music' (2026-12-12): never two
         # players at once - JARVIS's own quiet YouTube Music player is
         # paused (media session) and its window closed first. Every music
         # player of his, the previous Apple Music one included (2026-12-12
         # LIVE music test: a raw close of a PLAYING Apple page met "Leave
         # site?" and left two players): paused first, then closed.
+        # v3.0.38 live retest (2026-12-14): a VIDEO play too (YouTube,
+        # Netflix ...) - "play the <song> music video on youtube" started
+        # the video while JARVIS's YouTube Music song kept playing under
+        # it. Only JARVIS's music windows are touched (never the video
+        # window, never minimized).
         try:
             _stopped = _stop_jarvis_music_players()
             if _stopped:
@@ -46860,13 +47196,18 @@ INFORMATIVE_ACTIONS = {
     "see_screen", "recall_screen", "last_screen", "previous_screen",
     "screen_history",
     "find_on_screen", "get_time", "list_skills", "screenshot",
-    "where_is_user", "see_user", "which_monitor", "list_windows", "now_playing",
+    "where_is_user", "see_user", "which_monitor", "list_windows",
     # Music actions: results contain "playing X by Y" or failure info that JARVIS
     # should report back to the user.
     # play_music left this set (Music Phase A, 2026-12-11): its result is
     # spoken verbatim (SPEAK_RESULT_VERBATIM_ACTIONS) with no follow-up
     # round, and its failures are TERMINAL lines.
-    "pause_music", "resume_music", "next_song", "previous_song",
+    # next_song / previous_song / now_playing left it too (v3.0.38 live
+    # retest 2026-12-14: "skip this song" went back to the model, which
+    # re-emitted next_song 8 more times; "what's playing" with the only
+    # session PAUSED was re-voiced as "is playing"). Their result is the
+    # answer, spoken word for word (SPEAK_RESULT_VERBATIM_ACTIONS).
+    "pause_music", "resume_music",
     # music_status reports installed/running/now-playing the user asked about.
     "music_status",
     # Task queue: show_tasks returns the list contents to read back
@@ -47323,6 +47664,10 @@ SPEAK_RESULT_VERBATIM_ACTIONS: set[str] = {
     # Music Phase A (2026-12-11): the play result is the answer, spoken
     # word for word, never re-worded by a follow-up round.
     "play_music", "play_mood",                                 # core/actions.py
+    # v3.0.38 live retest (2026-12-14): a skip / back / "what's playing" is
+    # TERMINAL - its own result line, never a follow-up round (one skip ran
+    # 9 times through the follow-up chain).
+    "next_song", "previous_song", "now_playing",               # core/actions.py
     "keep_music_open", "stop_keeping_music_open",              # itunes_library.py
     "youtube_search_direct", "youtube_direct", "yt_direct",    # youtube_search.py
     # ── 2026-07-21 audit: holographic_overlay package status read-outs ───────
@@ -49787,6 +50132,11 @@ _CUT_REPEATED_FAILURE = "repeating failure"
 # repeated failure, the round that tripped it was never read back, so the
 # close-out is spoken even when an earlier round said something.
 _CUT_PING_PONG = "ping-pong"
+# The cut for the same skip / play / volume change made a second time with
+# the same argument (v3.0.38, core.loop_guard.EFFECT_ACTIONS - enforced in
+# every LOOP_GUARD_MODE but 'off'). The effect itself worked, so the
+# close-out speaks only when nothing of substance was said this turn.
+_CUT_REPEATED_EFFECT = "repeated action"
 # The chain stopped on its own words: the last follow-up ran nothing and said
 # only progress or promises. Live 10-27 20:40:51 / 20:41:23, 10-28 15:59:05 /
 # 17:27:40: the label was set on any last round that ran no action, so plain
@@ -61189,9 +61539,17 @@ def _run_llm_dispatch_body(text: str) -> str:
         # were; 'shadow' only logs, once per turn.
         if _lg_guard is not None:
             _lg_reason, _lg_seen = _loop_guard_feed(_lg_guard, _lg_seen)
-            if _lg_reason and _lg_mode == "on":
+            # v3.0.38 live retest (2026-12-14: one "skip this song" ran
+            # next_song 9 times): the same skip / play / volume change with
+            # the same argument a second time is cut in every mode but
+            # 'off' (core.loop_guard.EFFECT_ACTIONS), like the screen-read
+            # rule. The effect already happened; only the round that would
+            # repeat it again is not run.
+            _lg_effect = _loop_guard.is_effect_reason(_lg_reason)
+            if _lg_reason and (_lg_mode == "on" or _lg_effect):
                 print(f"  [loop-guard] stopping the chain ({_lg_reason})")
-                _chain_cut = _CUT_PING_PONG
+                _chain_cut = (_CUT_REPEATED_EFFECT if _lg_effect
+                              else _CUT_PING_PONG)
                 break
             if _lg_reason and not _lg_warned:
                 _lg_warned = True

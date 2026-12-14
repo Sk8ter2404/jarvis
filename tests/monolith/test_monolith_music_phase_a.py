@@ -65,6 +65,8 @@ class QuietPlayerTests(MonolithGlobalsTestCase):
         self.p(bc, "_find_browser_window_matching", return_value=self.win)
         self.p(bc.time, "sleep")
         self.minimize = self.p(bc, "_minimize_no_activate", return_value=True)
+        # The window table (read-only): no fake handle is a real window.
+        self.facts = self.p(bc, "_music_window_facts", return_value={})
         self.maximize = self.p(bc, "_ensure_window_visible_maximized")
         self.full = self.p(bc, "_streaming_go_fullscreen")
         self.closed = self.p(bc, "_close_browser_windows_matching",
@@ -88,10 +90,16 @@ class QuietPlayerTests(MonolithGlobalsTestCase):
 
     # (2026-12-12 LIVE retest) the YouTube Music open made Chrome the
     # foreground and never handed it back.
+    # v3.0.38 live retest (2026-12-14): a player that HOLDS the foreground
+    # is minimized with SW_MINIMIZE (release=True) - at once when the open
+    # took it, and again at the end if it still holds it - never the
+    # no-activate minimize that left the minimized window as the foreground.
     def test_the_foreground_is_handed_back_after_a_confirmed_play(self):
         self.fg.append((4242, "YouTube Music - Google Chrome"))
         self.play()
-        self.minimize.assert_called_once_with(4242)
+        self.assertTrue(self.minimize.call_args_list)
+        for c in self.minimize.call_args_list:
+            self.assertEqual(c, mock.call(4242, release=True))
         self.restore.assert_called_once_with(999)
         self.assertEqual(self.restore_fence, [""])   # after the fence closed
         self.assertFalse(self.win.activated)
@@ -101,7 +109,8 @@ class QuietPlayerTests(MonolithGlobalsTestCase):
         self.fg.append((4242, "YouTube Music - Google Chrome"))
         out = self.play()
         self.assertTrue(out.startswith(TFP))
-        self.minimize.assert_called_once_with(4242)
+        self.assertIn(mock.call(4242, release=True),
+                      self.minimize.call_args_list)
         self.restore.assert_called_once_with(999)
 
     def test_no_hand_back_to_a_jarvis_player_or_when_never_minimized(self):
@@ -196,7 +205,14 @@ class QuietPlayerTests(MonolithGlobalsTestCase):
             bc._streaming_auto_play("youtube", "example song music video")
         quiet.assert_not_called()
         self.minimize.assert_not_called()
-        self.assertFalse([k for k, _ in self.ops if k == "pause_titles"])
+        # v3.0.38 live retest (2026-12-14): ONE JARVIS player at a time -
+        # the video play pauses JARVIS's music player and closes its window
+        # first; the YouTube video window JARVIS opened is never closed or
+        # minimized by it.
+        self.assertTrue([k for k, _ in self.ops if k == "pause_titles"])
+        self.closed.assert_called_once_with(
+            ["apple music"], only_hwnd=77, title_must_match=True)
+        self.assertEqual(self.bc._JARVIS_MEDIA_WINDOW_HWND.get("youtube"), 66)
 
     def test_youtube_music_is_the_quiet_player(self):
         quiet = self.p(self.bc, "_music_quiet_play", return_value="quiet")
@@ -606,16 +622,27 @@ class AppleWebFlowStopsQuietPlayerTests(MonolithGlobalsTestCase):
                 pass
         self.assertEqual(order, [("stop", None), ("open", None)])
 
-    def test_youtube_video_flow_does_not_stop_music(self):
+    def test_youtube_video_flow_stops_jarvis_music_first(self):
+        # v3.0.38 live retest (2026-12-14): "play the <song> music video on
+        # youtube" started the video while JARVIS's YouTube Music song kept
+        # playing under it. JARVIS's MUSIC players (default keys - never the
+        # video window) are paused and closed before the open.
         bc = self.bc
+        order = []
 
         class _Stop(Exception):
             pass
-        with mock.patch.object(bc, "_stop_jarvis_music_players") as stop, \
+
+        def opened(*a, **k):
+            order.append("open")
+            raise _Stop
+        with mock.patch.object(bc, "_stop_jarvis_music_players",
+                               side_effect=lambda keys=None: order.append(
+                                   ("stop", keys)) or 1) as stop, \
              mock.patch.object(bc, "_youtube_resolve_video",
                                return_value=None), \
              mock.patch.object(bc, "_open_url_in_browser",
-                               side_effect=_Stop), \
+                               side_effect=opened), \
              mock.patch.object(bc, "_foreground_now", return_value=None), \
              mock.patch.object(bc, "_window_handles_snapshot",
                                return_value=set()), \
@@ -626,7 +653,8 @@ class AppleWebFlowStopsQuietPlayerTests(MonolithGlobalsTestCase):
                 bc._streaming_auto_play("youtube", "a talk")
             except _Stop:
                 pass
-        stop.assert_not_called()
+        stop.assert_called_once_with()
+        self.assertEqual(order, [("stop", None), "open"])
 
 
 @requires_monolith
@@ -789,6 +817,8 @@ class VisibleMusicPlayTests(MonolithGlobalsTestCase):
         self.p(bc, "_foreground_now", side_effect=lambda: (
             self.fg.pop(0) if len(self.fg) > 1 else self.fg[0]))
         self.minimize = self.p(bc, "_minimize_no_activate", return_value=True)
+        # The window table (read-only): no fake handle is a real window.
+        self.facts = self.p(bc, "_music_window_facts", return_value={})
         self.restore = self.p(bc, "_restore_foreground", return_value=True)
         self.note = self.p(bc, "_music_note_visible_session")
         self.focus = self.p(bc, "_focus_window_hwnd")
@@ -809,7 +839,8 @@ class VisibleMusicPlayTests(MonolithGlobalsTestCase):
         self._steps("playing 'Lofi Mix by A Band' on Apple Music")
         out = self.bc._streaming_auto_play("apple_music", "lofi music mix")
         self.assertEqual(out, "playing 'Lofi Mix by A Band' on Apple Music")
-        self.minimize.assert_called_once_with(4242)
+        # The player held the foreground: SW_MINIMIZE (v3.0.38 live retest).
+        self.minimize.assert_called_once_with(4242, release=True)
         self.restore.assert_called_once_with(999)
         self.assertEqual(self.pag.moves, [(10, 20)])
         self.note.assert_called_once_with(
@@ -825,7 +856,7 @@ class VisibleMusicPlayTests(MonolithGlobalsTestCase):
         out = self.bc._streaming_auto_play("apple_music", "x")
         self.assertTrue(out.startswith(TFP))
         self.assertTrue(out.endswith("It's minimized on the taskbar."))
-        self.minimize.assert_called_once_with(4242)
+        self.minimize.assert_called_once_with(4242, release=True)
         self.restore.assert_called_once_with(999)
         self.note.assert_not_called()
         self.assertEqual(self.bc._JARVIS_MEDIA_WINDOW_HWND.get("apple_music"),
@@ -851,7 +882,7 @@ class VisibleMusicPlayTests(MonolithGlobalsTestCase):
         self.p(self.bc, "_foreground_now", return_value=(4242, "Apple Music"))
         self._steps("playing 'x' on Apple Music")
         self.bc._streaming_auto_play("apple_music", "x")
-        self.minimize.assert_called_once_with(4242)
+        self.minimize.assert_called_once_with(4242, release=True)
         self.restore.assert_not_called()
 
     def test_the_playlist_flow_puts_the_desk_back_too(self):
@@ -866,7 +897,7 @@ class VisibleMusicPlayTests(MonolithGlobalsTestCase):
         self.p(bc, "_apple_music_play_playlist_steps", side_effect=run)
         out = bc._apple_music_play_playlist("gym")
         self.assertEqual(out, "playing 'gym' on Apple Music")
-        self.minimize.assert_called_once_with(4343)
+        self.minimize.assert_called_once_with(4343, release=True)
         self.restore.assert_called_once_with(999)
         self.assertEqual(self.pag.moves, [(10, 20)])
 

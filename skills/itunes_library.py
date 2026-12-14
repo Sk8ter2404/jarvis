@@ -152,15 +152,51 @@ def _play_as_music_request(query: str) -> str | None:
     return None
 
 
+def _turn_says_playlist() -> bool:
+    """His words THIS turn say "playlist" (the monolith's
+    _music_turn_says_playlist; v3.0.38 live retest 2026-12-14: the model
+    passed only the bare playlist name, so the action's argument never held
+    the word). False when unknown. Never raises."""
+    try:
+        bc = sys.modules.get("__main__") or sys.modules.get("bobert_companion")
+        fn = getattr(bc, "_music_turn_says_playlist", None)
+        return bool(fn()) if callable(fn) else False
+    except Exception:
+        return False
+
+
+def _music_play_failed(alt: str) -> bool:
+    """True when the music fallback's result is a failure: a TERMINAL line,
+    the playlist flow's own "couldn't find a playlist" (it re-entered the
+    playlist flow), or a failure marker. Never raises (True)."""
+    try:
+        from core.failure_markers import (FAILURE_MARKERS,
+                                          TERMINAL_FAILURE_PREFIX)
+        if alt.startswith(TERMINAL_FAILURE_PREFIX):
+            return True
+        if _PLAYLIST_NOT_FOUND_RE.search(alt):
+            return True
+        low = alt.lower()
+        return any(m.lower() in low for m in FAILURE_MARKERS)
+    except Exception:
+        return True
+
+
 def _not_a_playlist_then_music(arg: str, name_q: str, fb: str | None) -> str | None:
     """When the Apple Music fallback found NO playlist by that name and the
     owner never said "playlist", the name was an artist / song: play it as a
     music request (live 2026-10-15 21:20: "shuffle Skrillex" -> no playlist
     named 'Skrillex' -> a Google search, and nothing played). None when that
-    does not apply or play_music is unreachable."""
+    does not apply or play_music is unreachable.
+
+    v3.0.38 live retest (2026-12-14): his turn's words count too (the model
+    passed just the bare name, and the music play re-entered the playlist
+    flow and failed the same way), and a music play that FAILED is never
+    called "played it as music instead" - the honest not-found line is
+    kept, with the music failure after it."""
     if not fb or not _PLAYLIST_NOT_FOUND_RE.search(fb):
         return None
-    if "playlist" in (arg or "").lower():
+    if "playlist" in (arg or "").lower() or _turn_says_playlist():
         return None                      # he asked for a playlist: be honest
     alt = _play_as_music_request(name_q)
     if not alt:
@@ -168,10 +204,14 @@ def _not_a_playlist_then_music(arg: str, name_q: str, fb: str | None) -> str | N
     # A terminal failure's prefix leads the whole line, never sits inside it
     # (2026-12-12 LIVE music test: an unconfirmed play is terminal now).
     from core.failure_markers import TERMINAL_FAILURE_PREFIX as _TFP
-    lead = ""
-    if alt.startswith(_TFP):
-        lead, alt = _TFP, alt[len(_TFP):].strip()
-    return (f"{lead}There's no playlist called '{name_q}' in your library, "
+    if _music_play_failed(alt):
+        if _PLAYLIST_NOT_FOUND_RE.search(alt):
+            return fb                    # the same not-found, said once
+        why = alt[len(_TFP):].strip() if alt.startswith(_TFP) else alt.strip()
+        return (f"{_TFP}There's no playlist called '{name_q}' in your "
+                f"library, sir, and I couldn't play it as music either: "
+                f"{why}")
+    return (f"There's no playlist called '{name_q}' in your library, "
             f"sir, so I played it as music instead: {alt}")
 
 

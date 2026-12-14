@@ -5,8 +5,12 @@ supplies the InvokePattern interface the invoke job asks for.
 
 A FakePage is one window: its web Document's (control type, name) items in
 page order, a title, and callbacks run when an element is invoked (a sidebar
-playlist navigates, a "Play" starts the fake media session). Every name here
-is invented.
+playlist navigates, a "Play" starts the fake media session). An item may
+also carry its ClassName and whether it has an InvokePattern -
+``el(ctype, name, cls, invoke)`` - and a page may fill in over reads
+(``FakePage.fill``) or scroll (``FakePage.on_scroll``), the All Playlists
+page's measured shape (v3.0.38 live retest 2026-12-14,
+``apple_library_page``). Every name here is invented.
 """
 from __future__ import annotations
 
@@ -16,7 +20,7 @@ import types
 from unittest import mock
 
 BUTTON, HYPERLINK, LISTITEM, DOCUMENT = 50000, 50005, 50007, 50030
-P_CTYPE, P_NAME = 30003, 30005
+P_CTYPE, P_NAME, P_AUTOMATION_ID, P_CLASS = 30003, 30005, 30011, 30012
 
 # An Apple Music page's sidebar and player bar (shape measured live
 # 2026-12-13; the playlist names are invented).
@@ -35,11 +39,53 @@ def links(*names):
     return [(HYPERLINK, n) for n in names]
 
 
+def el(ctype, name, cls="", invoke=True):
+    """One item with its ClassName and whether it can be invoked."""
+    return (ctype, name, cls, invoke)
+
+
 def apple_page(playlists, *main):
     """An Apple Music page: the sidebar (with ``playlists``), the player
     bar, then the page's own ``main`` items ((ctype, name) pairs)."""
     return (buttons(*APPLE_SIDEBAR_HEAD) + buttons(*playlists)
             + buttons(*APPLE_PLAYER_BAR) + list(main))
+
+
+# The All Playlists page as measured live 2026-12-14 (names invented): the
+# sidebar's links (class navigation-item__link, NO InvokePattern), then
+# "Open in Music", an account menu button, the player bar (a plain "Shuffle"
+# with no Invoke first, a renamed repeat button), then the grid: per tile a
+# Hyperlink "<name>" / "<name>, <subtitle>" and a "Play <name>" Button.
+NAV = "navigation-item__link svelte-x1"
+TILE_PLAY = "play-button svelte-x2 play-button--platter"
+TILE_LINK = "product-lockup__link svelte-x3"
+APPLE_LIBRARY_TAIL = [
+    el(BUTTON, "Open in Music", "native-cta__button"),
+    el(BUTTON, "Acct Menu", "contextual-menu__trigger", invoke=False),
+    el(BUTTON, "Shuffle", "button--shuffle", invoke=False),
+    el(BUTTON, "PREVIOUS", "skip__button"),
+    el(BUTTON, "PLAY", "playback-play__play"),
+    el(BUTTON, "NEXT", "skip__button"),
+    el(BUTTON, "Repeat", "button--repeat", invoke=False),
+    el(BUTTON, "Mute", "chrome-volume__button"),
+]
+
+
+def apple_library_page(sidebar, grid=(), subtitles=None):
+    """The measured All Playlists page: ``sidebar`` playlists (none yet =
+    the library still loading), then the tail, then a grid tile per
+    ``grid`` name (default: the sidebar's)."""
+    subtitles = subtitles or {}
+    items = [el(BUTTON, n, NAV, invoke=False)
+             for n in APPLE_SIDEBAR_HEAD + list(sidebar)]
+    items += APPLE_LIBRARY_TAIL
+    for n in grid:
+        sub = subtitles.get(n)
+        items.append(el(HYPERLINK, f"{n}, {sub}" if sub else n, TILE_LINK))
+        items.append(el(BUTTON, f"Play {n}", TILE_PLAY))
+        items.append(el(BUTTON, "More", "contextual-menu__trigger",
+                        invoke=False))
+    return items
 
 
 class FakePage:
@@ -52,6 +98,11 @@ class FakePage:
         self.invoked = []
         self.on_invoke = {}             # name -> callable(page)
         self.live_names = {}            # name -> CurrentName override
+        self.reads = 0                  # FindAllBuildCache calls so far
+        self.fill = []                  # [(after n reads, items), ...]
+        self.scroller = False           # has the grid's ScrollPattern
+        self.scrolled = []              # percents scrolled to
+        self.on_scroll = None           # callable(page, percent)
 
 
 class _Null:
@@ -68,19 +119,28 @@ class _Arr:
         return self._els[i]
 
 
+def _parts(item):
+    """(ctype, name, class, invokable) of a 2- or 4-item page entry."""
+    if len(item) >= 4:
+        return item[0], item[1], item[2], item[3]
+    return item[0], item[1], "", True
+
+
 class _El:
-    def __init__(self, page, ctype, name):
+    def __init__(self, page, ctype, name, cls="", invoke=True):
         self.page, self.ctype, self.name = page, ctype, name
+        self.cls, self.invokable = cls, invoke
 
     def GetCachedPropertyValue(self, pid):
-        return {P_NAME: self.name, P_CTYPE: self.ctype}.get(pid)
+        return {P_NAME: self.name, P_CTYPE: self.ctype,
+                P_CLASS: self.cls}.get(pid)
 
     @property
     def CurrentName(self):
         return self.page.live_names.get(self.name, self.name)
 
     def GetCurrentPattern(self, pid):
-        return self if pid == 10000 else _Null()
+        return self if (pid == 10000 and self.invokable) else _Null()
 
     def QueryInterface(self, iface):
         return self
@@ -101,24 +161,54 @@ def _ctypes_in(cond):
     return set()
 
 
+class _Scroller:
+    def __init__(self, page):
+        self.page = page
+
+    def GetCurrentPattern(self, pid):
+        return self if pid == 10004 else _Null()
+
+    def QueryInterface(self, iface):
+        return self
+
+    def SetScrollPercent(self, horizontal, vertical):
+        self.page.scrolled.append(vertical)
+        if self.page.on_scroll is not None:
+            self.page.on_scroll(self.page, vertical)
+
+
 class _Doc:
     def __init__(self, page):
         self.page = page
 
     def FindAllBuildCache(self, scope, cond, cache_request):
+        page = self.page
+        page.reads += 1
+        for step in list(page.fill):
+            if page.reads > step[0]:
+                page.items = list(step[1])
+                page.fill.remove(step)
         want = _ctypes_in(cond)
-        return _Arr([_El(self.page, c, n) for c, n in self.page.items
-                     if c in want])
+        return _Arr([_El(page, *_parts(i)) for i in page.items
+                     if _parts(i)[0] in want])
 
-    def FindFirst(self, scope, cond):
+    def _matches(self, cond):
         try:
             _, (_, _, ct), (_, _, name) = cond
         except Exception:
-            return _Null()
-        for c, n in self.page.items:
-            if c == ct and n == name:
-                return _El(self.page, c, n)
-        return _Null()
+            return []
+        return [_El(self.page, *_parts(i)) for i in self.page.items
+                if _parts(i)[0] == ct and _parts(i)[1] == name]
+
+    def FindAll(self, scope, cond):
+        return _Arr(self._matches(cond))
+
+    def FindFirst(self, scope, cond):
+        if (isinstance(cond, tuple) and cond[:2] == ("prop", P_AUTOMATION_ID)
+                and cond[2] == "scrollable-page-override"):
+            return _Scroller(self.page) if self.page.scroller else _Null()
+        found = self._matches(cond)
+        return found[0] if found else _Null()
 
 
 class _Root:
@@ -166,6 +256,7 @@ def fake_uia(pages):
     uia.shown = []
     gen = types.ModuleType("comtypes.gen.UIAutomationClient")
     gen.IUIAutomationInvokePattern = object()
+    gen.IUIAutomationScrollPattern = object()
     pkg = types.ModuleType("comtypes.gen")
     pkg.UIAutomationClient = gen
 

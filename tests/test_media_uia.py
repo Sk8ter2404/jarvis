@@ -14,7 +14,8 @@ from unittest import mock
 
 from core import media_uia as M
 from tests._media_uia_fakes import (
-    FakePage, apple_page, buttons, fake_uia, links)
+    BUTTON, FakePage, apple_library_page, apple_page, buttons, el, fake_uia,
+    links)
 
 # A library of invented playlists, the sidebar's order.
 LIBRARY = ["Indie Evenings", "Back Porch", "Heavy Metal Cardio", "Sunday Lifts",
@@ -117,6 +118,99 @@ class ApplePickerTests(unittest.TestCase):
         self.assertEqual(M.pick_apple_search(names, "zzz unknown words"),
                          "Play Glass Harbor - Single")
         self.assertIsNone(M.pick_apple_search(["Play Next", "Share"], "x"))
+
+
+def _bc(items):
+    """(Button names, their classes) of a page's items."""
+    rows = [i for i in items if i[0] == BUTTON]
+    return [i[1] for i in rows], [i[2] if len(i) > 2 else "" for i in rows]
+
+
+class MeasuredLibraryPageTests(unittest.TestCase):
+    """v3.0.38 live retest (2026-12-14): the All Playlists page's measured
+    shape. Before the library loads, "All Playlists" is followed at once by
+    "Open in Music", an account button and the player bar's plain
+    "Shuffle" - the old reader took those three as his playlists (and the
+    cache was overwritten with them)."""
+
+    def test_no_playlists_yet_reads_as_none(self):
+        names, cls = _bc(apple_library_page([]))
+        self.assertEqual(M.apple_sidebar_playlists(names, cls), [])
+        # ... and by name alone (a read without class names).
+        self.assertEqual(M.apple_sidebar_playlists(names), [])
+
+    def test_the_loaded_library_is_exactly_his_playlists(self):
+        names, cls = _bc(apple_library_page(LIBRARY))
+        self.assertEqual(M.apple_sidebar_playlists(names, cls), LIBRARY)
+        self.assertEqual(M.apple_sidebar_playlists(names), LIBRARY)
+
+    def test_the_grid_adds_a_folder_playlist_the_sidebar_folds_away(self):
+        page = apple_library_page(LIBRARY[:3],
+                                  grid=LIBRARY[:3] + ["Folder Gem"],
+                                  subtitles={"Folder Gem": "Updated Today"})
+        with fake_uia({7: FakePage(page)}):
+            r = M.read(7, ("Button", "Hyperlink"))
+        self.assertEqual(M.library_playlists(r), LIBRARY[:3] + ["Folder Gem"])
+        b, c = r.names("Button"), r.classes_of("Button")
+        self.assertEqual(M.apple_grid_play_button(b, c, "Folder Gem"),
+                         "Play Folder Gem")
+        self.assertIsNone(M.apple_grid_play_button(b, c, "Missing One"))
+        self.assertEqual(M.apple_grid_link(r.names("Hyperlink"),
+                                           r.classes_of("Hyperlink"),
+                                           "Folder Gem"),
+                         "Folder Gem, Updated Today")
+
+    def test_an_exact_tile_link_wins_over_a_longer_one(self):
+        names = ["Rock, Paper", "Rock"]
+        cls = [M.APPLE_TILE_LINK_CLASS] * 2
+        self.assertEqual(M.apple_grid_link(names, cls, "Rock"), "Rock")
+        self.assertEqual(M.apple_grid_link(names[:1], cls[:1], "Rock"),
+                         "Rock, Paper")
+
+    def test_the_wait_settles_only_once_the_sidebar_stops_filling(self):
+        page = FakePage(apple_library_page([]))
+        page.fill = [(3, apple_library_page(LIBRARY[:2])),
+                     (5, apple_library_page(LIBRARY, grid=LIBRARY))]
+        sleeps = []
+        with fake_uia({7: page}):
+            r, names, settled = M.wait_library(7, sleep=sleeps.append,
+                                               poll_s=0.25, settle_s=1.0)
+        self.assertTrue(settled)
+        self.assertEqual(names, LIBRARY)
+        self.assertGreaterEqual(page.reads, 9)     # 5 to load + 4 to settle
+
+    def test_a_library_that_never_settles_is_said_unsettled(self):
+        page = FakePage(apple_library_page([]))
+        with fake_uia({7: page}):
+            r, names, settled = M.wait_library(7, sleep=lambda s: None,
+                                               wait_s=1.0, poll_s=0.25)
+        self.assertFalse(settled)
+        self.assertEqual(names, [])
+
+    def test_a_press_skips_a_same_named_control_with_no_invoke(self):
+        # The player bar's "Shuffle" (no InvokePattern) comes before a
+        # playlist page's own "Shuffle" - the page's is the one pressed.
+        page = FakePage([el(BUTTON, "Shuffle", "button--shuffle", invoke=False),
+                         el(BUTTON, "Play", "x"), el(BUTTON, "Shuffle", "y")])
+        pressed = []
+        page.on_invoke["Shuffle"] = lambda p: pressed.append("page")
+        with fake_uia({7: page}):
+            self.assertIs(M.invoke(7, "Shuffle", log=None), True)
+        self.assertEqual(pressed, ["page"])
+        only_bar = FakePage([el(BUTTON, "Shuffle", "button--shuffle",
+                                invoke=False)])
+        with fake_uia({8: only_bar}):
+            self.assertIs(M.invoke(8, "Shuffle", log=None), False)
+        self.assertEqual(only_bar.invoked, [])
+
+    def test_the_grid_scrolls_by_ui_automation_only(self):
+        page = FakePage(apple_library_page(LIBRARY))
+        page.scroller = True
+        with fake_uia({7: page}):
+            self.assertTrue(M.scroll_page(7, 50))
+        self.assertEqual(page.scrolled, [50.0])
+        with fake_uia({8: FakePage(apple_library_page(LIBRARY))}):
+            self.assertFalse(M.scroll_page(8, 50))     # no grid scroller
 
 
 class YouTubePickerTests(unittest.TestCase):

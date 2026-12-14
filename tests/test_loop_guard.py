@@ -165,6 +165,47 @@ class RepeatAndBudgetTests(unittest.TestCase):
         self.assertEqual(len(LoopGuard()), 0)
 
 
+class EffectRepeatTests(unittest.TestCase):
+    """v3.0.38 live retest (2026-12-14 02:00:06-29): one "skip this song"
+    ran next_song NINE times - each result named a new song, and the x3
+    repeat was shadow only. An action that changes something (skip, play,
+    volume) repeated with the same argument is flagged on its SECOND call;
+    read-only actions keep the x3 repeat."""
+
+    def test_an_effect_is_flagged_on_its_second_identical_call(self):
+        g = LoopGuard()
+        self.assertIsNone(g.check("next_song", ""))
+        why = g.check("next_song", "")
+        self.assertEqual(why, "repeat-effect next_song x2")
+        self.assertTrue(loop_guard.is_effect_reason(why))
+
+    def test_every_transport_and_play_family_member_counts(self):
+        for name in ("previous_song", "skip_track", "play_music",
+                     "youtube_play", "volume_up", "pause_music"):
+            with self.subTest(name=name):
+                g = LoopGuard()
+                g.check(name, "Example Song")
+                self.assertEqual(g.check(name, "example song"),
+                                 f"repeat-effect {name} x2")
+
+    def test_a_different_argument_is_a_new_effect(self):
+        g = LoopGuard()
+        self.assertIsNone(g.check("play_music", "Example Song"))
+        self.assertIsNone(g.check("play_music", "Another Tune"))
+
+    def test_a_read_only_repeat_still_needs_three(self):
+        g = LoopGuard()
+        self.assertIsNone(g.check("list_windows", ""))
+        self.assertIsNone(g.check("list_windows", ""))
+        why = g.check("list_windows", "")
+        self.assertEqual(why, "repeat list_windows x3")
+        self.assertFalse(loop_guard.is_effect_reason(why))
+
+    def test_is_effect_reason_never_raises(self):
+        for v in (None, "", "repeat next_song x3", 42, "ping-pong a/b"):
+            self.assertFalse(loop_guard.is_effect_reason(v))
+
+
 class RobustnessTests(unittest.TestCase):
     def test_odd_input_never_raises_and_judges_nothing(self):
         g = LoopGuard()

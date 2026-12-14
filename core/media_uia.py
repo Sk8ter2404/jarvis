@@ -57,6 +57,8 @@ from core import uia_host
 __all__ = [
     "enabled", "ready", "Read", "read", "wait_for", "show_no_activate",
     "invoke", "is_allowed", "is_denied", "apple_sidebar_playlists",
+    "apple_grid_playlists", "apple_grid_play_button", "apple_grid_link",
+    "library_playlists", "wait_library", "scroll_page",
     "pick_apple_track", "pick_apple_collection_play", "pick_apple_search",
     "pick_ytm_track", "pick_youtube_result", "youtube_result_title",
     "PlaylistMatch", "match_playlist", "save_playlist_cache",
@@ -66,7 +68,10 @@ __all__ = [
 
 # ── UIA ids (the same values core.screen_text uses) ─────────────────────────
 P_CTYPE, P_NAME = 30003, 30005
+P_AUTOMATION_ID, P_CLASS = 30011, 30012
 PAT_INVOKE = 10000
+PAT_SCROLL = 10004
+SCROLL_NO_CHANGE = -1.0
 TS_DESCENDANTS = 4
 CT_BUTTON, CT_HYPERLINK, CT_LISTITEM, CT_DOCUMENT = 50000, 50005, 50007, 50030
 _KIND_IDS = {"Button": CT_BUTTON, "Hyperlink": CT_HYPERLINK,
@@ -90,6 +95,25 @@ APPLE_ALL_PLAYLISTS = "All Playlists"
 APPLE_PLAYER_BAR = frozenset({
     "MediaComponents.Playback.Shuffle", "PLAY", "PAUSE", "PREVIOUS", "NEXT",
     "MediaComponents.Playback.Repeat", "Mute"})
+# Where the sidebar's playlists END, by name - the fallback when a read has
+# no class names (v3.0.38 live retest 2026-12-14, measured on the All
+# Playlists page): after the last playlist come "Open in Music", an account
+# menu button, then the player bar, which now starts with a plain "Shuffle"
+# (Value pattern only - no Invoke) and has a renamed repeat button. Before
+# the library loads, "All Playlists" is followed by those at once: the old
+# stop set (the "MediaComponents..." names, gone) read "Open in Music", the
+# account button and "Shuffle" as three playlists, and the cache was
+# overwritten with them.
+APPLE_SIDEBAR_END = APPLE_PLAYER_BAR | frozenset({
+    "Open in Music", "Shuffle", "Repeat"})
+# Class names measured live (2026-12-14): the sidebar's links, a grid
+# tile's play button and its link (the tile Hyperlink reads "<name>" or
+# "<name>, <subtitle>"); the All Playlists grid scrolls in the element with
+# automation id "scrollable-page-override" (virtualised rows).
+APPLE_NAV_CLASS = "navigation-item__link"
+APPLE_TILE_PLAY_CLASS = "play-button"
+APPLE_TILE_LINK_CLASS = "product-lockup__link"
+APPLE_GRID_SCROLLER_ID = "scrollable-page-override"
 YT_PLAY = "Play (k)"
 YT_PAUSE = "Pause (k)"
 
@@ -202,9 +226,18 @@ class Read(NamedTuple):
     doc: bool           # the window had a web Document
     items: tuple        # ((kind, raw name), ...) in document order
     why: str = ""
+    classes: tuple = ()  # each item's ClassName, parallel to items (v3.0.38)
 
     def names(self, kind=None) -> list:
         return [n for k, n in self.items if kind is None or k == kind]
+
+    def classes_of(self, kind=None) -> list:
+        """The ClassName of each ``kind`` item, parallel to names(kind);
+        '' for each when the read carried none."""
+        cls = self.classes if len(self.classes) == len(self.items) else (
+            ("",) * len(self.items))
+        return [c for (k, _n), c in zip(self.items, cls)
+                if kind is None or k == kind]
 
 
 def _nil(p) -> bool:
@@ -247,7 +280,7 @@ def read(hwnd, kinds=DEFAULT_KINDS, timeout_s: float = LIST_TIMEOUT_S) -> Read:
     def job(uia):
         d = _doc(uia, h)
         if d is None:
-            return (False, ())
+            return (False, (), ())
         conds = [uia.CreatePropertyCondition(P_CTYPE, i) for i in ids]
         cond = conds[0]
         for c in conds[1:]:
@@ -255,18 +288,21 @@ def read(hwnd, kinds=DEFAULT_KINDS, timeout_s: float = LIST_TIMEOUT_S) -> Read:
         cr = uia.CreateCacheRequest()
         cr.AddProperty(P_NAME)
         cr.AddProperty(P_CTYPE)
+        cr.AddProperty(P_CLASS)
         arr = d.FindAllBuildCache(TS_DESCENDANTS, cond, cr)
-        out = []
+        out, cls = [], []
         for i in range(int(getattr(arr, "Length", 0) or 0)):
             try:
                 e = arr.GetElement(i)
                 ct = int(_cached(e, P_CTYPE) or 0)
                 name = str(_cached(e, P_NAME) or "")
+                cn = str(_cached(e, P_CLASS) or "")
             except Exception:
                 continue
             if name.strip() and ct in _ID_KINDS:
                 out.append((_ID_KINDS[ct], name))
-        return (True, tuple(out))
+                cls.append(cn)
+        return (True, tuple(out), tuple(cls))
     try:
         ok, val = uia_host.call(job, timeout_s=timeout_s)
     except Exception as e:
@@ -274,9 +310,10 @@ def read(hwnd, kinds=DEFAULT_KINDS, timeout_s: float = LIST_TIMEOUT_S) -> Read:
     if not ok:
         return Read(False, False, (), str(val or "failed"))
     try:
-        has_doc, items = val
+        has_doc, items = val[0], val[1]
+        cls = tuple(val[2]) if len(val) > 2 else ()
         return Read(True, bool(has_doc), tuple(items),
-                    "" if has_doc else "no web document")
+                    "" if has_doc else "no web document", cls)
     except Exception:
         return Read(False, False, (), "bad answer")
 
@@ -373,21 +410,34 @@ def invoke(hwnd, name, kind: str = "Button", allow_exact=(),
         cond = uia.CreateAndCondition(
             uia.CreatePropertyCondition(P_CTYPE, ct),
             uia.CreatePropertyCondition(P_NAME, raw))
-        e = d.FindFirst(TS_DESCENDANTS, cond)
-        if _nil(e):
+        # Every element of that name, page order: the FIRST one may not be
+        # the one to press (v3.0.38 live retest 2026-12-14: the player bar's
+        # "Shuffle" - Value pattern only, no Invoke - comes before a
+        # playlist page's own "Shuffle"). The first that passes the live
+        # name check AND has an InvokePattern is pressed; nothing else.
+        arr = d.FindAll(TS_DESCENDANTS, cond)
+        n = int(getattr(arr, "Length", 0) or 0) if not _nil(arr) else 0
+        if n <= 0:
             return "not on the page"
-        try:
-            live = str(e.CurrentName or "")
-        except Exception:
-            live = raw
-        if not is_allowed(live, allow):
-            return "refused (its live name)"
-        p = e.GetCurrentPattern(PAT_INVOKE)
-        if _nil(p):
-            return "not invokable"
-        from comtypes.gen import UIAutomationClient as UIA
-        p.QueryInterface(UIA.IUIAutomationInvokePattern).Invoke()
-        return "invoked"
+        why = "not invokable"
+        for i in range(n):
+            e = arr.GetElement(i)
+            if _nil(e):
+                continue
+            try:
+                live = str(e.CurrentName or "")
+            except Exception:
+                live = raw
+            if not is_allowed(live, allow):
+                why = "refused (its live name)"
+                continue
+            p = e.GetCurrentPattern(PAT_INVOKE)
+            if _nil(p):
+                continue
+            from comtypes.gen import UIAutomationClient as UIA
+            p.QueryInterface(UIA.IUIAutomationInvokePattern).Invoke()
+            return "invoked"
+        return why
     try:
         ok, val = uia_host.call(job, timeout_s=timeout_s)
     except Exception as e:
@@ -505,25 +555,208 @@ def _bare_title(title) -> str:
 
 
 # ── Apple Music pickers (pure) ──────────────────────────────────────────────
-def apple_sidebar_playlists(names) -> list:
+def _has_class(cls, token) -> bool:
+    return token in str(cls or "").split()
+
+
+def _classes_for(names, classes) -> list:
+    """``classes`` when it is parallel to ``names`` and names any class,
+    else [] (a read without class names: match by name only). Pure."""
+    cls = [str(c or "") for c in (classes or ())]
+    if len(cls) != len(names) or not any(cls):
+        return []
+    return cls
+
+
+def apple_sidebar_playlists(names, classes=()) -> list:
     """The library playlists in an Apple Music page's sidebar: the Buttons
-    after "All Playlists" up to the player bar (MUSIC_UIA_BRIEF: "Search",
-    "Home", ..., "All Playlists", <one per playlist>, then the player bar).
-    [] when "All Playlists" is not there (signed out / not loaded). Pure."""
+    after "All Playlists" (MUSIC_UIA_BRIEF: "Search", "Home", ..., "All
+    Playlists", <one per playlist>, ...). With ``classes`` (each Button's
+    ClassName, parallel to ``names`` - v3.0.38 live retest 2026-12-14) only
+    the sidebar's own links count (APPLE_NAV_CLASS), up to the first Button
+    that is not one; without them the names up to APPLE_SIDEBAR_END ("Open
+    in Music", the player bar's "Shuffle" ...). [] when "All Playlists" is
+    not there (signed out / not loaded) or nothing follows it yet. Pure."""
     seq = [str(n or "") for n in (names or ())]
+    cls = _classes_for(seq, classes)
     try:
         start = next(i for i, n in enumerate(seq)
                      if _fold_name(n) == APPLE_ALL_PLAYLISTS)
     except StopIteration:
         return []
     out = []
-    for n in seq[start + 1:]:
+    for i in range(start + 1, len(seq)):
+        n = seq[i]
         f = _fold_name(n)
-        if f in APPLE_PLAYER_BAR:
+        if cls:
+            if not _has_class(cls[i], APPLE_NAV_CLASS):
+                break
+        elif f in APPLE_SIDEBAR_END:
             break
         if f and n not in out:
             out.append(n)
     return out
+
+
+def apple_grid_playlists(names, classes=()) -> list:
+    """The playlists the All Playlists page's GRID shows: each tile's play
+    Button (class APPLE_TILE_PLAY_CLASS) reads "Play <name>" (measured live
+    2026-12-14; the grid also lists playlists inside a folder, which the
+    sidebar folds away). Only the rows rendered so far - the grid is
+    virtualised. [] without class names. Only meaningful on that page.
+    Pure."""
+    seq = [str(n or "") for n in (names or ())]
+    cls = _classes_for(seq, classes)
+    out = []
+    for n, c in zip(seq, cls):
+        if not _has_class(c, APPLE_TILE_PLAY_CLASS):
+            continue
+        m = _APPLE_TRACK_RE.match(_fold_name(n))
+        name = m.group("rest").strip() if m else ""
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def apple_grid_play_button(names, classes, playlist) -> Optional[str]:
+    """The grid tile's own "Play <playlist>" Button name (exact), or None
+    when that tile is not rendered. Pure."""
+    want = _fold_name(playlist)
+    if not want:
+        return None
+    seq = [str(n or "") for n in (names or ())]
+    cls = _classes_for(seq, classes)
+    for n, c in zip(seq, cls):
+        if not _has_class(c, APPLE_TILE_PLAY_CLASS):
+            continue
+        m = _APPLE_TRACK_RE.match(_fold_name(n))
+        if m and m.group("rest").strip() == want:
+            return n
+    return None
+
+
+def apple_grid_link(names, classes, playlist) -> Optional[str]:
+    """The grid tile's Hyperlink for ``playlist`` - it reads "<name>" or
+    "<name>, <subtitle>" - or None. The exact name wins over a longer one
+    (a playlist "Rock" beside "Rock, Paper"). Pure."""
+    want = _fold_name(playlist)
+    if not want:
+        return None
+    seq = [str(n or "") for n in (names or ())]
+    cls = _classes_for(seq, classes)
+    starts = None
+    for n, c in zip(seq, cls):
+        if not _has_class(c, APPLE_TILE_LINK_CLASS):
+            continue
+        f = _fold_name(n)
+        if f == want:
+            return n
+        if starts is None and f.startswith(want + ","):
+            starts = n
+    return starts
+
+
+def library_playlists(r) -> list:
+    """Every playlist one read of the All Playlists page shows: the
+    sidebar's (apple_sidebar_playlists), then the grid's rendered tiles
+    that the sidebar does not list (folder playlists). Never raises."""
+    try:
+        b, c = r.names("Button"), r.classes_of("Button")
+        out = list(apple_sidebar_playlists(b, c))
+        for n in apple_grid_playlists(b, c):
+            if n not in out:
+                out.append(n)
+        return out
+    except Exception:
+        return []
+
+
+# A library read is SETTLED when it found playlists and neither their count
+# nor the page's Button count changed for this long (v3.0.38 live retest
+# 2026-12-14: the sidebar showed "All Playlists" at 2.2 s, its 59 playlists
+# only at 3.5 s; a read in between was taken as the library).
+SETTLE_S = 1.0
+
+
+def wait_library(hwnd, *, wait_s=None, settle_s=None, poll_s: float = POLL_S,
+                 sleep=None, beat=None) -> tuple:
+    """Poll the All Playlists page until its library read settles (see
+    SETTLE_S), up to ``wait_s`` (WAIT_S). (last Read, its playlists,
+    settled). The window is shown without activation once if a read finds
+    no Document (as wait_for). Never raises."""
+    sleep = sleep or time.sleep
+    wait_s = WAIT_S if wait_s is None else wait_s
+    settle_s = SETTLE_S if settle_s is None else settle_s
+    t_end = time.monotonic() + max(0.0, float(wait_s)) + 2.0
+    waited, shown = 0.0, False
+    sig, since, names = None, 0.0, []
+    last = Read(False, False, (), "not read")
+    while True:
+        last = read(hwnd, ("Button", "Hyperlink"))
+        if last.ok and last.doc:
+            names = library_playlists(last)
+            now = (len(names), len(last.names("Button")))
+            if now != sig:
+                sig, since = now, waited
+            elif names and waited - since >= settle_s:
+                return last, names, True
+        else:
+            names = []
+            if not last.ok and last.why in _DEAD:
+                return last, [], False
+        if not shown and not last.doc:
+            shown = True
+            try:
+                show_no_activate(hwnd)
+            except Exception:
+                pass
+        if waited >= wait_s or time.monotonic() >= t_end:
+            return last, names, False
+        try:
+            sleep(poll_s)
+        except Exception:
+            pass
+        waited += poll_s
+        if beat is not None:
+            try:
+                beat()
+            except Exception:
+                pass
+
+
+def scroll_page(hwnd, percent, timeout_s: float = INVOKE_TIMEOUT_S) -> bool:
+    """Scroll the All Playlists grid (automation id APPLE_GRID_SCROLLER_ID)
+    to ``percent`` (0-100) down through its UIA ScrollPattern - never the
+    mouse or keys - so the virtualised grid renders more tiles. True when
+    the scroll was sent. Never raises."""
+    if not enabled():
+        return False
+    try:
+        h = int(hwnd)
+        pct = max(0.0, min(100.0, float(percent)))
+    except Exception:
+        return False
+
+    def job(uia):
+        d = _doc(uia, h)
+        if d is None:
+            return "no web document"
+        e = d.FindFirst(TS_DESCENDANTS, uia.CreatePropertyCondition(
+            P_AUTOMATION_ID, APPLE_GRID_SCROLLER_ID))
+        if _nil(e):
+            return "no grid"
+        p = e.GetCurrentPattern(PAT_SCROLL)
+        if _nil(p):
+            return "not scrollable"
+        from comtypes.gen import UIAutomationClient as UIA
+        p.QueryInterface(UIA.IUIAutomationScrollPattern).SetScrollPercent(
+            SCROLL_NO_CHANGE, pct)
+        return "scrolled"
+    try:
+        ok, val = uia_host.call(job, timeout_s=timeout_s)
+    except Exception:
+        return False
+    return bool(ok and val == "scrolled")
 
 
 _APPLE_TRACK_RE = re.compile(r"^(?:Explicit\s*,\s*)?Play\s+(?P<rest>.+)$")

@@ -14,6 +14,9 @@ monolith) and the monolith only asks it.
 returns ``None`` or a short reason string:
 
 * ``repeat``     the same (name, normalised arg) the third time;
+* ``repeat-effect`` an EFFECT_ACTIONS member (skip, play, volume ...) with
+                 the same normalised arg the SECOND time (v3.0.38; enforced
+                 in every mode but 'off' - see EFFECT_ACTIONS);
 * ``ping-pong``  the last four calls are A, B, A, B (two different actions,
                  each time with a similar argument);
 * ``poll``       a screen-look action (see_screen / read_screen /
@@ -75,10 +78,40 @@ def _drives_screen(n: str) -> bool:
 
 
 REPEAT_LIMIT = 3          # the same (name, arg) this many times in a chain
+
+# Actions that CHANGE something he can hear or see (transport, play, volume)
+# (v3.0.38 live retest 2026-12-14 02:00:06-29: "skip this song" ran
+# next_song NINE times in one chain - each result named a new song, so no
+# repeat guard fired, and the x3 repeat below was shadow only). The same
+# effect with the same argument a SECOND time in one chain is never a step
+# forward: ``check`` says "repeat-effect" and the monolith ENFORCES it
+# whatever LOOP_GUARD_MODE says (except 'off'), like the screen-read rule
+# below. Read-only actions keep the x3 repeat (shadow).
+EFFECT_ACTIONS = frozenset({
+    "next_song", "previous_song", "skip_track", "pause_music",
+    "resume_music", "media_next", "media_prev", "media_playpause",
+    "play_music", "play_playlist", "shuffle_library", "play_vibe",
+    "play_mood", "play_unheard", "youtube_play", "youtube_music",
+    "play_streaming", "apple_music", "spotify", "netflix", "prime_video",
+    "disney_plus", "hulu", "max", "youtube_search_direct", "youtube_direct",
+    "yt_direct", "volume_up", "volume_down", "set_volume", "mute",
+    "unmute",
+})
+EFFECT_REPEAT_LIMIT = 2
+EFFECT_REASON = "repeat-effect"
 WINDOW = 4                # A, B, A, B
 _SIMILAR = 0.34           # token overlap that makes two arguments "similar"
 
 _WORD = re.compile(r"[a-z0-9']+")
+
+
+def is_effect_reason(reason) -> bool:
+    """True when ``reason`` (a ``check`` verdict) is the enforced
+    repeat-effect one. Never raises."""
+    try:
+        return str(reason or "").startswith(EFFECT_REASON + " ")
+    except Exception:
+        return False
 
 
 def normalise_mode(value) -> str:
@@ -159,6 +192,8 @@ class LoopGuard:
                 self._polls += 1
                 if self._polls > POLL_BUDGET:
                     return f"poll budget {n} x{self._polls}"
+            if n in EFFECT_ACTIONS and self._counts[key] >= EFFECT_REPEAT_LIMIT:
+                return f"{EFFECT_REASON} {n} x{self._counts[key]}"
             if self._counts[key] >= REPEAT_LIMIT:
                 return f"repeat {n} x{self._counts[key]}"
             return self._ping_pong()

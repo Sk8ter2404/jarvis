@@ -520,6 +520,10 @@ _MONOLITH_RESTORE_NAMES = (
     # listening-model placements + their once-per-model fallback latch. The
     # minute counter itself is replaced in _restore_monolith_pristine.
     "_music_state", "_music_vid_seen", "_music_lost_logged",
+    # v3.0.38 live retest: his last foreground window and the player
+    # windows JARVIS closed (the music hand-back) - one test's must never
+    # be a later test's "his window".
+    "_MUSIC_HIS_FOREGROUND", "_MUSIC_PAST_PLAYERS",
     "_capture_voice_memo", "_listen_placements", "_listen_fallback_logged",
     # ── listening over media (2026-10-05) ──────────────────────────────────
     # The mic bus's owner cell (a leaked True would defer every LATER

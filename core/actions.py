@@ -2509,9 +2509,12 @@ def _act_now_playing(_: str = "") -> str:
             _t, _a = _snap["title"], _snap.get("artist") or ""
         _src = _snap.get("app") or "your media player"
         _verb = "playing" if _snap.get("playing") else "paused"
+        # v3.0.38 live retest (2026-12-14): a full sentence that says
+        # PAUSED plainly - it is spoken word for word now (no follow-up
+        # round re-voiced "BANDIT ... — paused" as "is playing").
         if _a:
-            return f"{_t} by {_a} — {_verb} in {_src}, sir."
-        return f"{_t} — {_verb} in {_src}, sir."
+            return f"{_t} by {_a} is {_verb} in {_src}, sir."
+        return f"{_t} is {_verb} in {_src}, sir."
     # 1) New UWP Apple Music app — best-effort read of its window title.
     amapp = _apple_music_app()
     if amapp is not None:
@@ -2520,7 +2523,8 @@ def _act_now_playing(_: str = "") -> str:
         except Exception:
             np = None
         if np:
-            return f"Apple Music: {np}"
+            # Its title names the track, not whether it plays.
+            return f"Apple Music shows {np}, sir."
     # 2) Browser Apple Music tab — the tab title carries the song while a
     #    track is playing ("<Song> — <Artist>"). Parse the REAL track out of
     #    it rather than echoing the raw window title (which is a bare
@@ -2533,7 +2537,7 @@ def _act_now_playing(_: str = "") -> str:
         except Exception:
             track = None
         if track:
-            return f"Apple Music: {track}"
+            return f"{track} is playing in Apple Music, sir."
         # The modern web player keeps a PAGE title ("<Song> - Song by <Artist>
         # - Apple Music") even while playing, which the strict confirm parser
         # rejects. Fall back to parsing that page title so we can still name
@@ -2544,7 +2548,7 @@ def _act_now_playing(_: str = "") -> str:
         except Exception:
             loaded = None
         if loaded:
-            return f"Apple Music: {loaded}"
+            return f"Apple Music has {loaded} loaded, sir."
         return ("Apple Music is the active player, sir, but nothing seems to "
                 "be playing right now — start a song and I'll read it back.")
     # 3) The app is running but its title gave us nothing useful.

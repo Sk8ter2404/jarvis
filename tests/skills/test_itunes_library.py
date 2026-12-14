@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 from audio import apple_music_keeper as K
+from core.failure_markers import TERMINAL_FAILURE_PREFIX as TFP_
 from skills import itunes_library as M
 
 
@@ -238,6 +239,59 @@ class PlayPlaylistTests(unittest.TestCase):
                 mock.patch.object(M, "_play_as_music_request", return_value=None):
             out = M.play_playlist("shuffle Skrillex")
         self.assertEqual(out, self._NOT_FOUND)
+
+    # v3.0.38 live retest (2026-12-14): the model passed just the bare
+    # playlist name ("play my <x> playlist" -> play_playlist("<x>")), so the
+    # argument never said "playlist"; the music fallback then re-entered the
+    # playlist flow, failed the same way, and the line still claimed "so I
+    # played it as music instead: I couldn't find ...".
+    _APPLE_NOT_FOUND = (TFP_ + "I couldn't find a playlist named 'Porch "
+                        "Tunes' in your Apple Music library, sir.")
+
+    def _his_words(self, says_playlist):
+        main = types.SimpleNamespace(
+            _music_turn_says_playlist=lambda: says_playlist)
+        return mock.patch.dict(sys.modules, {"__main__": main})
+
+    def test_his_words_saying_playlist_never_play_it_as_music(self):
+        with _patch_client(None, "iTunes isn't running, sir."), \
+                self._his_words(True), \
+                mock.patch.object(M, "_apple_music_fallback",
+                                  return_value=self._APPLE_NOT_FOUND), \
+                mock.patch.object(M, "_play_as_music_request") as pm:
+            out = M.play_playlist("Porch Tunes")
+        pm.assert_not_called()
+        self.assertEqual(out, self._APPLE_NOT_FOUND)
+
+    def test_a_failed_music_fallback_never_says_it_played(self):
+        for alt in (self._APPLE_NOT_FOUND,
+                    TFP_ + "I couldn't find Porch Tunes on Apple Music, sir.",
+                    "I couldn't reach Apple Music, sir."):
+            with self.subTest(alt=alt), \
+                    _patch_client(None, "iTunes isn't running, sir."), \
+                    self._his_words(False), \
+                    mock.patch.object(M, "_apple_music_fallback",
+                                      return_value=self._APPLE_NOT_FOUND), \
+                    mock.patch.object(M, "_play_as_music_request",
+                                      return_value=alt):
+                out = M.play_playlist("Porch Tunes")
+            self.assertNotIn("played it as music instead", out)
+            self.assertTrue(out.startswith(TFP_), out)
+            self.assertIn("Porch Tunes", out)
+            self.assertEqual(out.count("couldn't find a playlist"),
+                             1 if "playlist" in alt else 0)
+
+    def test_a_working_music_fallback_still_says_so(self):
+        with _patch_client(None, "iTunes isn't running, sir."), \
+                self._his_words(False), \
+                mock.patch.object(M, "_apple_music_fallback",
+                                  return_value=self._APPLE_NOT_FOUND), \
+                mock.patch.object(M, "_play_as_music_request",
+                                  return_value="playing Porch Tunes by "
+                                               "Example Band on Apple Music, sir"):
+            out = M.play_playlist("Porch Tunes")
+        self.assertIn("so I played it as music instead: playing Porch Tunes",
+                      out)
 
     def test_play_error_is_graceful(self):
         boom = _ExplodingPlaylist("Boom", kind=2, special=0)

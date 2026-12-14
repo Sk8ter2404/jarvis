@@ -776,7 +776,24 @@ class NowPlayingTests(_BaseActTest):
                 "artist": "Michael Jackson", "status": "playing", "playing": True}):
             out = A._act_now_playing("")
         self.assertEqual(
-            out, "The Lady in My Life by Michael Jackson — playing in Chrome, sir.")
+            out, "The Lady in My Life by Michael Jackson is playing in Chrome, sir.")
+
+    def test_a_paused_session_is_said_to_be_paused(self):
+        # v3.0.38 live retest (2026-12-14): the only session was PAUSED and
+        # the spoken answer said "is playing". The result is a full
+        # sentence now (spoken word for word, no follow-up round).
+        with mock.patch("core.media_now_playing.get_now_playing", return_value={
+                "app": "Chrome", "title": "Example Song",
+                "artist": "Example Band", "status": "paused", "playing": False}):
+            out = A._act_now_playing("")
+        self.assertEqual(out, "Example Song by Example Band is paused in "
+                              "Chrome, sir.")
+        self.assertNotIn("playing", out)
+        with mock.patch("core.media_now_playing.get_now_playing", return_value={
+                "app": "Chrome", "title": "Example Song", "artist": "",
+                "status": "paused", "playing": False}):
+            self.assertEqual(A._act_now_playing(""),
+                             "Example Song is paused in Chrome, sir.")
 
     def test_youtube_music_video_title_is_read_clean(self):
         # 2026-12-11 live 14:08: the raw video title and the VEVO channel
@@ -785,7 +802,7 @@ class NowPlayingTests(_BaseActTest):
                 "app": "Chrome", "title": "AC/DC - Back In Black (Official 4K Video)",
                 "artist": "acdcVEVO", "status": "playing", "playing": True}):
             out = A._act_now_playing("")
-        self.assertEqual(out, "Back In Black by AC/DC — playing in Chrome, sir.")
+        self.assertEqual(out, "Back In Black by AC/DC is playing in Chrome, sir.")
         self.assertNotIn("Official", out)
         self.assertNotIn("VEVO", out)
 
@@ -794,7 +811,7 @@ class NowPlayingTests(_BaseActTest):
         # Even if chrome is also "active", the app's reading is preferred.
         self.bc._apple_music_chrome_active.return_value = True
         out = A._act_now_playing("")
-        self.assertEqual(out, "Apple Music: Smooth Criminal")
+        self.assertEqual(out, "Apple Music shows Smooth Criminal, sir.")
 
     def test_chrome_active_returns_parsed_track(self):
         # The browser tab is playing — the monolith helper parses the real
@@ -804,7 +821,8 @@ class NowPlayingTests(_BaseActTest):
         self.bc._apple_music_chrome_active.return_value = True
         self.bc._apple_music_title_now_playing.return_value = "Billie Jean — Michael Jackson"
         out = A._act_now_playing("")
-        self.assertEqual(out, "Apple Music: Billie Jean — Michael Jackson")
+        self.assertEqual(out, "Billie Jean — Michael Jackson is playing in "
+                              "Apple Music, sir.")
 
     def test_chrome_active_idle_title_is_honest_not_echoed(self):
         # Regression for "Apple Music: Apple Music": when nothing is playing

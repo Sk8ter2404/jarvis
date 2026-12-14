@@ -364,5 +364,83 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(res.track["name"], "No Pole")
 
 
+def _dated(name, artist, album, released, genre="Pop", artist_id=None):
+    r = _row(name, artist=artist, artist_id=artist_id or abs(hash(artist)) % 999,
+             album=album)
+    r["releaseDate"] = f"{released}T08:00:00Z"
+    r["primaryGenreName"] = genre
+    return r
+
+
+# v3.0.38 live retest (2026-12-14): a bare "<title>" chose a COVER (score
+# 1.00) - the live iTunes answer listed a remix first, then covers, a
+# children's version and a lullaby, and the original artist's album row
+# only 9th. Invented names, the live answer's SHAPE.
+_ORIGINAL = "The Example Tides"
+_COVER_ANSWER = [
+    _dated("Glass Harbor (Remix)", f"{_ORIGINAL} & Guest", "Glass Harbor (Remix) - Single", "2020-12-04"),
+    _dated("Glass Harbor", "Covering Singer", "Glass Harbor - Single", "2020-05-15"),
+    _dated("Glass Harbor (Country Version)", "Twang Artist", "Glass Harbor (Country Version) - Single", "2024-03-09", "Country"),
+    _dated("Glass Harbor", "KIDZ BOP Kids", "KIDZ BOP 2021", "2020-04-17", "Children's Music"),
+    _dated("Glass Harbor", "Pop Punk Band", "Glass Harbor - Single", "2021-07-30", "Alternative"),
+    _dated("Glass Harbor", "Rock Act", "Introvert", "2021-11-18", "Rock"),
+    _dated("Glass Harbor", _ORIGINAL, "After Midnight", "2019-11-29", "R&B/Soul"),
+    _dated("Glass Harbor", _ORIGINAL, "After Midnight (Deluxe)", "2019-11-29", "R&B/Soul"),
+    _dated("Glass Harbor", "Lullapop", "Lullapop 4", "2021-05-07", "Children's Music"),
+    _dated("Glass Harbor (Piano Version)", "Keys & Piano Tribute Players", "Glass Harbor (Piano Version) - Single", "2020-04-17", "Easy Listening"),
+    _dated("Glass Harbor", _ORIGINAL, "The Highlights", "2019-11-29", "R&B/Soul"),
+    _dated("Glass Harbor", "Karaoke Stars", "Glass Harbor (Made Famous by The Example Tides)", "2020-02-01"),
+]
+
+
+class OriginalOverCoverTests(unittest.TestCase):
+    def api(self, *terms):
+        return FakeItunes(search={t: _COVER_ANSWER for t in terms})
+
+    def test_a_bare_title_plays_the_original_not_the_first_cover(self):
+        res, logs = _resolve("glass harbor", self.api("glass harbor"))
+        self.assertEqual(res.status, "match")
+        self.assertEqual((res.track["name"], res.track["artist"]),
+                         ("Glass Harbor", _ORIGINAL))
+        self.assertIn("After Midnight", [r["collectionName"] for r in
+                                         _COVER_ANSWER if r["trackId"] ==
+                                         res.track["track_id"]])
+        self.assertIn(f"chose Glass Harbor by {_ORIGINAL}", logs[-1])
+
+    def test_a_cover_artist_he_names_is_still_played(self):
+        res, _ = _resolve("glass harbor by covering singer",
+                          self.api("glass harbor by covering singer"))
+        self.assertEqual(res.track["artist"], "Covering Singer")
+
+    def test_asking_for_a_karaoke_or_cover_is_not_penalised(self):
+        for q in ("glass harbor karaoke", "glass harbor piano version"):
+            with self.subTest(q=q):
+                rows = _COVER_ANSWER + [_dated("Glass Harbor (Karaoke)",
+                                               "Karaoke Stars", "Hits",
+                                               "2020-02-01")]
+                res, _ = _resolve(q, FakeItunes(search={q: rows}))
+                self.assertNotEqual(res.track["artist"], _ORIGINAL, q)
+
+    def test_version_and_sessions_are_version_tags(self):
+        self.assertIn("version", sm.VERSION_TAGS)
+        self.assertIn("sessions", sm.VERSION_TAGS)
+        self.assertLess(sm.title_score("glass harbor",
+                                       "Glass Harbor (Country Version)"), 1.0)
+
+    def test_candidates_keep_the_release_date_and_genre(self):
+        c = sm.candidates({"results": [_COVER_ANSWER[3]]})[0]
+        self.assertEqual(c["released"], "2020-04-17")
+        self.assertEqual(c["genre"], "Children's Music")
+        self.assertTrue(sm._is_cover(c))
+        self.assertFalse(sm._is_cover(sm.candidates(
+            {"results": [_COVER_ANSWER[6]]})[0]))
+
+    def test_equal_scores_without_dates_keep_the_api_order(self):
+        rows = [_row("Same Song", artist="First Band", artist_id=1),
+                _row("Same Song", artist="Second Band", artist_id=2)]
+        ranked = sm.rank("same song", sm.candidates({"results": rows}))
+        self.assertEqual(ranked[0][3]["artist"], "First Band")
+
+
 if __name__ == "__main__":
     unittest.main()

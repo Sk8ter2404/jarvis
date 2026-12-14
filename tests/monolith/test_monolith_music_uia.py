@@ -84,6 +84,8 @@ class _MusicUiaBase(MonolithGlobalsTestCase):
         self.p(bc, "_foreground_now", side_effect=lambda: (
             self.fg.pop(0) if len(self.fg) > 1 else self.fg[0]))
         self.minimize = self.p(bc, "_minimize_no_activate", return_value=True)
+        # The window table (read-only): no fake handle is a real window.
+        self.facts = self.p(bc, "_music_window_facts", return_value={})
         self.restore = self.p(bc, "_restore_foreground", return_value=True)
         self.p(bc, "_cursor_keep_begin")
         self.p(bc, "_cursor_keep_end")
