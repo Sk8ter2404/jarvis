@@ -7,8 +7,10 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import shutil
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -516,6 +518,52 @@ class ReadWaitInvokeTests(unittest.TestCase):
             ok, _ = uia_host.call(lambda uia: True, timeout_s=2.0)
             self.assertTrue(ok)
         self.assertEqual(page.invoked, ["Play"])
+
+
+class UiaHostTestThreadTests(unittest.TestCase):
+    """2026-12-14: every set_backend left the previous test-backend host
+    parked forever - 61 'uia-host' threads alive after the music suites,
+    which pushed the full run past faulthandler's 100-thread dump limit. A
+    test-backend host now ends when the backend is swapped or reset; a real
+    (COM) host still ignores the stop and never exits."""
+
+    def test_swapping_the_backend_ends_the_old_test_host(self):
+        from core import uia_host
+        self.addCleanup(uia_host.set_backend, None)
+        uia_host.set_backend(lambda: object())
+        self.assertTrue(uia_host.available(2.0))
+        first = uia_host._state["host"].thread
+        uia_host.set_backend(lambda: object())
+        first.join(2.0)
+        self.assertFalse(first.is_alive())
+        self.assertTrue(uia_host.available(2.0))
+        second = uia_host._state["host"].thread
+        uia_host.reset_for_tests()
+        second.join(2.0)
+        self.assertFalse(second.is_alive())
+
+    def test_a_real_host_ignores_the_test_stop(self):
+        from core import uia_host
+        h = uia_host._Host.__new__(uia_host._Host)
+        h.test_backend = False
+        h.uia, h.init_error, h.current = None, "", None
+        h.ready = threading.Event()
+        h.q = queue.Queue()
+        ran = []
+        job = uia_host._Job(lambda uia: ran.append(1))
+        h.q.put(uia_host._STOP_TEST_HOST)
+        h.q.put(job)
+        with mock.patch.object(uia_host, "_make_uia", return_value=object()):
+            t = threading.Thread(target=h._run, daemon=True)
+            t.start()
+            self.assertTrue(job.done.wait(2.0))
+            self.assertEqual(ran, [1])
+            self.assertTrue(t.is_alive())
+            # End this one hand-made loop (test hygiene only).
+            h.test_backend = True
+            h.q.put(uia_host._STOP_TEST_HOST)
+            t.join(2.0)
+        self.assertFalse(t.is_alive())
 
 
 if __name__ == "__main__":

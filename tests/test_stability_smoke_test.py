@@ -576,44 +576,61 @@ class TestScanCrashTracesSince(_Base):
     # block per thread plus the 'Current thread' block. The single-block
     # fixture above passed for the wrong reason: the old scan counted every
     # 'Thread 0x' block as its own dump and only dropped the benign header.
-    @staticmethod
-    def _real_threads_dump(func, path, extra_threads=2, on_worker=False):
+    # The dump is taken in a FRESH python process (sys.executable): CPython's
+    # faulthandler writes at most 100 threads, so a dump taken inside the
+    # test runner - where other suites' daemon threads may still be alive -
+    # can cut the 'Current thread' block (v3.0.38 full run, 2026-12-14).
+    _DUMP_CHILD = (
+        "import faulthandler, sys, threading\n"
+        "func, path, extra, on_worker = sys.argv[1], sys.argv[2], "
+        "int(sys.argv[3]), sys.argv[4] == '1'\n"
+        "release = threading.Event()\n"
+        "parked = threading.Barrier(extra + 1)\n"
+        "def _park():\n"
+        "    parked.wait(5)\n"
+        "    release.wait(10)\n"
+        "threads = [threading.Thread(target=_park, daemon=True) "
+        "for _ in range(extra)]\n"
+        "for t in threads:\n"
+        "    t.start()\n"
+        "parked.wait(5)\n"
+        "ns = {}\n"
+        "exec(compile('def ' + func + '(f):\\n'\n"
+        "             '    import faulthandler\\n'\n"
+        "             '    faulthandler.dump_traceback(file=f, "
+        "all_threads=True)\\n', path, 'exec'), ns)\n"
+        "sys.stdout.flush()\n"
+        "if on_worker:\n"
+        "    w = threading.Thread(target=ns[func], args=(sys.stdout,), "
+        "daemon=True)\n"
+        "    w.start()\n"
+        "    w.join(10)\n"
+        "else:\n"
+        "    ns[func](sys.stdout)\n"
+        "release.set()\n"
+        "for t in threads:\n"
+        "    t.join(5)\n"
+    )
+
+    @classmethod
+    def _real_threads_dump(cls, func, path, extra_threads=2, on_worker=False):
         """Real faulthandler.dump_traceback(all_threads=True) text, taken
         with `extra_threads` parked threads alive, from inside `func`
-        compiled as if it lived at `path` (so it is the faulting frame)."""
-        import threading
-        release = threading.Event()
-        parked = threading.Barrier(extra_threads + 1)
-
-        def _park():
-            parked.wait(5)
-            release.wait(10)
-
-        threads = [threading.Thread(target=_park, daemon=True)
-                   for _ in range(extra_threads)]
-        for t in threads:
-            t.start()
-        parked.wait(5)
-        ns: dict = {}
-        exec(compile(f"def {func}(f):\n"
-                     f"    import faulthandler\n"
-                     f"    faulthandler.dump_traceback(file=f, all_threads=True)\n",
-                     path, "exec"), ns)
-        try:
-            with tempfile.TemporaryFile("w+", encoding="utf-8") as f:
-                if on_worker:
-                    w = threading.Thread(target=ns[func], args=(f,), daemon=True)
-                    w.start()
-                    w.join(10)
-                else:
-                    ns[func](f)
-                f.seek(0)
-                text = f.read()
-        finally:
-            release.set()
-            for t in threads:
-                t.join(5)
-        return text
+        compiled as if it lived at `path` (so it is the faulting frame).
+        Taken in a child process so the runner's own thread count (other
+        suites' leftovers) cannot cut the dump at faulthandler's 100."""
+        kw = {}
+        if os.name == "nt":
+            kw["creationflags"] = 0x08000000      # CREATE_NO_WINDOW
+        proc = subprocess.run(
+            [sys.executable, "-B", "-c", cls._DUMP_CHILD, func, path,
+             str(int(extra_threads)), "1" if on_worker else "0"],
+            capture_output=True, timeout=60, **kw)
+        if proc.returncode != 0:
+            raise AssertionError(
+                "dump child failed: "
+                + proc.stderr.decode("utf-8", "replace")[-2000:])
+        return proc.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
 
     def test_real_multi_thread_benign_dump_is_not_reported(self):
         threads = self._real_threads_dump(

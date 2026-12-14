@@ -83,6 +83,14 @@ class _StreamingBase(_Base):
         # media sessions (the hermetic input-guard refused 5 such reaches).
         self.snap = self._p(self.bc, "_streaming_sessions_snapshot",
                             return_value=None)
+        # The v3.0.38 fix round also reads / pauses media sessions on the
+        # open path (pause JARVIS's previous music player first - B6, the
+        # foreground hand-back). Fake that boundary too as unreadable (None):
+        # session_op's own answer when SMTC cannot be read, so a pause finds
+        # nothing and no test reaches the owner's real media sessions (the
+        # input-guard refused 8 such reaches of _default_session_op).
+        from core import media_now_playing as mnp
+        self.session_op = self._p(mnp, "session_op", return_value=None)
 
 
 # ════════════════════════════════════════════════════════════════════════════

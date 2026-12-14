@@ -89,9 +89,18 @@ class _Job:
             return bool(self.started)
 
 
+# Posted only to a host that runs on a test-injected backend (no COM on it)
+# when a test swaps or resets the backend: that host's loop then ends, so a
+# test run does not pile up one parked thread per test (2026-12-14: 61 such
+# threads pushed the runner past faulthandler's 100-thread dump limit). A
+# real COM host is never sent it - it still never exits.
+_STOP_TEST_HOST = object()
+
+
 class _Host:
-    def __init__(self, n: int):
+    def __init__(self, n: int, test_backend: bool = False):
         self.n = n
+        self.test_backend = bool(test_backend)
         self.q: "queue.Queue" = queue.Queue()
         self.uia = None
         self.init_error = ""
@@ -115,6 +124,10 @@ class _Host:
                 job = self.q.get()
             except Exception:
                 time.sleep(0.5)
+                continue
+            if job is _STOP_TEST_HOST:
+                if self.test_backend:
+                    return
                 continue
             if not job.begin():
                 job.done.set()
@@ -208,16 +221,31 @@ def _log_dpi_once() -> None:
         pass
 
 
+def _stop_test_hosts_locked() -> None:
+    """Let every host that ran on a test-injected backend end its loop (it
+    holds no COM state). Queued behind whatever job it is on; a real COM
+    host is never touched. Caller holds _lock."""
+    for h in _hosts:
+        if h.test_backend and h.thread.is_alive():
+            try:
+                h.q.put(_STOP_TEST_HOST)
+            except Exception:
+                pass
+
+
 def set_backend(factory) -> None:
     """Tests: run every job against ``factory()`` (a fake UIA object)
-    instead of COM. ``None`` restores the real backend. Resets the host."""
+    instead of COM. ``None`` restores the real backend. Resets the host
+    (the old test-backend host's thread ends)."""
     with _lock:
+        _stop_test_hosts_locked()
         _backend[0] = factory
         _state.update(host=None, wedges=0, disabled=False, told=False)
 
 
 def reset_for_tests() -> None:
     with _lock:
+        _stop_test_hosts_locked()
         _state.update(host=None, wedges=0, disabled=False, told=False)
 
 
@@ -244,7 +272,7 @@ def _host() -> "_Host | None":
         if h is None:
             if _backend[0] is None and _test_mode():
                 return None
-            h = _Host(len(_hosts) + 1)
+            h = _Host(len(_hosts) + 1, test_backend=_backend[0] is not None)
             _hosts.append(h)
             _state["host"] = h
         return h
