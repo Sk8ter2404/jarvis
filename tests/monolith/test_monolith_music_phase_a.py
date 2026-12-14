@@ -409,7 +409,12 @@ class StopJarvisMusicPlayersTests(MonolithGlobalsTestCase):
             w for w in windows if not getattr(w, "closed", False)
             or getattr(w, "stays", False)])
         bc = self.bc
+        # Round 3: the own-window pause reads the player bar first - these
+        # tests are about the close and the "Leave site?" prompt, so the
+        # bar reads "not playing" (its own tests: round 3's file).
         with mock.patch.dict(_sys.modules, {"pygetwindow": gw}), \
+             mock.patch("core.media_uia.apple_player_state",
+                        return_value=(False, [])), \
              mock.patch.object(mnp, "pause_jarvis_media",
                                return_value=0) as self.pause, \
              mock.patch.object(bc.time, "sleep"), \

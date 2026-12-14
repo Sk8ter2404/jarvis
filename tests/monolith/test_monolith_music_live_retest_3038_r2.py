@@ -28,7 +28,7 @@ from core import media_now_playing as mnp
 from core import media_uia
 from core.failure_markers import TERMINAL_FAILURE_PREFIX as TFP
 from tests._media_uia_fakes import (
-    apple_library_page, apple_page, buttons, fake_uia)
+    apple_library_page, apple_page, buttons, fake_uia, set_bar)
 from tests._monolith_harness import MonolithGlobalsTestCase, requires_monolith
 from tests.monolith.test_monolith_music_uia import (
     HIS, HW, SONG, _MusicUiaBase, _playing)
@@ -155,16 +155,18 @@ class SidebarAndTileTests(_MusicUiaBase):
         pg.on_invoke[name] = go
         self.plays(pg, "Play", _playing("First Song", artist="Example Band"))
 
-    def test_a_sidebar_link_without_invoke_is_followed_by_default_action(self):
+    def test_a_sidebar_link_without_invoke_is_followed_by_its_toggle(self):
         # Live round 2: no grid tile rendered, the sidebar's link has no
-        # InvokePattern (probed: LegacyIAccessible "Press" only).
+        # InvokePattern. Round 3 (probed): its Toggle() navigates - its
+        # DoDefaultAction was a silent no-op (the fake records it only).
         pg = self.library(grid=[])
         self.navigates(pg, "Back Porch")
         with fake_uia(self.pages):
             out = self.bc._apple_music_play_playlist("back porch")
         self.assertEqual(out,
                          "playing your Back Porch playlist on Apple Music, sir")
-        self.assertEqual(pg.defaulted, ["Back Porch"])
+        self.assertEqual(pg.toggled, ["Back Porch"])
+        self.assertEqual(pg.defaulted, [])
         self.assertEqual(pg.invoked, ["Play"])
         self.assert_hands_off()
 
@@ -267,18 +269,21 @@ class PressOrderTests(_MusicUiaBase):
         self.assert_hands_off()
 
     def test_apple_playlist_tile_order(self):
-        pg = self.page(HW, apple_library_page(LIBRARY, LIBRARY),
+        # Round 3: the grid tile is only for a folder playlist the sidebar
+        # does not list; its window's bar (PAUSE + LCD) confirms it.
+        pg = self.page(HW, apple_library_page(LIBRARY,
+                                              LIBRARY + ["Folder Gem"]),
                        title="All Playlists - Apple Music - Google Chrome")
 
         def go(p):
-            self.events.append(("invoke", "Play Back Porch"))
+            self.events.append(("invoke", "Play Folder Gem"))
             if not self.state["iconic"]:
                 self.rows.append(_playing("First Song", artist="Example Band"))
-                p.title = "First Song — Example Band - Google Chrome"
-        pg.on_invoke["Play Back Porch"] = go
-        out = self._run(self.bc._apple_music_play_playlist, "back porch")
+                set_bar(p, True, "Example Band", "First Album")
+        pg.on_invoke["Play Folder Gem"] = go
+        out = self._run(self.bc._apple_music_play_playlist, "folder gem")
         self.assertEqual(out,
-                         "playing your Back Porch playlist on Apple Music, sir")
+                         "playing your Folder Gem playlist on Apple Music, sir")
         self.assert_order()
 
     def test_youtube_music_search_order(self):
@@ -600,9 +605,11 @@ class ReviewReleaseAfterPressTests(_MusicUiaBase):
     def test_an_unconfirmed_playlist_press_hands_back_at_once(self):
         # Review R3: the press took the foreground and the 10 s confirm
         # wait left Chrome in front - his keys went into the page.
-        pg = self.page(HW, apple_library_page(LIBRARY, LIBRARY),
+        # Round 3: a folder playlist (the sidebar's go through their page).
+        pg = self.page(HW, apple_library_page(LIBRARY,
+                                              LIBRARY + ["Folder Gem"]),
                        title="All Playlists - Apple Music - Google Chrome")
-        self._takes_foreground(pg, "Play Back Porch")       # plays nothing
+        self._takes_foreground(pg, "Play Folder Gem")       # plays nothing
         shown = []
 
         def _show(h):
@@ -612,7 +619,7 @@ class ReviewReleaseAfterPressTests(_MusicUiaBase):
         with fake_uia(self.pages), \
                 mock.patch.object(media_uia, "show_no_activate",
                                   side_effect=_show):
-            out = _quiet(self.bc._apple_music_play_playlist, "back porch")
+            out = _quiet(self.bc._apple_music_play_playlist, "folder gem")
         self.assertTrue(out.startswith(TFP), out)
         self.assert_released_before_confirm()
         # Shown again (no activation) right after that release.

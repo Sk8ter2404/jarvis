@@ -71,6 +71,7 @@ __all__ = [
     "YTM_PLAY", "YTM_PAUSE",
     "press_default", "apple_grid_link_url", "save_playlist_links",
     "load_playlist_links", "forget_playlist_link",
+    "is_playlist_url", "apple_bar_state", "apple_player_state",
 ]
 
 # ── UIA ids (the same values core.screen_text uses) ─────────────────────────
@@ -82,7 +83,13 @@ PAT_SCROLL = 10004
 # no InvokePattern - their accessible default action ("Press") is the only
 # way to follow one without the mouse (see press_default).
 PAT_LEGACY = 10018
-P_VALUE = 30045                      # ValuePattern.Value (a link's URL)
+# TogglePattern (round 3, 2026-12-14, probed live on JARVIS's own window):
+# the sidebar's playlist links also expose Toggle, and Toggle() is what
+# NAVIGATES - DoDefaultAction was a silent no-op on a window shown without
+# activation (and a COMError on a minimized one); Toggle() opened the
+# playlist's page in 0.8-2.0 s, minimized or shown.
+PAT_TOGGLE = 10015
+P_VALUE = 30045                     # ValuePattern.Value (a link's URL)
 SCROLL_NO_CHANGE = -1.0
 TS_DESCENDANTS = 4
 CT_BUTTON, CT_HYPERLINK, CT_LISTITEM, CT_DOCUMENT = 50000, 50005, 50007, 50030
@@ -129,6 +136,14 @@ APPLE_GRID_SCROLLER_ID = "scrollable-page-override"
 # Round 2 (2026-12-14, probed): other Apple pages scroll in
 # "scrollable-page" - tried when the override id is not there.
 APPLE_GRID_SCROLLER_IDS = (APPLE_GRID_SCROLLER_ID, "scrollable-page")
+# Round 3 (2026-12-14, probed live on JARVIS's own window): the player bar's
+# play / pause button carries its state in its class, and the "LCD" shows
+# what plays as fragment Buttons (artist, album). A playlist's tab title
+# never names the track ("<Playlist> - Playlist - Apple Music" / "Apple
+# Music - Web Player"), so this bar is how JARVIS's OWN window says it plays.
+APPLE_BAR_PAUSE_CLASS = "playback-play__pause"
+APPLE_BAR_PLAY_CLASS = "playback-play__play"
+APPLE_LCD_CLASS = "lcd-meta-line__fragment"
 YT_PLAY = "Play (k)"
 YT_PAUSE = "Pause (k)"
 # YouTube Music's player bar (round 2 review, 2026-12-14, probed read-only
@@ -489,18 +504,22 @@ def invoke(hwnd, name, kind: str = "Button", allow_exact=(),
 
 def press_default(hwnd, name, allow_exact=(), timeout_s: float = INVOKE_TIMEOUT_S,
                   log=print) -> Optional[bool]:
-    """Follow ONE Apple Music sidebar playlist link by its accessible
-    default action (LegacyIAccessible DoDefaultAction - Chrome's own
-    accessibility click: no mouse, no keys, no focus). Round 2 live retest
-    (2026-12-14, probed): the sidebar's links (class APPLE_NAV_CLASS) have
-    NO InvokePattern, so invoke() could not press them and the play fell
-    into the old vision clicks that moved the mouse.
+    """Follow ONE Apple Music sidebar playlist link without the mouse: its
+    TogglePattern.Toggle() (round 3, 2026-12-14, probed live: the one call
+    that navigates - minimized in 0.8-2.0 s, shown in 1.3 s), else its
+    accessible default action (LegacyIAccessible DoDefaultAction - a silent
+    no-op on a shown window, a COMError on a minimized one: a fallback
+    only). No keys, no focus. Round 2 live retest (2026-12-14, probed): the
+    sidebar's links (class APPLE_NAV_CLASS) have NO InvokePattern, so
+    invoke() could not press them and the play fell into the old vision
+    clicks that moved the mouse.
 
     Narrow on purpose: ``name`` must be exactly one of ``allow_exact`` (the
     playlist the matcher chose from this page), pass is_allowed / the deny
     list, and the element's live class must carry APPLE_NAV_CLASS. Never a
     general fallback for invoke(): the player bar's "Shuffle"
-    (button--shuffle, also LegacyIAccessible) would TOGGLE shuffle mode.
+    (button--shuffle, also Toggle + LegacyIAccessible) would TOGGLE shuffle
+    mode - the class guard keeps it out.
     True pressed / False not / None sent but unconfirmed. Never raises."""
     raw = str(name or "")
     allow = tuple(a for a in (allow_exact or ()) if a)
@@ -543,11 +562,21 @@ def press_default(hwnd, name, allow_exact=(), timeout_s: float = INVOKE_TIMEOUT_
                 continue
             if not _has_class(cls, APPLE_NAV_CLASS):
                 continue
+            from comtypes.gen import UIAutomationClient as UIA
+            # Round 3 (probed live): Toggle() navigates, minimized or shown;
+            # DoDefaultAction was a silent no-op on a shown window - kept
+            # only for a link without Toggle.
+            try:
+                t = e.GetCurrentPattern(PAT_TOGGLE)
+            except Exception:
+                t = None
+            if not _nil(t):
+                t.QueryInterface(UIA.IUIAutomationTogglePattern).Toggle()
+                return "pressed"
             p = e.GetCurrentPattern(PAT_LEGACY)
             if _nil(p):
                 why = "no default action"
                 continue
-            from comtypes.gen import UIAutomationClient as UIA
             p.QueryInterface(
                 UIA.IUIAutomationLegacyIAccessiblePattern).DoDefaultAction()
             return "pressed"
@@ -770,11 +799,60 @@ def apple_grid_link(names, classes, playlist) -> Optional[str]:
     return starts
 
 
+def is_playlist_url(url) -> bool:
+    """True for an Apple Music PLAYLIST page URL (https://music.apple.com/
+    ... /playlist/ ..., no "#" fragment). Round 3 (2026-12-14, live): every
+    grid tile link's Value read ".../library/all-playlists/#" - the page
+    itself plus "#" - and opening that kept "link" wasted ~10 s on the
+    All Playlists page. Pure."""
+    u = str(url or "").strip()
+    return (u.startswith("https://music.apple.com/") and "#" not in u
+            and "/playlist/" in u)
+
+
+def apple_bar_state(names, classes) -> tuple:
+    """(playing, fragments) of an Apple Music page's PLAYER BAR, from one
+    read's Button names and their classes (parallel): ``playing`` True when
+    the bar's play button is its PAUSE (class APPLE_BAR_PAUSE_CLASS) - the
+    window is playing; ``fragments`` the LCD's fragment Buttons (artist,
+    album - APPLE_LCD_CLASS), page order. (False, []) without class names.
+    Pure."""
+    seq = [str(n or "") for n in (names or ())]
+    cls = _classes_for(seq, classes)
+    playing, frags = False, []
+    for n, c in zip(seq, cls):
+        if _has_class(c, APPLE_BAR_PAUSE_CLASS) and _fold_name(n) == "PAUSE":
+            playing = True
+        elif _has_class(c, APPLE_LCD_CLASS):
+            f = _fold_name(n)
+            if f and f not in frags:
+                frags.append(f)
+    return playing, frags
+
+
+def apple_player_state(hwnd, timeout_s: float = LIST_TIMEOUT_S) -> tuple:
+    """(playing, fragments) of JARVIS's OWN Apple Music window ``hwnd`` -
+    apple_bar_state over one read. Round 3 (2026-12-14, probed live): after
+    a playlist press the tab title never names the track, but this window's
+    bar flips PLAY -> PAUSE and its LCD names the artist the media session
+    shows; a tab of his own can never flip THIS window's bar. (False, [])
+    when unreadable. Never raises."""
+    try:
+        r = read(hwnd, ("Button",), timeout_s=timeout_s)
+        if not (r.ok and r.doc):
+            return False, []
+        return apple_bar_state(r.names("Button"), r.classes_of("Button"))
+    except Exception:
+        return False, []
+
+
 def apple_grid_link_url(names, classes, values, playlist,
                         exact: bool = False) -> Optional[str]:
     """The URL of ``playlist``'s grid tile link (its Hyperlink's Value -
     measured round 2: https://music.apple.com/... on every tile link), or
-    None when the tile is not rendered or its Value is no Apple Music URL.
+    None when the tile is not rendered or its Value is no Apple Music
+    PLAYLIST URL (is_playlist_url - round 3: the live Value was the page
+    itself plus "#").
     ``exact`` (round 2 review): only a tile whose link reads exactly the
     name - never apple_grid_link's "<name>, ..." fallback, which takes
     "Chill, Vol. 2" for a "Chill" with no tile rendered. Pure."""
@@ -791,7 +869,7 @@ def apple_grid_link_url(names, classes, values, playlist,
     for n, c, v in zip(seq, cls, vals):
         if n == link and _has_class(c, APPLE_TILE_LINK_CLASS):
             v = v.strip()
-            return v if v.startswith("https://music.apple.com/") else None
+            return v if is_playlist_url(v) else None
     return None
 
 
@@ -1330,9 +1408,10 @@ def load_playlist_links(path=None) -> dict:
         with open(path or playlist_cache_path(), encoding="utf-8") as f:
             data = json.load(f)
         links = data.get("links") if isinstance(data, dict) else None
+        # Round 3: a kept ".../all-playlists/#" (no playlist page) is
+        # skipped - is_playlist_url.
         return {str(k): str(v) for k, v in (links or {}).items()
-                if str(k or "").strip()
-                and str(v or "").startswith("https://music.apple.com/")}
+                if str(k or "").strip() and is_playlist_url(v)}
     except Exception:
         return {}
 
@@ -1370,8 +1449,7 @@ def save_playlist_links(links, path=None) -> bool:
     sidebar, no grid. True when something new was written. Never raises."""
     try:
         new = {str(k): str(v).strip() for k, v in (links or {}).items()
-               if str(k or "").strip()
-               and str(v or "").strip().startswith("https://music.apple.com/")}
+               if str(k or "").strip() and is_playlist_url(v)}
         if not new:
             return False
         p = path or playlist_cache_path()

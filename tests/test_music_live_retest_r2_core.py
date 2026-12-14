@@ -28,6 +28,7 @@ from unittest import mock
 from core import actions as A
 from core import media_now_playing as mnp
 from core import media_uia as M
+from tests import _media_uia_fakes as _fakes
 from tests._media_uia_fakes import (
     BUTTON, FakePage, apple_library_page, el, fake_uia)
 
@@ -41,13 +42,49 @@ class PressDefaultTests(unittest.TestCase):
         return FakePage(apple_library_page(LIBRARY, []))
 
     def test_the_chosen_sidebar_link_is_followed(self):
+        # Round 3 (probed live): Toggle() is what navigates; the default
+        # action (a silent no-op on a shown window) is never used when the
+        # link has Toggle.
         pg = self.page()
         with fake_uia({7: pg}):
             self.assertTrue(M.press_default(7, "Back Porch",
                                             allow_exact=("Back Porch",),
                                             log=None))
-        self.assertEqual(pg.defaulted, ["Back Porch"])
+        self.assertEqual(pg.toggled, ["Back Porch"])
+        self.assertEqual(pg.defaulted, [])
         self.assertEqual(pg.invoked, [])
+
+    def test_the_toggle_navigates_and_the_pages_play_is_then_there(self):
+        pg = self.page()
+
+        def go(p):
+            p.items = apple_library_page(LIBRARY, []) + [
+                el(BUTTON, "Play", "click-action"),
+                el(BUTTON, "Shuffle", "click-action")]
+        pg.on_invoke["Back Porch"] = go
+        with fake_uia({7: pg}):
+            self.assertTrue(M.press_default(7, "Back Porch",
+                                            allow_exact=("Back Porch",),
+                                            log=None))
+            r = M.read(7, ("Button",))
+            self.assertIn("Play", r.names("Button"))
+            self.assertTrue(M.invoke(7, "Play", log=None))
+        self.assertEqual(pg.toggled, ["Back Porch"])
+        self.assertEqual(pg.invoked, ["Play"])
+
+    def test_a_link_without_toggle_falls_back_to_the_default_action(self):
+        pg = self.page()
+        real = _fakes._El.GetCurrentPattern
+
+        def no_toggle(el_self, pid):
+            return _fakes._Null() if pid == 10015 else real(el_self, pid)
+        with fake_uia({7: pg}), \
+                mock.patch.object(_fakes._El, "GetCurrentPattern", no_toggle):
+            self.assertTrue(M.press_default(7, "Back Porch",
+                                            allow_exact=("Back Porch",),
+                                            log=None))
+        self.assertEqual(pg.toggled, [])
+        self.assertEqual(pg.defaulted, ["Back Porch"])
 
     def test_the_player_bars_shuffle_is_never_followed(self):
         # "Shuffle" (button--shuffle) also has LegacyIAccessible: a default
@@ -58,6 +95,8 @@ class PressDefaultTests(unittest.TestCase):
                                              allow_exact=("Shuffle",),
                                              log=None))
         self.assertEqual(pg.defaulted, [])
+        # Round 3: it has Toggle too (it flips shuffle mode) - never used.
+        self.assertEqual(pg.toggled, [])
 
     def test_only_the_matched_name_and_never_a_menu_label(self):
         pg = FakePage(apple_library_page(
@@ -85,7 +124,7 @@ class PressDefaultTests(unittest.TestCase):
             self.assertTrue(M.press_default(7, "Back Porch",
                                             allow_exact=("Back Porch",),
                                             log=None))
-        self.assertEqual(pg.defaulted, ["Back Porch"])
+        self.assertEqual(pg.toggled, ["Back Porch"])
 
     def test_uia_off_presses_nothing(self):
         self.assertFalse(M.press_default(7, "Back Porch",
@@ -129,6 +168,41 @@ class TileUrlTests(unittest.TestCase):
         self.assertIsNone(M.apple_grid_link_url(h, c, v, "Chill", exact=True))
         self.assertEqual(M.apple_grid_link_url(h, c, v, "Chill, Vol. 2",
                                                exact=True), other)
+
+    def test_the_page_plus_hash_is_never_a_tile_url(self):
+        # Round 3 (live): every tile link's Value read the All Playlists
+        # page itself plus "#" - 23 such "links" were kept, and opening one
+        # wasted ~10 s on the library page.
+        hashed = "https://music.apple.com/us/library/all-playlists/#"
+        pg = FakePage(apple_library_page(LIBRARY, LIBRARY,
+                                         urls={n: hashed for n in LIBRARY}))
+        with fake_uia({7: pg}):
+            r = M.read(7, ("Button", "Hyperlink"))
+        h, c, v = (r.names("Hyperlink"), r.classes_of("Hyperlink"),
+                   r.values_of("Hyperlink"))
+        for n in LIBRARY:
+            self.assertIsNone(M.apple_grid_link_url(h, c, v, n))
+        self.assertIsNone(M.apple_grid_link_url(
+            ["Back Porch"], ["product-lockup__link"],
+            ["https://music.apple.com/us/library/all-playlists/"],
+            "Back Porch"))
+
+    def test_hashed_kept_links_are_dropped_when_loaded_and_never_saved(self):
+        import json
+        hashed = "https://music.apple.com/us/library/all-playlists/#"
+        with open(self.path, "w", encoding="utf-8") as f:
+            json.dump({"names": LIBRARY, "links": {
+                "Back Porch": hashed, "Indie Evenings": URL}}, f)
+        self.assertEqual(M.load_playlist_links(path=self.path),
+                         {"Indie Evenings": URL})
+        self.assertFalse(M.save_playlist_links({"Road Trip 2024": hashed},
+                                               path=self.path))
+        self.assertTrue(M.save_playlist_links({"Road Trip 2024": URL + "3"},
+                                              path=self.path))
+        with open(self.path, encoding="utf-8") as f:
+            kept = json.load(f)["links"]
+        self.assertEqual(kept, {"Indie Evenings": URL,
+                                "Road Trip 2024": URL + "3"})
 
     def test_a_kept_link_can_be_forgotten(self):
         M.save_playlist_cache(LIBRARY, path=self.path)

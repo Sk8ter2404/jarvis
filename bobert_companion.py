@@ -36922,6 +36922,7 @@ def _apple_music_uia_play(cfg: dict, q: str, resolved) -> str | None:
                 sess = _mnp.confirm_playing(
                     "", before=before_sessions, any_of=extra,
                     titles_fn=lambda: _apple_player_titles(hw),
+                    own_playing_fn=lambda: _mu.apple_player_state(hw),
                     sleep=_psleep)
             if sess is None:
                 _music_log_sessions(title or q)
@@ -37003,11 +37004,24 @@ def _apple_library_press(hw, target, shuffle, rd=None) -> tuple:
     (v3.0.38 live retest 2026-12-14: the sidebar's playlist links have NO
     InvokePattern; the grid tiles do). (how, pressed): "tile" - its own
     "Play <name>" started it where it is (not for shuffle); "page" - its
-    tile link (or, failing that, the sidebar link) opened the playlist's
-    page; pressed as core.media_uia.invoke (False = nothing pressed).
-    Never raises."""
+    sidebar link (or its tile link) opened the playlist's page; pressed as
+    core.media_uia.invoke (False = nothing pressed).
+
+    Round 3 (2026-12-14, probed live): a playlist the SIDEBAR lists is
+    opened through its sidebar link (core.media_uia.press_default - Toggle,
+    0.8-2.0 s to its page), for play and shuffle alike, and the page's own
+    "Play" / "Shuffle" pressed there; the grid tile is only for a folder
+    playlist the sidebar does not list (a tile not rendered in the
+    virtualised grid failed as "not invokable"). Never raises."""
     try:
         from core import media_uia as _mu
+        if rd is not None and rd.ok and rd.doc:
+            side = _mu.apple_sidebar_playlists(rd.names("Button"),
+                                               rd.classes_of("Button"))
+            if target in side:
+                pressed = _mu.press_default(hw, target, allow_exact=(target,))
+                if pressed is not False:
+                    return "page", pressed
         if rd is None or _apple_library_find_none(rd, target):
             rd = _apple_library_find(hw, target) or rd
         b = rd.names("Button") if rd is not None else []
@@ -37216,9 +37230,13 @@ def _apple_music_uia_playlist_once(cfg: dict, name: str,
                 # where it is (no page to load). What JARVIS's own player
                 # window shows playing confirms it - never just any new
                 # browser session (review S1).
+                # Round 3 (live): the tab title never names the track after
+                # a tile press - the window's own player bar (PAUSE + its
+                # LCD's artist) is what says it plays.
                 sess = _mnp.confirm_playing(
                     "", before=before_sessions,
                     titles_fn=lambda: _apple_player_titles(hw),
+                    own_playing_fn=lambda: _mu.apple_player_state(hw),
                     sleep=_music_press_sleep(hw, label))
                 if sess is None:
                     _music_log_sessions(target)
@@ -37279,6 +37297,7 @@ def _apple_music_uia_playlist_once(cfg: dict, name: str,
             sess = _mnp.confirm_playing(
                 "", before=before_sessions, any_of=tracks,
                 titles_fn=lambda: _apple_player_titles(hw),
+                own_playing_fn=lambda: _mu.apple_player_state(hw),
                 sleep=_music_press_sleep(hw, label))
             if sess is None:
                 _music_log_sessions(target)
@@ -37849,6 +37868,13 @@ def _stop_jarvis_music_players(keys=None) -> int:
               if k in _MUSIC_SERVICE_KEYS]
     recorded = {k: _JARVIS_MEDIA_WINDOW_HWND.get(k) for k in wanted
                 if _JARVIS_MEDIA_WINDOW_HWND.get(k) is not None}
+    # Round 3 (2026-12-14 live): a playlist window's title names no track
+    # ("Apple Music - Web Player"), so the title-matched pause below missed
+    # it, the close hit a PLAYING page and Chrome raised "Leave site?" (it
+    # took the foreground). JARVIS's own Apple Music window is paused
+    # through its own player bar first.
+    if recorded.get("apple_music") is not None:
+        _music_pause_own_apple_player(recorded["apple_music"])
     extra = []
     try:
         for _t in _live_window_titles(recorded.values()).values():
@@ -37929,6 +37955,49 @@ def _stop_jarvis_music_players(keys=None) -> int:
             else:
                 n += 1
     return n
+
+
+# How long a window pause (its player bar's PAUSE) gets to show PLAY again
+# before the close goes ahead anyway (round 3).
+_MUSIC_OWN_PAUSE_WAIT_S = 1.5
+
+
+def _music_pause_own_apple_player(hw) -> bool:
+    """Pause JARVIS's OWN Apple Music window ``hw`` through its player bar
+    before it is closed (round 3, 2026-12-14 live: a close of a playing page
+    raised Chrome's "Leave site?" prompt, which took the foreground). Only
+    when that window's bar shows it PLAYING (core.media_uia.
+    apple_player_state); the press is the bar's allow-listed "PAUSE" by UI
+    Automation (no mouse, no keys), the foreground it may take is handed
+    back at once, and the bar is read until it shows PLAY (up to
+    _MUSIC_OWN_PAUSE_WAIT_S). True when it was paused. Never raises."""
+    try:
+        if hw is None:
+            return False
+        from core import media_uia as _mu
+        # Only while it is still an Apple Music window (the close below has
+        # the same rule): one he reused for his own tabs is never pressed.
+        title = (_live_window_titles([hw]).get(hw) or "").lower()
+        if "apple music" not in title:
+            return False
+        if not _mu.apple_player_state(hw)[0]:
+            return False
+        if _mu.invoke(hw, "PAUSE", "Button") is False:
+            return False
+        _music_release_after_press(hw, "Apple Music")
+        waited = 0.0
+        while waited < _MUSIC_OWN_PAUSE_WAIT_S:
+            if not _mu.apple_player_state(hw)[0]:
+                print("  [music] paused JARVIS's own Apple Music window "
+                      "before closing it", flush=True)
+                return True
+            time.sleep(0.25)
+            waited += 0.25
+        print("  [music] JARVIS's Apple Music window still shows playing "
+              "after its pause - closing it anyway", flush=True)
+        return False
+    except Exception:
+        return False
 
 
 def _music_stuck_note() -> str:

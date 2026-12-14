@@ -1097,6 +1097,36 @@ def pause_jarvis_media(extra_titles=(), runner=None) -> int:
         return 0
 
 
+def _own_playing_match(own_playing_fn, rows, seen) -> "dict | None":
+    """The playing browser session JARVIS's own window vouches for (see
+    confirm_playing's ``own_playing_fn``), or None. Never raises."""
+    if own_playing_fn is None:
+        return None
+    try:
+        own = own_playing_fn() or (False, [])
+        playing, frags = bool(own[0]), [str(f) for f in (own[1] or ())
+                                         if str(f or "").strip()]
+    except Exception:
+        return None
+    if not playing:
+        return None
+    fresh = None
+    for s in rows or ():
+        if (not isinstance(s, dict) or not _is_browser_app(s.get("app"))
+                or s.get("status") != "playing"):
+            continue
+        if frags:
+            fields = [s.get("artist"), s.get("title"), s.get("album")]
+            if any(f and titles_match(f, fr) for f in fields
+                   for fr in frags):
+                return dict(s)
+            continue
+        key = (_fold(s.get("app")), _fold(s.get("title")))
+        if s.get("title") and key not in seen and fresh is None:
+            fresh = s
+    return dict(fresh) if fresh is not None else None
+
+
 # Seconds between TryPlay nudges on a paused match inside confirm_playing.
 _NUDGE_EVERY_S = 2.0
 
@@ -1104,7 +1134,7 @@ _NUDGE_EVERY_S = 2.0
 def confirm_playing(title_hint, before=(), runner=None, wait_s: float = 10.0,
                     poll_s: float = 0.5, sleep=None,
                     strict: bool = False, any_of=(),
-                    titles_fn=None) -> "dict | None":
+                    titles_fn=None, own_playing_fn=None) -> "dict | None":
     """Wait (up to ``wait_s``) for the music JARVIS just opened to show up
     as a media session and PLAY: a browser session whose title matches
     ``title_hint``, or one that was not in ``before`` (the session list
@@ -1122,7 +1152,17 @@ def confirm_playing(title_hint, before=(), runner=None, wait_s: float = 10.0,
     poll) what JARVIS's own player window shows now. When any is given only
     a session matching one of them counts (strict). With no title at all,
     a stray new session is NEVER nudged (TryPlay) - it may be a tab of his
-    own."""
+    own.
+
+    ``own_playing_fn`` (round 3, 2026-12-14 live: two playlists PLAYED and
+    were closed as "not playing" - a playlist's tab title never names the
+    track, so ``titles_fn`` had nothing to match): called every poll, it
+    returns (playing, fragments) for JARVIS's OWN player window - its
+    player bar shows pause, its LCD names the artist / album. While it says
+    playing, a PLAYING browser session whose title, artist or album matches
+    a fragment is this play; with no fragments read, a playing browser
+    session that was not in ``before`` is. A tab of his own never flips
+    JARVIS's window's bar, so the review-S1 rule still holds."""
     if sleep is None:
         sleep = time.sleep   # read at call time (tests patch time.sleep)
     extra = [str(t) for t in (any_of or ()) if str(t or "").strip()]
@@ -1140,6 +1180,9 @@ def confirm_playing(title_hint, before=(), runner=None, wait_s: float = 10.0,
                 except Exception:
                     pass
             rows = session_op("list", runner=runner) or []
+            own = _own_playing_match(own_playing_fn, rows, seen)
+            if own is not None:
+                return own
             cand, matched = None, False
             for s in rows:
                 if not isinstance(s, dict) or not _is_browser_app(s.get("app")):

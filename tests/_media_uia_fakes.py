@@ -102,6 +102,7 @@ class FakePage:
         self.doc_lookups = 0
         self.invoked = []
         self.defaulted = []             # LegacyIAccessible default actions
+        self.toggled = []               # TogglePattern.Toggle() calls
         self.on_invoke = {}             # name -> callable(page)
         self.live_names = {}            # name -> CurrentName override
         self.reads = 0                  # FindAllBuildCache calls so far
@@ -136,8 +137,10 @@ def _parts(item):
 
 
 class _Legacy:
-    """LegacyIAccessible: DoDefaultAction is Chrome's accessibility click
-    (recorded in page.defaulted; runs the page's on_invoke callback)."""
+    """LegacyIAccessible: DoDefaultAction is RECORDED only (page.defaulted)
+    - round 3 (2026-12-14, probed live): on Apple's sidebar links it was a
+    silent no-op on a shown window, so it never navigates here either (the
+    round 2 tests passed for the wrong reason when it did)."""
 
     def __init__(self, el):
         self.el = el
@@ -146,8 +149,25 @@ class _Legacy:
         return self
 
     def DoDefaultAction(self):
+        self.el.page.defaulted.append(self.el.name)
+
+
+class _Toggle:
+    """TogglePattern (10015) - on the sidebar's links (class
+    navigation-item__link) and the player bar's "Shuffle" (button--shuffle),
+    as measured live. Toggle() is recorded in page.toggled and runs the
+    page's on_invoke callback (round 3, probed: a sidebar link's Toggle()
+    navigates to its playlist)."""
+
+    def __init__(self, el):
+        self.el = el
+
+    def QueryInterface(self, iface):
+        return self
+
+    def Toggle(self):
         page = self.el.page
-        page.defaulted.append(self.el.name)
+        page.toggled.append(self.el.name)
         cb = page.on_invoke.get(self.el.name)
         if cb is not None:
             cb(page)
@@ -173,6 +193,11 @@ class _El:
     def GetCurrentPattern(self, pid):
         if pid == 10018:
             return _Legacy(self)
+        if pid == 10015:
+            toggles = str(self.cls or "").split()
+            return _Toggle(self) if ("navigation-item__link" in toggles
+                                     or "button--shuffle" in toggles) \
+                else _Null()
         return self if (pid == 10000 and self.invokable) else _Null()
 
     def QueryInterface(self, iface):
@@ -292,6 +317,7 @@ def fake_uia(pages):
     gen.IUIAutomationInvokePattern = object()
     gen.IUIAutomationScrollPattern = object()
     gen.IUIAutomationLegacyIAccessiblePattern = object()
+    gen.IUIAutomationTogglePattern = object()
     pkg = types.ModuleType("comtypes.gen")
     pkg.UIAutomationClient = gen
 
@@ -311,3 +337,35 @@ def fake_uia(pages):
             yield uia
         finally:
             uia_host.set_backend(None)
+
+
+# The player bar's state (round 3, 2026-12-14, probed live): its play button
+# is "PLAY" (class playback-play__play) or, while the window plays, "PAUSE"
+# (class playback-play__pause); the LCD names what plays in fragment Buttons
+# (class lcd-meta-line__fragment: artist, album).
+BAR_PLAY = el(BUTTON, "PLAY", "playback-play__play")
+BAR_PAUSE = el(BUTTON, "PAUSE", "playback-play__pause")
+LCD = "lcd-meta-line__fragment svelte-x4"
+
+
+def set_bar(page, playing, *fragments):
+    """Flip ``page``'s player bar to PAUSE (``playing``) or PLAY, and set
+    its LCD fragments - in place, wherever the bar's button sits (a page
+    without one gets it, plus the fragments, at the end)."""
+    items = [i for i in page.items
+             if not (len(i) >= 3 and ("lcd-meta-line__fragment"
+                                      in str(i[2]).split()))]
+    want = BAR_PAUSE if playing else BAR_PLAY
+    out, done = [], False
+    for i in items:
+        if len(i) >= 3 and str(i[2]).split()[:1] in (
+                ["playback-play__play"], ["playback-play__pause"]):
+            out.append(want)
+            out += [el(BUTTON, f, LCD) for f in fragments]
+            done = True
+            continue
+        out.append(i)
+    if not done:
+        out.append(want)
+        out += [el(BUTTON, f, LCD) for f in fragments]
+    page.items = out

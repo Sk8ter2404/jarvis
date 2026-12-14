@@ -34,7 +34,7 @@ from core.actions import _NOTHING_PLAYING_MSG as _NOTHING
 from core import media_now_playing as mnp
 from core import media_uia
 from tests._media_uia_fakes import (
-    BUTTON, apple_library_page, apple_page, buttons, el, fake_uia)
+    BUTTON, apple_library_page, apple_page, buttons, el, fake_uia, set_bar)
 from tests._monolith_harness import MonolithGlobalsTestCase, requires_monolith
 from tests.monolith.test_monolith_claim_validation import _Base
 from tests.monolith.test_monolith_music_uia import (
@@ -190,21 +190,42 @@ class MeasuredLibraryTests(_MusicUiaBase):
         return pg
 
     def tile_plays(self, pg, name, song="First Song"):
+        # Round 3 (live): a tile press leaves the tab title as it was - the
+        # window's own player bar flips to PAUSE and its LCD names the
+        # artist the media session shows.
         def go(p):
             self.rows.append(_playing(song, artist="Example Band"))
-            p.title = f"{song} — Example Band - Google Chrome"
+            set_bar(p, True, "Example Band", "First Album")
         pg.on_invoke[f"Play {name}"] = go
+
+    def sidebar_opens(self, pg, name, song="First Song"):
+        # Round 3 (probed): the sidebar link's Toggle() opens the
+        # playlist's page; its own "Play" plays.
+        def go(p):
+            p.title = f"{name} - Playlist - Apple Music - Google Chrome"
+            p.items = (apple_library_page(LIBRARY, grid=[])
+                       + [el(BUTTON, "Play", "click-action"),
+                          el(BUTTON, "Shuffle", "click-action"),
+                          el(BUTTON, f"Play {song} by Example Band", "row")])
+        pg.on_invoke[name] = go
+
+        def play(p):
+            self.rows.append(_playing(song, artist="Example Band"))
+            set_bar(p, True, "Example Band", "First Album")
+        pg.on_invoke["Play"] = play
 
     def test_a_library_still_filling_in_is_waited_for_then_pressed(self):
         # Live: the read 1.3 s before the playlists showed was the library
         # ("none among 3").
         pg = self.library(loaded_after=3)
-        self.tile_plays(pg, "Back Porch")
+        self.sidebar_opens(pg, "Back Porch")
         with fake_uia(self.pages):
             out = self.bc._apple_music_play_playlist("back porch")
         self.assertEqual(out,
                          "playing your Back Porch playlist on Apple Music, sir")
-        self.assertEqual(pg.invoked, ["Play Back Porch"])
+        # Round 3: a sidebar playlist opens through its sidebar link.
+        self.assertEqual(pg.toggled, ["Back Porch"])
+        self.assertEqual(pg.invoked, ["Play"])
         self.assertEqual(media_uia.load_playlist_cache(path=self.cache),
                          LIBRARY)
         self.assert_hands_off()
@@ -281,7 +302,8 @@ class MeasuredLibraryTests(_MusicUiaBase):
                        + [el(BUTTON, "Play", "collection-play"),
                           el(BUTTON, "Shuffle", "collection-shuffle"),
                           el(BUTTON, "Play First Song by Example Band", "row")])
-        pg.on_invoke["Back Porch, Updated Today"] = navigate
+        # Round 3: the sidebar link (Toggle) opens it, for shuffle too.
+        pg.on_invoke["Back Porch"] = navigate
 
         def shuffled(p):
             self.rows.append(_playing("Random Song", artist="Example Band"))
@@ -291,7 +313,8 @@ class MeasuredLibraryTests(_MusicUiaBase):
             out = self.bc._apple_music_play_playlist("back porch")
         self.assertEqual(out, "playing your Back Porch playlist on shuffle "
                               "on Apple Music, sir")
-        self.assertEqual(pg.invoked, ["Back Porch, Updated Today", "Shuffle"])
+        self.assertEqual(pg.toggled, ["Back Porch"])   # never the bar's
+        self.assertEqual(pg.invoked, ["Shuffle"])
 
     def test_the_old_sidebar_page_shape_still_plays(self):
         # A page read without class names (the 12-13 shape) keeps working.
