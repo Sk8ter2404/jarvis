@@ -744,7 +744,12 @@ class OnModeTests(_ClientBase):
             self.assertEqual(c.purge_unconsented(), 0)
         self.assertEqual(len(self.files()), 1)
 
-    def test_an_outlier_take_plays_but_is_not_kept_on_disk(self):
+    def test_a_runaway_take_never_plays_and_is_never_kept(self):
+        # Until 2026-12-13 such a take played ("it plays this time") and
+        # stayed in memory for the run (live: a 6.64x take of garbled
+        # speech was heard). Now the runaway guard re-renders it once; both
+        # takes babble on with no clean pause, so Kokoro voices it -- and
+        # nothing of it is cached, in memory or on disk.
         runaway = "Hi."
         srv = self.server(wav_for={
             runaway: make_wav(lead_s=0.0, speech_s=12.0, tail_s=0.0,
@@ -752,14 +757,46 @@ class OnModeTests(_ClientBase):
             self.TEXT: fit_wav(self.TEXT)})
         c = self.client(srv)
         out = c.render(runaway, 2.5)
-        self.assertTrue(out.ok)                       # it still plays
+        self.assertFalse(out.ok)
+        self.assertEqual((out.reason, out.runaway), ("runaway", "dropped"))
+        self.assertFalse(out.counted)
+        self.assertEqual(c.failures(), 0)
         self.assertTrue(c.render(self.TEXT, 2.5).ok)
         self.assertTrue(c.store.flush(5.0))
         self.assertEqual(len(self.files()), 1)        # only the normal take
+        self.assertEqual(c.cache_stats()["rejected"], 0)   # never queued
+        self.assertTrue(any("[clone-runaway]" in m for m in self.logs))
+        self.assertEqual(srv.tts_texts().count(runaway), 2)
+        # Not in memory either: the next saying is rendered afresh.
+        self.assertEqual(c.render(runaway, 2.5).cache, "")
+        self.assertEqual(srv.tts_texts().count(runaway), 4)
+        # Its length still joined the take gate's history (the evidence a
+        # play limit is chosen from): both first takes, never the retries.
+        prefix = crc.voice_prefix(self.prof.sha)
+        hist = c.store.gate.to_json()["hist"].get(prefix, [])
+        self.assertEqual(sum(1 for r in hist if r > crc.GATE_PLAY_MAX), 2)
+
+    def test_a_long_take_inside_the_play_limit_plays_but_is_not_kept(self):
+        # Past the disk band (1.60x) but inside the play limit (2.0x): an
+        # ordinary slow take. It plays and stays in memory for this run, as
+        # always; it is just never kept on disk.
+        text = "The lights in the hall are off now, sir."
+        n = crc.spoken_chars(text)
+        ms = 1.8 * (crc.GATE_FIXED_MS + crc.GATE_MS_PER_CHAR * n)
+        srv = self.server(wav_for={
+            text: make_wav(lead_s=0.05, speech_s=ms / 1000.0 - 0.15,
+                           tail_s=0.1, amp=0.3)})
+        c = self.client(srv)
+        out = c.render(text, 2.5)
+        self.assertTrue(out.ok)
+        self.assertEqual(out.runaway, "")
+        self.assertTrue(c.store.flush(5.0))
+        self.assertEqual(len(self.files()), 0)
         self.assertEqual(c.cache_stats()["rejected"], 1)
         self.assertTrue(any("take not kept on disk" in m for m in self.logs))
-        # Memory still has it for this run (as before the disk tier).
-        self.assertEqual(c.render(runaway, 2.5).cache, "mem")
+        self.assertFalse(any("[clone-runaway]" in m for m in self.logs))
+        self.assertEqual(c.render(text, 2.5).cache, "mem")
+        self.assertEqual(srv.tts_texts(), [text])
 
     def test_a_correct_number_readout_is_kept_on_disk(self):
         # LIVE 57 (2026-12-11): a line with a number is measured on what is

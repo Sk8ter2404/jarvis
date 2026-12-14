@@ -127,26 +127,26 @@ class TransferTests(unittest.TestCase):
         open(src, "w").write("{}")
         run = mock.Mock(return_value=_ran())
         with mock.patch.object(M, "_host", return_value="DESK"):
-            self.assertTrue(M.push("brade@peer-host", run=run, path=src))
+            self.assertTrue(M.push("owner@peer-host", run=run, path=src))
         argv = run.call_args[0][0]
         self.assertEqual(argv[:3], ["scp", "-B", "-q"])
-        self.assertTrue(argv[-1].startswith("brade@peer-host:"))
+        self.assertTrue(argv[-1].startswith("owner@peer-host:"))
         self.assertTrue(argv[-1].endswith("/peer_memory_from_DESK.json"))
         self.assertFalse(M.push("", run=run, path=src))
-        self.assertFalse(M.push("brade@peer-host", run=mock.Mock(return_value=_ran("", 1)), path=src))
+        self.assertFalse(M.push("owner@peer-host", run=mock.Mock(return_value=_ran("", 1)), path=src))
 
     def test_pull_saves_the_peers_bundle_by_its_host(self):
         bundle = {"host": "DELL", "written_at": NOW, "sessions": [], "facts": []}
         run = mock.Mock(return_value=_ran(json.dumps(bundle)))
         with mock.patch.object(M, "_DATA", self.dir):
-            dest = M.pull("brade@peer-host", run=run)
+            dest = M.pull("owner@peer-host", run=run)
         self.assertEqual(os.path.basename(dest), "peer_memory_from_DELL.json")
         with open(dest, encoding="utf-8") as f:
             self.assertEqual(json.load(f)["host"], "DELL")
 
     def test_pull_from_an_offline_peer_is_none(self):
-        self.assertIsNone(M.pull("brade@peer-host", run=mock.Mock(return_value=_ran("", 255))))
-        self.assertIsNone(M.pull("brade@peer-host", run=mock.Mock(return_value=_ran("garbage"))))
+        self.assertIsNone(M.pull("owner@peer-host", run=mock.Mock(return_value=_ran("", 255))))
+        self.assertIsNone(M.pull("owner@peer-host", run=mock.Mock(return_value=_ran("garbage"))))
         self.assertIsNone(M.pull(""))
 
     def test_the_self_bundle_is_ascii_for_the_remote_console(self):

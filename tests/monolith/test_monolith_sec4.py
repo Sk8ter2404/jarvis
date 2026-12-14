@@ -31,6 +31,17 @@ from tests._monolith_harness import (
     MonolithGlobalsTestCase, load_monolith, requires_monolith)
 
 
+def _media_session_says(bc, playing=True, what="song"):
+    """v3.0.38 (brief D): a vision YES or a tab title alone never confirms
+    playback - the Windows media session must show the browser playing.
+    Fakes that check (_streaming_smtc_corroborates)."""
+    return mock.patch.object(
+        bc, "_streaming_smtc_corroborates",
+        return_value=((True, f"media session playing: {what}") if playing
+                      else (False, "the media session shows nothing playing "
+                                   "in the browser")))
+
+
 # A fake anthropic module whose error classes are real Exception subclasses so
 # the monolith's ``except anthropic.APIStatusError`` clauses are well-formed.
 def _make_fake_anthropic():
@@ -1667,6 +1678,7 @@ class StreamingPlayAndVerifyTests(MonolithGlobalsTestCase):
                "fullscreen_key": None}
         with mock.patch.object(self.bc, "_streaming_verify_playback",
                                return_value=(True, "YES playing")), \
+             _media_session_says(self.bc), \
              mock.patch.object(self.bc, "_streaming_apply_play_strategy") as strat, \
              mock.patch.object(self.bc, "_streaming_go_fullscreen") as fs, \
              mock.patch.object(self.bc.time, "sleep"):
@@ -1675,6 +1687,24 @@ class StreamingPlayAndVerifyTests(MonolithGlobalsTestCase):
         strat.assert_not_called()
         fs.assert_called_once()
 
+    def test_a_vision_yes_alone_never_skips_the_play(self):
+        # v3.0.38 (live 2026-12-13 22:50): vision said "YES playing" while
+        # Chrome made no sound - the pre-check must not skip the play on it.
+        cfg = {"verify_first": True, "verify_question": "playing?",
+               "fullscreen_key": None, "play_strategies": ["play_button"],
+               "verify_attempts": 1, "verify_wait": 0}
+        with mock.patch.object(self.bc, "_streaming_verify_playback",
+                               return_value=(True, "YES playing")), \
+             _media_session_says(self.bc, playing=False), \
+             mock.patch.object(self.bc, "_streaming_apply_play_strategy",
+                               return_value=(True, "clicked play")) as strat, \
+             mock.patch.object(self.bc, "_streaming_go_fullscreen") as fs, \
+             mock.patch.object(self.bc.time, "sleep"):
+            out = self.bc._streaming_play_and_verify(cfg, "Svc", "song")
+        strat.assert_called_once()
+        fs.assert_not_called()
+        self.assertIn("couldn't confirm", out)
+
     def test_play_then_verify_confirms(self):
         cfg = {"play_strategies": ["play_button"], "verify_attempts": 2,
                "verify_wait": 0, "fullscreen_key": None}
@@ -1682,6 +1712,7 @@ class StreamingPlayAndVerifyTests(MonolithGlobalsTestCase):
                                return_value=(True, "clicked play")), \
              mock.patch.object(self.bc, "_streaming_verify_playback",
                                return_value=(True, "YES")), \
+             _media_session_says(self.bc), \
              mock.patch.object(self.bc, "_streaming_go_fullscreen"), \
              mock.patch.object(self.bc.time, "sleep"):
             out = self.bc._streaming_play_and_verify(cfg, "Svc", "song")
@@ -1723,6 +1754,7 @@ class StreamingPlayAndVerifyTests(MonolithGlobalsTestCase):
                                side_effect=apply_results), \
              mock.patch.object(self.bc, "_streaming_verify_playback",
                                return_value=(True, "YES")) as verify, \
+             _media_session_says(self.bc), \
              mock.patch.object(self.bc, "_streaming_go_fullscreen"), \
              mock.patch.object(self.bc.time, "sleep"):
             out = self.bc._streaming_play_and_verify(cfg, "Svc", "song")
@@ -1732,6 +1764,7 @@ class StreamingPlayAndVerifyTests(MonolithGlobalsTestCase):
 
 
 @requires_monolith
+@mock.patch("core.media_now_playing._available", False)   # no real SMTC
 class StreamingAutoPlayTests(MonolithGlobalsTestCase):
     """_streaming_auto_play — top-level open/select/play orchestration."""
 
@@ -1920,6 +1953,7 @@ class StreamingAutoPlayTests(MonolithGlobalsTestCase):
                                return_value=(True, "clicked play")), \
              mock.patch.object(self.bc, "_streaming_verify_playback",
                                return_value=(True, "YES")), \
+             _media_session_says(self.bc), \
              mock.patch.object(_cfg, "STREAMING_AUTO_FULLSCREEN", True), \
              mock.patch.object(self.bc, "UI_AUTOMATION_ENABLED", True), \
              mock.patch.object(self.bc, "_focus_window_hwnd",
@@ -1971,6 +2005,7 @@ class StreamingAutoPlayTests(MonolithGlobalsTestCase):
                                return_value=(True, "clicked play")), \
              mock.patch.object(self.bc, "_streaming_verify_playback",
                                return_value=(True, "YES")), \
+             _media_session_says(self.bc), \
              mock.patch.object(_cfg, "STREAMING_AUTO_FULLSCREEN", False), \
              mock.patch.object(self.bc, "UI_AUTOMATION_ENABLED", True), \
              mock.patch.object(self.bc, "_focus_window_hwnd") as focus, \
@@ -1985,6 +2020,7 @@ class StreamingAutoPlayTests(MonolithGlobalsTestCase):
 
 
 @requires_monolith
+@mock.patch("core.media_now_playing._available", False)   # no real SMTC
 class AppleMusicPlayPlaylistTests(MonolithGlobalsTestCase):
     """_apple_music_play_playlist — Library>Playlists direct navigation."""
 
@@ -3122,6 +3158,7 @@ class StreamingKeyboardSelectBranchTests(MonolithGlobalsTestCase):
 
 
 @requires_monolith
+@mock.patch("core.media_now_playing._available", False)   # no real SMTC
 class StreamingAutoPlayBranchTests(MonolithGlobalsTestCase):
     """_streaming_auto_play — keyboard-select path, strict-find failure,
     ui_click failsafe surfacing, strict delegation, and the default-path
@@ -3296,6 +3333,7 @@ class StreamingGoFullscreenErrorTests(MonolithGlobalsTestCase):
 
 
 @requires_monolith
+@mock.patch("core.media_now_playing._available", False)   # no real SMTC
 class AppleMusicPlaylistSidebarTests(MonolithGlobalsTestCase):
     """_apple_music_play_playlist — the sidebar-fallback navigation branch
     (lines 8398-8438) when the direct URL doesn't surface the playlist."""
@@ -3897,9 +3935,22 @@ class StreamingTitleConfirmTests(MonolithGlobalsTestCase):
     def test_track_present_confirms(self):
         cfg = {"title_confirm": True}
         with mock.patch.object(self.bc, "_apple_music_title_now_playing",
-                               return_value="Africa — Toto"):
+                               return_value="Africa — Toto"), \
+                _media_session_says(self.bc, what="Africa") as smtc:
             ok, detail = self.bc._streaming_title_confirms_playback(cfg)
         self.assertTrue(ok)
+        self.assertIn("Africa — Toto", detail)
+        # The media session is asked for THAT track.
+        self.assertEqual(smtc.call_args.kwargs.get("title"), "Africa — Toto")
+
+    def test_a_tab_title_without_sound_does_not_confirm(self):
+        # v3.0.38 (brief D): the tab title alone is not proof.
+        cfg = {"title_confirm": True}
+        with mock.patch.object(self.bc, "_apple_music_title_now_playing",
+                               return_value="Africa — Toto"), \
+                _media_session_says(self.bc, playing=False):
+            ok, detail = self.bc._streaming_title_confirms_playback(cfg)
+        self.assertFalse(ok)
         self.assertIn("Africa — Toto", detail)
 
     def test_no_track_does_not_confirm(self):
@@ -3922,6 +3973,7 @@ class StreamingConfirmPlaybackTests(MonolithGlobalsTestCase):
         cfg = {"title_confirm": True}
         with mock.patch.object(self.bc, "_apple_music_title_now_playing",
                                return_value="Billie Jean — Michael Jackson"), \
+             _media_session_says(self.bc, what="Billie Jean"), \
              mock.patch.object(self.bc, "_streaming_verify_playback") as vis:
             ok, detail = self.bc._streaming_confirm_playback(cfg, "q?")
         self.assertTrue(ok)
@@ -3934,12 +3986,28 @@ class StreamingConfirmPlaybackTests(MonolithGlobalsTestCase):
                                return_value=None), \
              mock.patch.object(self.bc, "SCREEN_VISION_ENABLED", True), \
              mock.patch.object(self.bc, "AI_BACKEND", "claude"), \
+             _media_session_says(self.bc), \
              mock.patch.object(self.bc, "_streaming_verify_playback",
                                return_value=(True, "YES playing")) as vis:
             ok, detail = self.bc._streaming_confirm_playback(cfg, "q?")
         self.assertTrue(ok)
         self.assertIn("vision", detail)
         vis.assert_called_once()
+
+    def test_a_vision_yes_alone_is_never_playback(self):
+        # v3.0.38 (live 2026-12-13 22:50): vision "YES playing", Chrome
+        # silent - the media session decides.
+        cfg = {"title_confirm": True}
+        with mock.patch.object(self.bc, "_apple_music_title_now_playing",
+                               return_value=None), \
+             mock.patch.object(self.bc, "SCREEN_VISION_ENABLED", True), \
+             mock.patch.object(self.bc, "AI_BACKEND", "claude"), \
+             _media_session_says(self.bc, playing=False), \
+             mock.patch.object(self.bc, "_streaming_verify_playback",
+                               return_value=(True, "YES playing")):
+            ok, detail = self.bc._streaming_confirm_playback(cfg, "q?")
+        self.assertFalse(ok)
+        self.assertIn("media session", detail)
 
     def test_title_miss_vision_off_degrades_gracefully(self):
         # The key fix: no silent vision-timeout when vision is unavailable —
@@ -4015,6 +4083,7 @@ class AppleMusicStrategyOrderTests(MonolithGlobalsTestCase):
 
 
 @requires_monolith
+@mock.patch("core.media_now_playing._available", False)   # no real SMTC
 class AppleMusicAutoPlayNoVisionTests(MonolithGlobalsTestCase):
     """_streaming_auto_play for Apple Music end-to-end with vision OFF —
     keyboard-select + SPACE + title-confirm must still report playback, and
@@ -4065,6 +4134,11 @@ class AppleMusicAutoPlayNoVisionTests(MonolithGlobalsTestCase):
             patcher = mock.patch.object(self.bc, name, return_value=value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        # v3.0.38 (brief D): the tab title is backed by the media session
+        # (faked: a real one reads the owner's sessions).
+        patcher = _media_session_says(self.bc)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def test_plays_without_vision_via_title(self):
         bc = self.bc
@@ -4980,6 +5054,7 @@ class YoutubeResolveVideoTests(MonolithGlobalsTestCase):
 
 
 @requires_monolith
+@mock.patch("core.media_now_playing._available", False)   # no real SMTC
 class AutoPlayYoutubeResolvedPathTests(MonolithGlobalsTestCase):
     """_streaming_auto_play('youtube', …) wiring (review 2026-07-11):
     1. the resolved watch-URL path (select_method 'none') must pass the

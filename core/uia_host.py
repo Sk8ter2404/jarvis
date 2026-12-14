@@ -17,7 +17,9 @@ made them. Three lessons from this codebase decide the shape:
     timeout; IUIAutomation2 ConnectionTimeout (1.5 s) / TransactionTimeout
     (1 s) bound a hung provider inside COM too.
 
-WEDGE POLICY. A call past its timeout returns (False, "timeout"). If the
+WEDGE POLICY. A call past its timeout returns (False, "timeout") when the
+job had started (it may still land), or (False, TIMEOUT_UNSTARTED) when it
+never started (it is dropped and never runs). If the
 host is still busy on that job 3 s later it is RETIRED (left parked - it is
 a daemon) and ONE replacement starts; a second wedge disables UIA for the
 session, logs "[uia] disabled: host wedged twice", and every caller gets
@@ -38,10 +40,14 @@ import time
 
 __all__ = ["call", "submit", "available", "set_backend", "status",
            "reset_for_tests", "DISABLED", "SWITCHED_OFF", "WEDGE_GRACE_S",
-           "switched_off"]
+           "switched_off", "TIMEOUT_UNSTARTED"]
 
 DISABLED = "disabled"
 SWITCHED_OFF = "switched off"
+# The wait ran out before the job ever started (queued behind another job,
+# or the host was not up yet): it is dropped and will NEVER run - unlike
+# "timeout", where it started and may still land (v3.0.38 review T2).
+TIMEOUT_UNSTARTED = "timeout (never started)"
 WEDGE_GRACE_S = 3.0
 _CONNECTION_TIMEOUT_MS = 1500
 _TRANSACTION_TIMEOUT_MS = 1000
@@ -54,7 +60,7 @@ _state = {"host": None, "wedges": 0, "disabled": False, "told": False,
 
 
 class _Job:
-    __slots__ = ("fn", "done", "ok", "value", "abandoned", "started")
+    __slots__ = ("fn", "done", "ok", "value", "abandoned", "started", "gate")
 
     def __init__(self, fn):
         self.fn = fn
@@ -63,6 +69,24 @@ class _Job:
         self.value = None
         self.abandoned = False
         self.started = 0.0
+        # Makes "the caller gave up" vs "the host started it" one decision:
+        # a job abandoned before it started never runs (v3.0.38 review T2).
+        self.gate = threading.Lock()
+
+    def begin(self) -> bool:
+        """Host side: mark it started, unless the caller already gave up."""
+        with self.gate:
+            if self.abandoned:
+                return False
+            self.started = time.monotonic()
+            return True
+
+    def abandon(self) -> bool:
+        """Caller side: give up on it. True when it had already started (it
+        may still land), False when it never will run."""
+        with self.gate:
+            self.abandoned = True
+            return bool(self.started)
 
 
 class _Host:
@@ -92,11 +116,10 @@ class _Host:
             except Exception:
                 time.sleep(0.5)
                 continue
-            if job.abandoned:
+            if not job.begin():
                 job.done.set()
                 continue
             self.current = job
-            job.started = time.monotonic()
             try:
                 if self.uia is None:
                     raise RuntimeError(self.init_error or "UIA unavailable")
@@ -275,15 +298,16 @@ def call(fn, timeout_s: float = 1.0):
         if h is None:
             return False, DISABLED if _state["disabled"] else "unavailable"
         if not h.ready.is_set() and not h.ready.wait(max(2.0, timeout_s)):
-            return False, "timeout"
+            return False, TIMEOUT_UNSTARTED
         if h.uia is None:
             return False, "unavailable"
         job = _Job(fn)
         h.q.put(job)
         if job.done.wait(max(0.01, float(timeout_s))):
             return job.ok, job.value
-        job.abandoned = True
-        return False, "timeout"
+        if job.abandon():
+            return False, "timeout"
+        return False, TIMEOUT_UNSTARTED
     except Exception as e:
         return False, f"{type(e).__name__}"
 

@@ -1766,6 +1766,21 @@ MUSIC_GATE_MODE            = "shadow"
 MUSIC_DEFAULT_SERVICE      = "youtube_music"
 _MUSIC_SERVICE_CHOICES = ("youtube_music", "apple_music")
 
+# ─── Music by name through UI Automation (v3.0.38, 2026-12-13) ──────────
+# True (default): Apple Music (a song, a mood / search, one of his library
+# playlists), YouTube Music and YouTube video are played by pressing the
+# page's own named control ("Play <title> by <artist>", the sidebar's
+# playlist, "Play <title> - <artist>", "Play (k)") through Windows UI
+# Automation (core/media_uia.py) - no mouse, no keys, no focus, no vision.
+# Only play / shuffle / transport controls may be pressed (an allow-list;
+# "Delete From Library", "Add to Playlist", "Play Next" and the like never).
+# The Apple Music playlists seen in any page's sidebar are kept in
+# data/apple_playlists.json (git-ignored) so the spoken name can be matched.
+# The Windows media session decides whether it plays. False: the older
+# keyboard / vision strategies only. SCREEN_UIA_ENABLED = False stops this
+# path too (no UI Automation at all). Read on every play.
+MUSIC_UIA_ENABLED          = True
+
 
 def normalize_music_service(value) -> "str | None":
     """A saved / spoken music service -> 'youtube_music' | 'apple_music', or

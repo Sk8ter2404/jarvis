@@ -92,6 +92,10 @@ class _PlaylistBase(MonolithGlobalsTestCase):
             mock.patch.object(bc, "_music_note_visible_session"),
             mock.patch.object(bc, "_minimize_no_activate", return_value=True),
             mock.patch.object(bc, "_restore_foreground", return_value=False),
+            # The media sessions before the open (v3.0.38 review S4): faked,
+            # never the owner's real ones.
+            mock.patch.object(bc, "_streaming_sessions_snapshot",
+                              return_value=[]),
         ]
         for p in patches:
             p.start()
@@ -144,7 +148,10 @@ class DirectLinkTests(_PlaylistBase):
                                {"road trip": "https://example.com/p"}), \
                 self._titles(_LIB_TITLE):
             self.bc._apple_music_play_playlist("road trip")
-        self.assertEqual(self.opened, ["https://music.apple.com/library/playlists"])
+        # v3.0.38: the library's real playlists page (the old
+        # /library/playlists was a dead page, live 2026-12-13).
+        self.assertEqual(self.opened,
+                         ["https://music.apple.com/library/all-playlists/"])
 
 
 class KeyboardOpenTests(_PlaylistBase):

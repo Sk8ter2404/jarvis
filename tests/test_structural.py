@@ -97,6 +97,9 @@ _IMPORT_LIGHT_CORE = (
     "core.dev_notes", "core.screen_scope", "core.uia_host",
     "core.screen_text", "core.screen_ocr", "core.grounded_click",
     "core.screen_digest", "core.screen_memory",
+    # Music by name through UI Automation (v3.0.38): stdlib + core.uia_host
+    # (comtypes only inside a host job), imported by the monolith per play.
+    "core.media_uia",
 )
 
 

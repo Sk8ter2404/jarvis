@@ -286,6 +286,7 @@ class ShufflePlaylistEndToEndTests(MonolithGlobalsTestCase):
 #  B036 — the playlist flow's vision is pinned to the player's monitor
 # ════════════════════════════════════════════════════════════════════════════
 @requires_monolith
+@mock.patch("core.media_now_playing._available", False)   # no real SMTC
 class PlaylistFlowMonitorPinTests(MonolithGlobalsTestCase):
     def test_every_vision_step_uses_the_player_monitor(self):
         bc = self.bc
@@ -334,6 +335,7 @@ class PlaylistFlowMonitorPinTests(MonolithGlobalsTestCase):
 #  B039 — record the window JARVIS opened, never the owner's
 # ════════════════════════════════════════════════════════════════════════════
 @requires_monolith
+@mock.patch("core.media_now_playing._available", False)   # no real SMTC
 class MediaWindowIsTheNewOneTests(MonolithGlobalsTestCase):
     OWNER = "Apple Music - Web Player - Google Chrome"   # his own, on top
     NEW = "Apple Music - Web Player - Google Chrome"
@@ -346,6 +348,13 @@ class MediaWindowIsTheNewOneTests(MonolithGlobalsTestCase):
                                     return_value=0)
         patcher.start()
         self.addCleanup(patcher.stop)
+        # v3.0.38: a play that did not start is minimized and handed back
+        # too (real window calls).
+        for name, value in (("_minimize_no_activate", True),
+                            ("_restore_foreground", False)):
+            patcher = mock.patch.object(self.bc, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def test_exclude_skips_windows_that_existed_before(self):
         bc = self.bc

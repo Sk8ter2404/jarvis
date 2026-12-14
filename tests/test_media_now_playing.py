@@ -325,6 +325,53 @@ class TransportTests(unittest.TestCase):
         finally:
             (m._last_read,) = save
 
+    def test_the_title_before_a_skip_is_kept(self):
+        # v3.0.38: the monolith re-points "JARVIS's player" only when the
+        # session that moved was his.
+        res = m.transport("next", runner=lambda o, t: (
+            "done", "Chrome", "New Song", "Example Band", "Old Song"))
+        self.assertEqual(res, ("done", "Chrome"))
+        self.assertEqual(m.last_transport_title(), "New Song")
+        self.assertEqual(m.last_transport_before_title(), "Old Song")
+
+    def test_no_before_title_reported_is_none(self):
+        m.transport("next", runner=lambda o, t: ("done", "Chrome", "New Song"))
+        self.assertIsNone(m.last_transport_before_title())
+        m.transport("next", runner=lambda o, t: (
+            "done", "Chrome", "New Song", "", ""))
+        self.assertEqual(m.last_transport_before_title(), "")
+
+
+class ConfirmPlayingStrictTests(unittest.TestCase):
+    """v3.0.38: a song pressed by its own name has a KNOWN title - a stray
+    new browser session (an advert, another tab) is not that song."""
+
+    def _rows(self, *rows):
+        return lambda kind, arg=None: list(rows) if kind == "list" else 1
+
+    def test_strict_needs_the_title(self):
+        other = {"app": "Chrome", "title": "Unrelated Advert",
+                 "status": "playing"}
+        self.assertIsNone(m.confirm_playing(
+            "Glass Harbor", runner=self._rows(other), wait_s=1, poll_s=0.5,
+            sleep=lambda s: None, strict=True))
+        # Not strict: a new browser session counts (a mood / playlist play).
+        self.assertEqual(m.confirm_playing(
+            "Glass Harbor", runner=self._rows(other), wait_s=1, poll_s=0.5,
+            sleep=lambda s: None)["title"], "Unrelated Advert")
+
+    def test_strict_accepts_the_song(self):
+        mine = {"app": "Chrome", "title": "Glass Harbor", "status": "playing"}
+        self.assertEqual(m.confirm_playing(
+            "Glass Harbor", runner=self._rows(mine), wait_s=1, poll_s=0.5,
+            sleep=lambda s: None, strict=True)["title"], "Glass Harbor")
+
+    def test_strict_without_a_title_is_not_strict(self):
+        new = {"app": "Chrome", "title": "Anything", "status": "playing"}
+        self.assertIsNotNone(m.confirm_playing(
+            "", runner=self._rows(new), wait_s=1, poll_s=0.5,
+            sleep=lambda s: None, strict=True))
+
 
 if __name__ == "__main__":
     unittest.main()

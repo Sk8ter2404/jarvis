@@ -60,9 +60,13 @@ never wider: every measured take joins the history (keeping only admitted
 ones would ratchet the band shut), so without that clamp a few runaway takes
 would stretch p99 until runaways were admitted. The audio per SPEECH token is
 constant (40 ms a token by construction), so it cannot flag anything; per
-character of text is what a runaway or truncated take changes. Rejected
-takes still play (and stay in the memory tier for this run, as before); they
-are just never persisted.
+character of text is what a runaway or truncated take changes. A take the
+disk band rejects still plays (and stays in the memory tier for this run);
+it is just never persisted -- unless it is past the PLAY limit
+(past_play_limit, GATE_PLAY_MAX: 2026-12-13, the owner heard a 6.64x take
+as garbled speech): such a runaway never plays as it is and is never cached
+anywhere; the client renders it once more, cuts it at a clean pause, or
+leaves the line to Kokoro (core.clone_voice_client._fix_runaway).
 
 Nothing here raises: a cache fault costs the cache, never a line of speech.
 Stdlib + numpy; no monolith import. Tests: tests/test_clone_render_cache.py.
@@ -86,7 +90,8 @@ except Exception:  # pragma: no cover - numpy is present wherever audio is
 
 __all__ = ["MODES", "DEFAULT_MODE", "DEFAULT_DISK_MB", "SUBDIR", "KEY_VERSION",
            "mode", "disk_cap_bytes", "normalise_text", "voice_prefix",
-           "make_key", "spoken_chars", "take_ratio", "TakeGate",
+           "make_key", "spoken_chars", "take_ratio", "past_play_limit",
+           "TakeGate",
            "CloneRenderCache"]
 
 MODES = ("off", "shadow", "on")
@@ -125,6 +130,24 @@ GATE_MIN_SAMPLES = 50
 GATE_HISTORY = 400
 GATE_LO_Q = 0.01
 GATE_HI_Q = 0.99
+
+# The PLAY limit (2026-12-13): a fresh take longer than this for its spoken
+# text babbled past the words (a "runaway") and is never played as it is nor
+# cached -- core.clone_voice_client.is_runaway / _fix_runaway. Wider than the
+# disk band above on purpose: the disk band only decides what is KEPT, this
+# decides what is HEARD, so it must never catch a normal take. Evidence: the
+# 1,141-render fit had p99 1.50; the live voice's 400-take history (12-13)
+# had p50 1.00, 97.75 % at or under 1.60 and its top takes 1.64-1.86, then
+# 2.13, 2.42, 2.61, 5.13, 6.64 -- and the takes the owner heard as gibberish
+# were the 2.61x (12-11) and the 6.64x (12-13). 2.0 sits above every take
+# of the normal spread and below both. A short line also needs
+# GATE_PLAY_MIN_EXCESS_MS of audio past its expected length before it can be
+# a runaway: "Hi." expects ~0.45 s and a natural take of it with its lead
+# and tail silence can run ~1.9x. A take SHORTER than expected is not
+# guarded: none below 0.76x was ever seen live, it is not babble, and the
+# disk band already refuses to keep one.
+GATE_PLAY_MAX = 2.0
+GATE_PLAY_MIN_EXCESS_MS = 1000.0
 
 
 def _cfg(name: str, default):
@@ -215,6 +238,26 @@ def take_ratio(audio_ms, chars) -> Optional[float]:
         return a / (GATE_FIXED_MS + GATE_MS_PER_CHAR * n)
     except Exception:
         return None
+
+
+def past_play_limit(ratio, chars: int = 0) -> bool:
+    """True when a fresh take of `ratio` (take_ratio) is a runaway that must
+    not play: past GATE_PLAY_MAX and, when `chars` (spoken_chars) is known,
+    at least GATE_PLAY_MIN_EXCESS_MS longer than expected; or unmeasurable
+    (None / NaN). Never raises."""
+    try:
+        r = float(ratio)
+        if not r == r:                       # NaN
+            return True
+        if not r > GATE_PLAY_MAX:
+            return False
+        n = int(chars or 0)
+        if n <= 0:
+            return True
+        expected = GATE_FIXED_MS + GATE_MS_PER_CHAR * n
+        return (r - 1.0) * expected >= GATE_PLAY_MIN_EXCESS_MS
+    except Exception:
+        return True
 
 
 def _quantile(sorted_vals: list, q: float) -> float:

@@ -1613,6 +1613,7 @@ def _clone_server_stop_via_bc(bc, why: str) -> None:
 def _act_restart(_: str = "") -> str:
     """Relaunch bobert_companion.py in a fresh process and exit this one."""
     import threading
+    _peer_handoff_stop("restart")      # first: review T3 (the successor asks)
     bc = _bc()
     # No processing-filler clip may start once a restart is decided (the
     # 1.5 s spawn delay and the native release below would otherwise race a
@@ -1860,6 +1861,30 @@ def _act_apple_music(query: str) -> str:
     q = _MUSIC_SVC_TAIL_RE.sub("", q).strip() or q
     bc = _bc()
     is_playlist, name = bc._looks_like_playlist_request(q)
+    if not is_playlist:
+        # v3.0.38: his words this turn said "my <name> playlist" while the
+        # brain passed only the name - it is still HIS playlist, matched by
+        # name against his library (never a search for the word).
+        try:
+            from core import music_intent as _mi_pl
+            said = _said_clause_for(q, _turn_said() or "")
+            turn = _mi_pl.parse(said) if said else None
+            if (turn is not None and turn.kind == "my_playlist" and turn.query
+                    and _mi_pl.same_name(q, turn.query)):
+                is_playlist, name = True, turn.query
+            elif said and _mi_pl.says_playlist(said):
+                # Review M2: "play <name> playlist" (no "my") parses as a
+                # song, and "play some indie music from my indie playlist"
+                # as an artist - but the name he put before "playlist" is
+                # this arg, so it is still one of HIS playlists.
+                from core import media_uia as _mu_pl
+                for said_name in _mu_pl.playlist_names_said(said):
+                    if (_mi_pl.same_name(q, said_name)
+                            or _mu_pl.same_playlist_words(q, said_name)):
+                        is_playlist, name = True, said_name
+                        break
+        except Exception:
+            pass
     if is_playlist and name:
         return bc._apple_music_play_playlist(name)
     try:
@@ -2331,7 +2356,8 @@ def _smtc_transport_reply(op: str) -> "str | None":
     try:
         from core.media_now_playing import transport as _smtc_transport
         from core.media_now_playing import _last_transport as _lt0
-        _lt0.update(title="", artist="", op=op)   # this call's title only
+        _lt0.update(title="", artist="", op=op,   # this call's title only
+                    before_title=None)
         _kw = {}
         if op in ("next", "prev") and _turn_names_music():
             _kw["assume_music"] = True
@@ -2344,7 +2370,7 @@ def _smtc_transport_reply(op: str) -> "str | None":
     outcome, app = res
     app = app or "the media player"
     if outcome == "none":
-        return _NOTHING_PLAYING_MSG
+        return _recorded_player_line(op) or _NOTHING_PLAYING_MSG
     if outcome == "stuck":
         # LIVE 123: the session took the call and nothing changed. Never
         # "paused" on faith; TERMINAL so no follow-up round "fixes" it with
@@ -2381,11 +2407,14 @@ def _smtc_transport_reply(op: str) -> "str | None":
                 # to a new track: keep its note current so the next play's
                 # pause-before-close still finds it (the monolith decides -
                 # only while his recorded player window is open).
+                # v3.0.38: with the title BEFORE the skip, so the note moves
+                # only when the session that moved was JARVIS's own.
                 try:
                     _m = _loaded_bc()
                     _follow = getattr(_m, "_music_follow_transport", None)
                     if callable(_follow):
-                        _follow(res[1], raw, _lt.get("artist") or "")
+                        _follow(res[1], raw, _lt.get("artist") or "",
+                                before_title=_lt.get("before_title"))
                 except Exception:
                     pass
                 t, a = clean_now_playing(raw, _lt.get("artist") or "")
@@ -2405,6 +2434,29 @@ def _smtc_transport_reply(op: str) -> "str | None":
         return f"{app} didn't accept that, sir."
     line = _TRANSPORT_REPLIES.get(op, {}).get(outcome)
     return line.format(app=app) if line else _NOTHING_PLAYING_MSG
+
+
+def _recorded_player_line(op: str) -> "str | None":
+    """v3.0.38 (live 2026-12-13: a failed playlist play was left open, and
+    "pause the music" then said nothing was playing): when no media session
+    fits but JARVIS's own player window is still open, say THAT honestly -
+    the page never started. None when there is no such window (the usual
+    "nothing playing" line stands). Never raises."""
+    if op not in ("pause", "play"):
+        return None
+    try:
+        _m = _loaded_bc()
+        fn = getattr(_m, "_music_recorded_player_label", None)
+        label = fn() if callable(fn) else None
+    except Exception:
+        label = None
+    if not isinstance(label, str) or not label.strip():
+        return None
+    if op == "pause":
+        return (f"Nothing is playing, sir - the {label} window I opened is "
+                f"still there, but it never started playing.")
+    return (f"The {label} window I opened is still there, sir, but it isn't "
+            f"playing - it may need a click from you.")
 
 
 def _act_pause_music(_: str = "") -> str:
@@ -8964,12 +9016,26 @@ def _stop_web_interface_quietly() -> None:
         pass
 
 
+def _peer_handoff_stop(why: str) -> None:
+    """This instance is going away: end the hand-off's boot-ask retries and
+    its watch NOW (core.peer_handoff.stop), before any slow teardown step -
+    a retry landing during a long shutdown would ask the peer to stand down
+    too and leave no JARVIS at all (v3.0.38 review T3). Its atexit hook never
+    runs on these paths (TerminateProcess skips atexit). Never raises."""
+    try:
+        from core import peer_handoff as _ph
+        _ph.stop()
+    except Exception as e:
+        print(f"  [{why}] hand-off stop failed: {e}")
+
+
 def _act_shutdown_jarvis(_: str = "") -> str:
     """Graceful full shutdown — speak goodbye, terminate every JARVIS
     subprocess we spawned, flush state, release the singleton lock, then
     hard-exit (TerminateProcess — see _hard_exit_via_bc)."""
     import random
     import threading
+    _peer_handoff_stop("shutdown_jarvis")      # first: review T3
     bc = _bc()
     bc._sleep_mode[0] = True
     _filler_teardown_via_bc(bc, "shutdown")

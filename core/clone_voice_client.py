@@ -76,6 +76,15 @@ WHAT THIS MODULE DOES
   * Every render is trimmed (the model leaves ~0.3 s of near-silence at the
     end) and loudness-matched to Kokoro's level, so a reply that mixes the
     two engines (one fallback line) does not jump in volume.
+  * A fresh take longer than the PLAY limit for its spoken text (a runaway:
+    the model babbled on past the words -- core.clone_render_cache
+    past_play_limit) never plays as it is and is never cached: the line is
+    rendered once more in the clone voice within its own deadline, else cut
+    at a clean pause near its expected length, else voiced by Kokoro (reason
+    'runaway': not a failure, never counted toward the cool-down) --
+    render() / _fix_runaway, one '[clone-runaway]' log line each, never the
+    words. (Until 2026-12-13 only the disk tier checked the length, and a
+    6.64x take of garbled speech played: "it plays this time".)
   * Finished renders are kept in a small in-memory LRU (CACHE_MAX_BYTES),
     keyed by a hash of the voice, the model facts /health reports and the
     text (the text itself is never stored), so a stock line ("Right away,
@@ -224,6 +233,24 @@ TRIM_REL = 0.01
 TRIM_ABS = 5e-4
 LEAD_KEEP_S = 0.04
 TAIL_KEEP_S = 0.10
+
+# The runaway guard (2026-12-11 "gibberish", ported 2026-12-13): a fresh take
+# past the play limit for its text (is_runaway) babbled past the words. It is
+# never played as it is and never cached. The same line is rendered ONCE
+# more in the clone voice (a fresh draw: JARVIS sends no seed) when the
+# line's own deadline still has room for it -- RUNAWAY_RETRY_MIN_S plus
+# RUNAWAY_RETRY_S_PER_CHAR per character (the clone's measured render pace)
+# -- and that take plays if it is within the limit. Else the take is cut at
+# a clean pause near its expected length (trim_runaway), else Kokoro voices
+# the line.
+RUNAWAY_RETRY_MIN_S = 0.3
+RUNAWAY_RETRY_S_PER_CHAR = 0.025
+# trim_runaway: a pause is this long, every 20 ms frame of it under
+# RUNAWAY_QUIET_REL of the take's loudest frame, and it starts between these
+# multiples of the expected length.
+RUNAWAY_PAUSE_S = 0.2
+RUNAWAY_QUIET_REL = 0.05
+RUNAWAY_TRIM_WINDOW = (0.70, 1.30)
 
 # In-memory render cache (float32 audio; 16 MB is ~170 s of speech).
 CACHE_MAX_BYTES = 16 * 1024 * 1024
@@ -468,11 +495,79 @@ def _normalize_text(text: str) -> str:
         return text
 
 
+def is_runaway(ratio, n_chars: int = 0) -> bool:
+    """A fresh take whose length (take_ratio over `n_chars` SPOKEN
+    characters) is past the play limit for its text -- the model babbled on
+    past the words -- or cannot be measured. See
+    core.clone_render_cache.past_play_limit for the limit and its evidence;
+    a take shorter than expected is not a runaway."""
+    if ratio is None:
+        return True
+    return _crc.past_play_limit(ratio, n_chars)
+
+
+def trim_runaway(pcm16, sr: int, n_chars: int):
+    """A runaway take cut at a CLEAN place near the length its text needs, or
+    None when it has none. Clean: a pause of at least RUNAWAY_PAUSE_S (20 ms
+    frames all under RUNAWAY_QUIET_REL of the loudest frame) that starts
+    within RUNAWAY_TRIM_WINDOW of the expected length (the take gate's
+    model) after some sound; the one nearest the expected length wins, and
+    the cut keeps TAIL_KEEP_S of it. A take that babbles on without such a
+    pause is never cut mid-sound. Returns int16 samples (a copy). Never
+    raises."""
+    try:
+        if np is None or int(sr) <= 0:
+            return None
+        a = np.asarray(pcm16).reshape(-1)
+        exp_s = (_crc.GATE_FIXED_MS
+                 + _crc.GATE_MS_PER_CHAR * int(n_chars)) / 1000.0
+        if a.size == 0 or exp_s <= 0.0:
+            return None
+        fr = max(1, int(0.02 * sr))
+        n = a.size // fr
+        if n < 2:
+            return None
+        x = a[: n * fr].astype(np.float32).reshape(n, fr)
+        rms = np.sqrt(np.mean(x * x, axis=1))
+        top = float(rms.max())
+        if not top > 0.0:
+            return None
+        quiet = rms < RUNAWAY_QUIET_REL * top
+        need = max(1, int(round(RUNAWAY_PAUSE_S / 0.02)))
+        lo = RUNAWAY_TRIM_WINDOW[0] * exp_s
+        hi = RUNAWAY_TRIM_WINDOW[1] * exp_s
+        best = None
+        i = 0
+        while i < n:
+            if not quiet[i]:
+                i += 1
+                continue
+            j = i
+            while j < n and quiet[j]:
+                j += 1
+            start_s = i * 0.02
+            if (j - i >= need and lo <= start_s <= hi
+                    and bool(np.any(~quiet[:i]))):
+                score = abs(start_s - exp_s)
+                if best is None or score < best[0]:
+                    best = (score, i)
+            i = j
+        if best is None:
+            return None
+        cut = min(a.size, best[1] * fr + int(TAIL_KEEP_S * sr))
+        return np.array(a[:cut], dtype=np.int16, copy=True)
+    except Exception:
+        return None
+
+
 class Outcome:
     """One render attempt. ``audio`` is None when it did not produce audio;
     ``reason`` then says why: 'empty' / 'not-ready' / 'too-long' (nothing was
     sent, not a failure), 'cancelled' (its reply was stopped while it waited:
-    nothing will play it, not a failure), or 'timed out' / 'error (...)' /
+    nothing will play it, not a failure), 'runaway' (the server answered but
+    its take babbled past the play limit and could be neither re-rendered
+    nor cut clean: Kokoro voices the line; never counted), or 'timed out' /
+    'error (...)' /
     'http NNN' (a failure; ``counted`` says whether it counted toward the
     cool-down).
 
@@ -491,19 +586,26 @@ class Outcome:
                       'would-miss' (would the disk have served this line)
     ``t3_ms`` ``tokens`` ``engine`` ``audio_ms`` -- the server's X-T3-Ms,
                       X-Speech-Tokens, X-T3-Engine and X-Audio-Ms for a
-                      rendered line (None / '' when absent or cached)"""
+                      rendered line (None / '' when absent or cached)
+    ``runaway``    -- the first take ran past the play limit for its text
+                      (is_runaway): 'retried' (a second take, within the
+                      limit, plays), 'trimmed' (cut at a clean pause, plays,
+                      never cached) or 'dropped' (reason 'runaway': no clone
+                      audio, Kokoro voices the line; not a failure); ''
+                      otherwise"""
 
     __slots__ = ("audio", "sr", "ms", "reason", "cached", "server_ms",
                  "lookahead", "deadline_s", "by_need", "counted", "held",
                  "late_s", "cache", "shadow", "t3_ms", "tokens", "engine",
-                 "audio_ms")
+                 "audio_ms", "runaway")
 
     def __init__(self, audio=None, sr: int = 0, ms: int = 0, reason: str = "",
                  cached: bool = False, server_ms=None, lookahead: bool = False,
                  deadline_s: float = 0.0, by_need: bool = False,
                  counted: bool = False, held: bool = False,
                  late_s: float = 0.0, cache: str = "", shadow=None,
-                 t3_ms=None, tokens=None, engine: str = "", audio_ms=None):
+                 t3_ms=None, tokens=None, engine: str = "", audio_ms=None,
+                 runaway: str = ""):
         self.audio = audio
         self.sr = sr
         self.ms = ms
@@ -522,6 +624,7 @@ class Outcome:
         self.tokens = tokens
         self.engine = engine
         self.audio_ms = audio_ms
+        self.runaway = runaway
 
     @property
     def t3_ms_per_token(self):
@@ -1325,6 +1428,14 @@ class CloneVoiceClient:
         """One line through the server, trimmed and loudness-matched. Never
         raises; see Outcome for the reasons.
 
+        A fresh take past the play limit for its text (a runaway,
+        is_runaway) never plays as it is and is never cached: the line is
+        rendered once more within its own deadline, else cut at a clean
+        pause, else missed with reason 'runaway' (Kokoro voices it; not a
+        failure) -- _fix_runaway. A background render (``count=False``)
+        never gets the cut take: it is missed as 'runaway' too, since its
+        caller would keep it as a clip.
+
         ``timeout_s`` is the latency budget (VOICE_CLONE_TIMEOUT_S), grown
         per character past BASE_CHARS -- of ``budget_chars`` when that is
         longer than the line (the rest of a split first line keeps the whole
@@ -1447,15 +1558,7 @@ class CloneVoiceClient:
         info = {"lookahead": lookahead, "deadline_s": wait_s,
                 "by_need": by_need, "held": held}
         try:
-            body = json.dumps({"text": spoken}).encode("utf-8")
-            code, headers, data = self._request("POST", "/tts", body, wait_s,
-                                                cancel=cancel)
-            if code != 200:
-                raise _HttpStatus(code, data)
-            pcm16, sr = decode_wav_pcm16(data)
-            audio = finish_audio(pcm16.astype(np.float32) / 32768.0, sr)
-            if audio is None:
-                raise ValueError("silent render")
+            headers, pcm16, sr, audio = self._post_tts(spoken, wait_s, cancel)
         except _Cancelled:
             # The reply was stopped: nothing will play this line, so it says
             # nothing about the server's speed -- no count, no streak reset.
@@ -1479,30 +1582,164 @@ class CloneVoiceClient:
         except Exception as e:
             return self._failed(f"error ({type(e).__name__}: {e})", t0,
                                 bool(count), info)
+        if count:
+            self._succeeded()      # the server answered: it is not failing
+        engine = str(headers.get("x-t3-engine") or "").strip().lower()
+        self._note_engine(engine, len(spoken))
+        n_sp = _crc.spoken_chars(spoken)
+        audio_ms = 1000.0 * pcm16.size / float(sr)
+        runaway = ""
+        ratio = _crc.take_ratio(audio_ms, n_sp)
+        if is_runaway(ratio, n_sp):
+            # Checked BEFORE anything plays or is cached (the disk gate runs
+            # later, on the writer thread). The babble's length still joins
+            # the take gate's history, as every measured take always did.
+            self._note_gate(prefix, audio_ms, n_sp, mode)
+            fix = self._fix_runaway(spoken, n_sp, pcm16, sr, ratio, t0,
+                                    wait_s, cancel)
+            runaway = fix[0]
+            if runaway == "trimmed" and not count:
+                # A cut-down take is a stop-gap for a line someone is WAITING
+                # on. Nobody waits on a background render (count=False: the
+                # filler clips, the seeder), and its caller would keep the
+                # cut take for the session (2026-12-13 review T1): dropped.
+                runaway = "dropped"
+            if runaway in ("cancelled", "dropped"):
+                ms = int(round((self._clock() - t0) * 1000.0))
+                if runaway == "cancelled":
+                    return Outcome(reason="cancelled", ms=ms, **info)
+                return Outcome(reason="runaway", ms=ms, counted=False,
+                               audio_ms=round(audio_ms, 1), runaway=runaway,
+                               **info)
+            if runaway == "retried":
+                headers, pcm16, sr, audio = fix[1:]
+            else:                                     # trimmed
+                pcm16, sr, audio = fix[2:]
+            audio_ms = 1000.0 * pcm16.size / float(sr)
         now = self._clock()
         ms = int(round((now - t0) * 1000.0))
         late_s = (max(0.0, now - needed_by) if needed_by is not None
                   else 0.0)
-        if count:
-            self._succeeded()
         server_ms = headers.get("x-render-ms")
         t3_ms = _header_float(headers, "x-t3-ms")
         tokens = _header_float(headers, "x-speech-tokens")
         engine = str(headers.get("x-t3-engine") or "").strip().lower()
-        audio_ms = 1000.0 * pcm16.size / float(sr)
-        self._note_engine(engine, len(spoken))
-        if key:
+        # A trimmed take is a stop-gap for this one saying: never cached (in
+        # memory or on disk), so the line is rendered afresh next time.
+        if key and runaway != "trimmed":
             self.store.mem_put(key, audio, sr, prefix)
             if mode in ("shadow", "on"):
                 self._persist_take(key, prefix, pcm16, sr, audio_ms,
-                                   _crc.spoken_chars(spoken), facts,
+                                   n_sp, facts,
                                    _identity(pid, sha, facts), now)
         if count:
             self._remember_line(key, prefix, t)
         return Outcome(audio=audio, sr=sr, ms=ms, server_ms=server_ms,
                        late_s=late_s, shadow=shadow, t3_ms=t3_ms,
                        tokens=(int(tokens) if tokens is not None else None),
-                       engine=engine, audio_ms=round(audio_ms, 1), **info)
+                       engine=engine, audio_ms=round(audio_ms, 1),
+                       runaway=runaway, **info)
+
+    def _post_tts(self, spoken: str, wait_s: float, cancel):
+        """One POST /tts of `spoken` within `wait_s`: (headers, int16 take,
+        sr, finished float32 audio). Raises _Cancelled, TimeoutError,
+        _HttpStatus, or ValueError('silent render') / anything else."""
+        body = json.dumps({"text": spoken}).encode("utf-8")
+        code, headers, data = self._request("POST", "/tts", body, wait_s,
+                                            cancel=cancel)
+        if code != 200:
+            raise _HttpStatus(code, data)
+        pcm16, sr = decode_wav_pcm16(data)
+        audio = finish_audio(pcm16.astype(np.float32) / 32768.0, sr)
+        if audio is None:
+            raise ValueError("silent render")
+        return headers, pcm16, sr, audio
+
+    def _note_gate(self, prefix: str, audio_ms: float, n_chars: int,
+                   mode: str) -> None:
+        """A runaway take's length joins the take gate's history (the
+        evidence a later play limit is chosen from), under the same rules as
+        a take queued for the disk: a disk tier, 'shadow' / 'on', no guest
+        mode. The take itself is never kept. Never raises."""
+        try:
+            if (prefix and mode in ("shadow", "on")
+                    and self.store.disk_dir is not None
+                    and not _guest_mode_on()):
+                self.store.gate.admit(prefix, audio_ms, n_chars)
+        except Exception:
+            pass
+
+    def _fix_runaway(self, spoken: str, n_chars: int, pcm16, sr: int, ratio,
+                     t0: float, wait_s: float, cancel) -> tuple:
+        """A fresh take ran past the play limit for its text (is_runaway).
+        In the owner's order of preference (2026-12-11: "he speaks in the
+        Jarvis voice every time"):
+
+          1. the same line rendered ONCE more in the clone voice, when the
+             line's own deadline (t0 + wait_s) still has room for a render
+             of it: ('retried', headers, int16, sr, float32 audio) when that
+             take is within the limit;
+          2. else the best of the takes cut at a clean pause near the
+             expected length (trim_runaway): ('trimmed', None, int16, sr,
+             float32 audio);
+          3. else ('dropped',): Kokoro voices the line.
+
+        ('cancelled',) when the reply was stopped during the second render.
+        A second render that times out or errors is not a failure of the
+        line's server (it answered the first one): never counted. ONE log
+        line per runaway, the lengths only -- never the words. Never
+        raises."""
+        n = len(spoken)
+        takes = [(ratio, pcm16, sr)]
+        first = f"{ratio:.2f}x" if ratio is not None else "an unmeasurable"
+        what = (f"  [clone-runaway] a take ran {first} the usual length for "
+                f"{n_chars} spoken characters (play limit "
+                f"{_crc.GATE_PLAY_MAX:.2f}x)")
+        try:
+            left = t0 + float(wait_s) - self._clock()
+            need = RUNAWAY_RETRY_MIN_S + RUNAWAY_RETRY_S_PER_CHAR * n
+            if left >= need:
+                try:
+                    h2, p2, sr2, a2 = self._post_tts(spoken, left, cancel)
+                except _Cancelled:
+                    self._log(f"{what}; its reply was stopped during a "
+                              f"second take")
+                    return ("cancelled",)
+                except Exception as e:
+                    what += (f"; the second take failed "
+                             f"({type(e).__name__})")
+                else:
+                    r2 = _crc.take_ratio(1000.0 * p2.size / float(sr2),
+                                         n_chars)
+                    if not is_runaway(r2, n_chars):
+                        self._log(f"{what}; a second take ({r2:.2f}x) plays "
+                                  f"in the clone voice")
+                        return ("retried", h2, p2, sr2, a2)
+                    what += (f"; the second take ran "
+                             f"{'?' if r2 is None else f'{r2:.2f}'}x too")
+                    takes.append((r2, p2, sr2))
+            else:
+                what += "; no time left in its deadline for a second take"
+            takes.sort(key=lambda x: float("inf") if x[0] is None else x[0])
+            for _r, p, s in takes:
+                cut = trim_runaway(p, s, n_chars)
+                if cut is None:
+                    continue
+                a = finish_audio(cut.astype(np.float32) / 32768.0, s)
+                if a is None:
+                    continue
+                r3 = _crc.take_ratio(1000.0 * cut.size / float(s), n_chars)
+                self._log(f"{what}; trimmed at a pause to "
+                          f"{'?' if r3 is None else f'{r3:.2f}'}x, it plays "
+                          f"and is not kept")
+                return ("trimmed", None, cut, s, a)
+            self._log(f"{what}; no clean cut, so it is not played and Kokoro "
+                      f"voices this line (not counted as a failure)")
+            return ("dropped",)
+        except Exception as e:
+            self._log(f"{what}; Kokoro voices this line "
+                      f"({type(e).__name__})")
+            return ("dropped",)
 
     def _succeeded(self) -> None:
         with self._mu:

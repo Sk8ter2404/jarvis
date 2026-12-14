@@ -573,7 +573,8 @@ def settle_transport(op: str, before: dict, after: dict, verdict: str) -> str:
         return "stuck"
 
 
-_last_transport: dict = {"title": "", "artist": "", "op": ""}
+_last_transport: dict = {"title": "", "artist": "", "op": "",
+                         "before_title": None}
 
 
 def last_transport_title() -> str:
@@ -582,6 +583,17 @@ def last_transport_title() -> str:
         return str(_last_transport.get("title") or "")
     except Exception:
         return ""
+
+
+def last_transport_before_title() -> "str | None":
+    """The title the moved session showed BEFORE the last verified next /
+    prev (v3.0.38), or None when the transport did not report it. Never
+    raises."""
+    try:
+        v = _last_transport.get("before_title")
+        return None if v is None else str(v)
+    except Exception:
+        return None
 
 
 async def _transport_async(op: str, web_player_titles,
@@ -672,7 +684,10 @@ async def _transport_async(op: str, web_player_titles,
     verdict = settle_transport(op, before, last, verdict)
     if verdict == "stuck":
         return "stuck", app
-    return verdict, app, (last.get("title") or ""), (last.get("artist") or "")
+    # v3.0.38: the title BEFORE the skip too - the monolith re-points its
+    # "JARVIS's player" note only when the session that moved was that one.
+    return (verdict, app, (last.get("title") or ""),
+            (last.get("artist") or ""), (before.get("title") or ""))
 
 
 def _default_transport(op: str, web_player_titles=(),
@@ -745,13 +760,17 @@ def transport(op: str, web_player_titles=(),
         print(f"  [smtc] transport {op} failed: {type(e).__name__}: {e}",
               flush=True)
         return ("failed", None)
-    if (not isinstance(res, tuple) or len(res) not in (2, 3, 4)
+    if (not isinstance(res, tuple) or len(res) not in (2, 3, 4, 5)
             or res[0] not in _TRANSPORT_OUTCOMES):
         return ("failed", None)
-    _last_transport.update(op=op, title="", artist="")
+    _last_transport.update(op=op, title="", artist="", before_title=None)
     if len(res) > 2 and res[0] in ("done", "restarted"):
         _last_transport.update(title=str(res[2] or ""),
                                artist=str(res[3] or "") if len(res) > 3 else "")
+        if len(res) > 4:
+            # v3.0.38: what the moved session showed BEFORE the skip
+            # (None = not reported, '' = it had no title).
+            _last_transport["before_title"] = str(res[4] or "")
     with _lock:  # the cached now-playing snapshot is stale after a transport
         _last_read = 0.0
     return res[0], res[1]
@@ -1007,35 +1026,61 @@ _NUDGE_EVERY_S = 2.0
 
 
 def confirm_playing(title_hint, before=(), runner=None, wait_s: float = 10.0,
-                    poll_s: float = 0.5, sleep=None) -> "dict | None":
+                    poll_s: float = 0.5, sleep=None,
+                    strict: bool = False, any_of=(),
+                    titles_fn=None) -> "dict | None":
     """Wait (up to ``wait_s``) for the music JARVIS just opened to show up
     as a media session and PLAY: a browser session whose title matches
     ``title_hint``, or one that was not in ``before`` (the session list
     taken before the open). A matching session that loaded paused gets a
     TryPlay, again every ``_NUDGE_EVERY_S`` while it stays paused (2026-12-12
     LIVE music test: one nudge can land before the player is ready). The
-    playing session's dict, or None. Never raises."""
+    playing session's dict, or None. Never raises.
+
+    ``strict`` (v3.0.38: the song was pressed by its own name, so its title
+    is KNOWN): only a session whose title matches ``title_hint`` counts -
+    a stray new browser session is not this song.
+
+    ``any_of`` / ``titles_fn`` (v3.0.38 review S1): more titles that are
+    this play - the tracks a pressed playlist page lists, and (called every
+    poll) what JARVIS's own player window shows now. When any is given only
+    a session matching one of them counts (strict). With no title at all,
+    a stray new session is NEVER nudged (TryPlay) - it may be a tab of his
+    own."""
     if sleep is None:
         sleep = time.sleep   # read at call time (tests patch time.sleep)
+    extra = [str(t) for t in (any_of or ()) if str(t or "").strip()]
+    strict = bool((strict and title_hint) or extra or titles_fn is not None)
     try:
         seen = {(_fold(s.get("app")), _fold(s.get("title")))
                 for s in (before or ()) if isinstance(s, dict)}
         waited, nudged = 0.0, None
         while True:
+            wants = ([title_hint] if title_hint else []) + extra
+            if titles_fn is not None:
+                try:
+                    wants += [str(t) for t in (titles_fn() or ())
+                              if str(t or "").strip()]
+                except Exception:
+                    pass
             rows = session_op("list", runner=runner) or []
-            cand = None
+            cand, matched = None, False
             for s in rows:
                 if not isinstance(s, dict) or not _is_browser_app(s.get("app")):
                     continue
-                if title_hint and titles_match(s.get("title"), title_hint):
-                    cand = s
+                if wants and any(titles_match(s.get("title"), w)
+                                 for w in wants):
+                    cand, matched = s, True
                     break
+                if strict:
+                    continue
                 key = (_fold(s.get("app")), _fold(s.get("title")))
                 if s.get("title") and key not in seen and cand is None:
                     cand = s
             if cand is not None and cand.get("status") == "playing":
                 return dict(cand)
-            if (cand is not None and cand.get("status") == "paused"
+            if (cand is not None and (matched or title_hint)
+                    and cand.get("status") == "paused"
                     and (nudged is None or waited - nudged >= _NUDGE_EVERY_S)):
                 nudged = waited
                 session_op("play_title", cand.get("title"), runner=runner)

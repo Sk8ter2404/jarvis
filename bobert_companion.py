@@ -6727,6 +6727,38 @@ def _tray_command_drainer():
             _tray_drain_stop.wait(0.5)
 
 
+# v3.0.38 (live 2026-12-13): /api/status "now_playing" stayed "" while
+# Chrome played - nothing ever wrote hud_state's now_playing. The tray
+# publisher now fills it from the Windows media session every few seconds
+# (core.media_now_playing.now_playing_text: a worker-thread read with its own
+# short budget and cache, so a slow session read never holds this thread).
+HUD_NOW_PLAYING_EVERY_S = 3.0
+_hud_now_playing_last = [0.0]
+
+
+def _hud_now_playing_value(now: float | None = None,
+                           reader=None) -> str | None:
+    """'Title — Artist' (' (paused)' when paused) or '' when nothing plays,
+    at most every HUD_NOW_PLAYING_EVERY_S; None between reads (keep the
+    published value). ``reader`` (tests) replaces the media-session read;
+    without one, a test process never reads the owner's real session.
+    Never raises."""
+    try:
+        t = time.time() if now is None else float(now)
+        if t - _hud_now_playing_last[0] < HUD_NOW_PLAYING_EVERY_S:
+            return None
+        if reader is None:
+            from core.screen_privacy import reads_blocked as _rb_np
+            if _rb_np():
+                return None
+            from core import media_now_playing as _mnp_hud
+            reader = _mnp_hud.now_playing_text
+        _hud_now_playing_last[0] = t
+        return str(reader() or "")
+    except Exception:
+        return None
+
+
 def _tray_state_publisher():
     """Bridge the system_monitor + bambu_monitor skill modules to the HUD
     state file so the tray (a separate process) can read their state.
@@ -6812,6 +6844,9 @@ def _tray_state_publisher():
             _amb = _ambient_listen_running()
             if _amb is not None:
                 desired["ambient_listening"] = _amb
+            _np = _hud_now_playing_value()
+            if _np is not None:
+                desired["now_playing"] = _np
             # Only write when something actually changed so we don't churn the
             # state file 1× per second.
             with _hud_state_lock:
@@ -35438,6 +35473,9 @@ def _streaming_find_with_retry(
     fails."""
     for i in range(attempts):
         coords = find_click_target(hint, monitor=monitor)
+        # Each vision call can take 8-15 s: beat after every one so a chain
+        # of them never trips the 60 s main-loop watchdog (v3.0.38 review M6).
+        _music_beat()
         if coords is not None:
             return coords
         if i < attempts - 1:
@@ -35447,6 +35485,7 @@ def _streaming_find_with_retry(
                 flush=True,
             )
             time.sleep(wait_between)
+            _music_beat()
     return None
 
 
@@ -35706,7 +35745,12 @@ def _streaming_title_confirms_playback(cfg: dict) -> tuple[bool, str]:
     _hwnd = _JARVIS_MEDIA_WINDOW_HWND.get(cfg.get("service_key"))
     track = _apple_music_title_now_playing(only_hwnd=_hwnd)
     if track:
-        return True, f"tab title shows now-playing track: {track}"
+        # v3.0.38 (brief D): a title is not sound - the media session must
+        # show the browser playing that track too.
+        ok, why = _streaming_smtc_corroborates(cfg, title=track)
+        if ok:
+            return True, f"tab title shows now-playing track: {track}; {why}"
+        return False, f"the tab title shows {track} but {why}"
     return False, "no now-playing track in the media window title yet"
 
 
@@ -35769,6 +35813,10 @@ def _streaming_apply_play_strategy(
     caller should advance to the next strategy without verifying.
     UIFailsafeError propagates — caller surfaces it to the user."""
     vm = cfg.get("vision_monitor")
+    if strategy == "uia_play":
+        # v3.0.38: the video's own "Play (k)" pressed by name (UI Automation),
+        # only while it is not playing - never the global media key.
+        return _youtube_uia_press_play(cfg)
     if strategy == "recheck":
         # Do NOTHING but let the caller wait + re-verify. Used between two
         # destructive play actions so a track that started but is still
@@ -35829,6 +35877,11 @@ def _streaming_apply_play_strategy(
         if not _streaming_find_text_and_activate(cfg, label):
             return False, f"couldn't press '{label}' by keyboard"
         return True, f"pressed '{label}' by keyboard (find + Enter)"
+    if strategy in ("space", "playpause") and cfg.get("_no_toggle"):
+        # v3.0.38 review S2: vision saw it PLAYING (only the media session
+        # could not back that up) - a toggle now would pause it.
+        return False, ("vision saw it playing - not pressing a play/pause "
+                       "toggle that would pause it")
     if strategy == "space":
         # music.apple.com toggles play/pause on SPACE. Focus the music
         # window first so the keypress lands on the right browser window
@@ -35867,11 +35920,12 @@ def _streaming_apply_play_strategy(
                 return False, "its media session would not play"
             return False, ("other players are open - not pressing the global "
                            "media key")
-        if rows is None and any(_JARVIS_MEDIA_WINDOW_HWND.get(k)
-                                for k in _MUSIC_SERVICE_KEYS):
-            return False, ("the media sessions are unreadable and another "
-                           "JARVIS player is open - not pressing the global "
-                           "media key")
+        if rows is None:
+            # Unreadable sessions (a timeout, no winrt): the key could toggle
+            # anything - the video that is playing, or a player of his own.
+            # Never pressed blind, for any service (v3.0.38 review S2).
+            return False, ("the media sessions are unreadable - not pressing "
+                           "the global media key")
         ui_press("playpause")
         return True, "pressed media play/pause key"
     return False, f"unknown play strategy '{strategy}'"
@@ -35920,9 +35974,97 @@ def _streaming_confirm_playback(cfg: dict, verify_q: str) -> tuple[bool, str]:
         return False, f"{title_detail}; vision fallback unavailable"
     is_playing, vision_answer = _streaming_verify_playback(
         verify_q, monitor=cfg.get("vision_monitor"))
+    _music_beat()       # a vision check can take 8-15 s (review M6)
     snippet = (vision_answer or "").strip().splitlines()
     snippet = snippet[0][:120] if snippet else "no answer"
-    return is_playing, f"vision: {snippet}"
+    if not is_playing:
+        return False, f"vision: {snippet}"
+    # v3.0.38 (live 2026-12-13 22:50): a vision YES ALONE is never proof -
+    # vision said "YES playing" while Chrome made no sound. The media
+    # session must show a browser session PLAYING (this title when known).
+    ok, why = _streaming_smtc_corroborates(cfg)
+    if ok:
+        return True, f"vision: {snippet}; {why}"
+    print(f"  [auto-play] vision says playing but {why} - not claiming it",
+          flush=True)
+    return False, f"{_VISION_YES_UNPROVEN}: {snippet}; but {why}"
+
+
+# The detail _streaming_confirm_playback gives for a vision YES the media
+# session did not back up: _streaming_play_and_verify then never fires a
+# play/pause TOGGLE (it would pause what vision saw playing - review S2).
+_VISION_YES_UNPROVEN = "vision saw it playing"
+
+
+def _streaming_note_vision_yes(cfg: dict, detail) -> None:
+    """After a confirm: when vision saw it playing but the media session
+    could not back that up (unreadable, or no session yet), mark this
+    play's cfg so no later attempt presses a play/pause toggle at it -
+    "space" / "playpause" are skipped (review S2). Never raises."""
+    try:
+        if str(detail or "").startswith(_VISION_YES_UNPROVEN):
+            if not cfg.get("_no_toggle"):
+                print("  [auto-play] vision saw it playing - no play/pause "
+                      "toggles from here on", flush=True)
+            cfg["_no_toggle"] = True
+    except Exception:
+        pass
+
+
+def _streaming_smtc_corroborates(cfg: dict,
+                                 title: str = "") -> tuple[bool, str]:
+    """(True, detail) when the Windows media session shows a BROWSER session
+    PLAYING that can be this play (v3.0.38, brief D - a vision YES or a tab
+    title alone is never proof): its title matches ``title`` (what the tab
+    shows) or cfg["expect_title"] when one is known; with neither, any
+    playing browser session (the vision fallback of a service whose title
+    is unknown). False with the reason when the session list is unreadable
+    or nothing fits. Never raises."""
+    try:
+        from core import media_now_playing as _mnp_co
+        rows = _mnp_co.session_op("list")
+        if rows is None:
+            return False, "the media session is unreadable"
+        wants = [w for w in (title, cfg.get("expect_title") or "") if w]
+        # Review S4: with no title, only a session that was NOT there before
+        # JARVIS opened this page (cfg["before_sessions"], taken just before
+        # the open) can be this play - never a tab of his already playing.
+        seen = None
+        if not wants and "before_sessions" in cfg:
+            before = cfg.get("before_sessions")
+            if before is None:
+                return False, ("the media session was unreadable before the "
+                               "open, so a new player can't be told apart")
+            seen = {(_mnp_co._fold(s.get("app")), _mnp_co._fold(s.get("title")))
+                    for s in before if isinstance(s, dict)}
+        for r in rows:
+            if (not isinstance(r, dict) or r.get("status") != "playing"
+                    or not _mnp_co._is_browser_app(r.get("app"))):
+                continue
+            if wants and not any(_mnp_co.titles_match(r.get("title"), w)
+                                 for w in wants):
+                continue
+            if seen is not None and (_mnp_co._fold(r.get("app")),
+                                     _mnp_co._fold(r.get("title"))) in seen:
+                continue
+            return True, f"media session playing: {r.get('title')}"
+        return False, ("the media session doesn't show it playing"
+                       if wants else "the media session shows nothing "
+                       "playing in the browser")
+    except Exception as e:
+        return False, f"the media session is unreadable ({type(e).__name__})"
+
+
+def _streaming_sessions_snapshot():
+    """The media session list right before JARVIS opens a player (review
+    S4), or None when it cannot be read. Never raises."""
+    try:
+        from core import media_now_playing as _mnp_ss
+        rows = _mnp_ss.session_op("list")
+        return [dict(r) for r in rows if isinstance(r, dict)] \
+            if rows is not None else None
+    except Exception:
+        return None
 
 
 def _streaming_confirmation_possible(cfg: dict) -> bool:
@@ -36012,10 +36154,12 @@ def _streaming_play_and_verify(
             )
             _streaming_go_fullscreen(cfg, service_label)
             return f"playing '{q}' on {service_label}"
+        _streaming_note_vision_yes(cfg, detail)
 
     last_msg = ""
     for attempt in range(1, attempts + 1):
         strategy = strategies[min(attempt - 1, len(strategies) - 1)]
+        _music_beat()   # v3.0.38: a long verify loop keeps the main loop alive
         print(
             f"  [auto-play] play/verify attempt {attempt}/{attempts} on "
             f"{service_label} (strategy: {strategy})…",
@@ -36027,6 +36171,10 @@ def _streaming_play_and_verify(
             )
         except UIFailsafeError as e:
             return f"play attempt on {service_label} failed: {e}"
+        # v3.0.38 review M6: a strategy can run vision finds with retries,
+        # and the confirm below a vision check - one attempt alone can pass
+        # 60 s, so beat between each step too.
+        _music_beat()
 
         if not attempted:
             last_msg = desc
@@ -36042,8 +36190,11 @@ def _streaming_play_and_verify(
             flush=True,
         )
         time.sleep(verify_wait)
+        _music_beat()
 
         is_playing, detail = _streaming_confirm_playback(cfg, verify_q)
+        _music_beat()
+        _streaming_note_vision_yes(cfg, detail)
         if is_playing:
             print(f"  [auto-play] ✓ confirmed playback ({detail})", flush=True)
             _streaming_go_fullscreen(cfg, service_label)
@@ -36480,6 +36631,484 @@ MUSIC_MINIMIZE_AFTER_CONFIRM = True
 _MUSIC_SERVICE_KEYS = ("youtube_music", "apple_music", "spotify")
 _SW_SHOWMINNOACTIVE = 7
 
+# ── v3.0.38: music by NAME through UI Automation (core.media_uia) ──────────
+# Live 2026-12-13 (v3.0.37): the Apple Music web player was driven by vision
+# clicks - one opened a result's "..." menu (Delete From Library / Add to
+# Playlist ...), one landed above the song, and a vision "YES playing" was
+# taken as proof while Chrome made no sound. Those pages name every control
+# to UI Automation, and an Invoke presses exactly one of them with no mouse,
+# no keys and no focus (it also counts as a user activation, so YouTube
+# Music's held-back autoplay starts). UIA FIRST for Apple Music (song, mood /
+# search, playlist), YouTube Music and YouTube video; the keyboard / vision
+# strategies stay only as the fallback when UIA cannot press anything. Only
+# the Windows media session proves "playing". Kill switch: MUSIC_UIA_ENABLED
+# (core.config; SCREEN_UIA_ENABLED False stops it too).
+APPLE_MUSIC_LIBRARY_URL = "https://music.apple.com/library/all-playlists/"
+_SHUFFLE_WORD_RE = re.compile(r"(?i)\bshuffl")
+
+
+def _music_beat() -> None:
+    """The main loop's heartbeat during a long music play (v3.0.38): a play
+    runs on the main thread for 20-40 s of waits, and the watchdog reads a
+    silent main loop as wedged. _dispatch_heartbeat ticks only on the main
+    thread. Never raises."""
+    try:
+        _dispatch_heartbeat()
+    except Exception:
+        pass
+
+
+def _music_sleep(seconds) -> None:
+    """time.sleep(seconds) in slices of at most 1 s with a heartbeat after
+    each (_music_beat). Never raises."""
+    try:
+        left = max(0.0, float(seconds))
+    except Exception:
+        left = 0.0
+    while True:
+        step = min(1.0, left)
+        if step > 0:
+            time.sleep(step)
+        left -= step
+        _music_beat()
+        if left <= 1e-9:
+            return
+
+
+def _music_uia_ready() -> bool:
+    """The UIA music path may run: MUSIC_UIA_ENABLED, UI Automation on and
+    its host up (core.media_uia.ready). Never raises."""
+    try:
+        from core import media_uia as _mu
+        return bool(_mu.ready())
+    except Exception:
+        return False
+
+
+def _music_turn_says_shuffle() -> bool:
+    """His words this turn say shuffle. Never raises."""
+    try:
+        return bool(_SHUFFLE_WORD_RE.search(_turn_user_text() or ""))
+    except Exception:
+        return False
+
+
+def _music_turn_says_playlist():
+    """His words this turn name a playlist: True / False, or None when this
+    turn's words are not known (then nothing is assumed). Never raises."""
+    try:
+        said = _turn_user_text() or ""
+        if not said.strip():
+            return None
+        from core import music_intent as _mi
+        return bool(_mi.says_playlist(said))
+    except Exception:
+        return None
+
+
+def _music_uia_save_playlists(names, authoritative: bool = False) -> list:
+    """Keep the library's playlist names (data/apple_playlists.json) - his
+    "log every playlist" ask (2026-12-13): refreshed from EVERY Apple Music
+    page JARVIS reads, so a playlist he makes later is known next time. A
+    list SHORTER than the cached one is only taken from an ``authoritative``
+    (settled) read - a sidebar still filling in never shrinks the cache.
+    Never raises."""
+    try:
+        from core import media_uia as _mu
+        names = [n for n in (names or ()) if str(n or "").strip()]
+        if not names:
+            return []
+        if not authoritative and len(names) < len(_mu.load_playlist_cache()):
+            return names
+        _mu.save_playlist_cache(names)
+        return names
+    except Exception:
+        return []
+
+
+def _music_uia_note_playlists(buttons) -> list:
+    """The sidebar playlists among an Apple Music page's Button names, kept
+    (_music_uia_save_playlists). Never raises."""
+    try:
+        from core import media_uia as _mu
+        return _music_uia_save_playlists(_mu.apple_sidebar_playlists(buttons))
+    except Exception:
+        return []
+
+
+def _music_log_sessions(want: str) -> None:
+    """One log line with the media sessions seen when a play did not
+    confirm (was there one at all?). Never raises."""
+    try:
+        from core import media_now_playing as _mnp
+        rows = _mnp.session_op("list") or []
+        print(f"  [music] no playing session for {want!r}; sessions: "
+              + ("; ".join(f"{r.get('app')}: {r.get('title')!r} "
+                           f"({r.get('status')})"
+                           for r in rows if isinstance(r, dict)) or "none"),
+              flush=True)
+    except Exception:
+        pass
+
+
+def _music_uia_confirmed(sess: dict, label: str, service_key: str) -> str:
+    """Note the confirmed session as JARVIS's player and say what plays.
+    Never raises."""
+    try:
+        from core import media_now_playing as _mnp
+        title = sess.get("title") or ""
+        _mnp.note_started_media(title)
+        _mnp.note_last_player(title, app=sess.get("app") or "",
+                              service=service_key)
+        t, a = _mnp.clean_now_playing(title, sess.get("artist") or "")
+        what = f"{t} by {a}" if a else t
+        return f"playing {what} on {label}, sir"
+    except Exception:
+        return f"playing on {label}, sir"
+
+
+def _apple_player_titles(hw) -> list:
+    """The track JARVIS's own Apple Music window shows playing ("<Song> —
+    <Artist>" in its tab title), as a one-item list; [] when it shows none.
+    What a press with no known song title may confirm against (review S1).
+    Never raises."""
+    try:
+        t = _parse_apple_music_track_title(_window_title_for_hwnd(hw) or "")
+        return [t] if t else []
+    except Exception:
+        return []
+
+
+def _music_say_names(names) -> str:
+    """'A', 'A or B', 'A, B or C' - quoted. Never raises."""
+    try:
+        q = [f"'{n}'" for n in names if n]
+        if len(q) <= 1:
+            return "".join(q)
+        return ", ".join(q[:-1]) + " or " + q[-1]
+    except Exception:
+        return ""
+
+
+def _apple_music_uia_play(cfg: dict, q: str, resolved) -> str | None:
+    """Apple Music by name (v3.0.38, brief B). The iTunes-resolved song's
+    page -> its "Play <title> by <artist>" button (the page's main "Play"
+    when that row is not there); a mood / genre / unresolved ask -> the
+    search page's best "Play <...>" result (core.media_uia pickers). ONE
+    Invoke, then the media session must show it playing (the song's title
+    when known). The playlists in the page's sidebar are kept on the way.
+
+    Returns the spoken line - "playing ..." or, once something was pressed,
+    a TERMINAL failure (never a second press stacked on an unconfirmed
+    one) - or None when UIA pressed NOTHING: the caller then runs the older
+    keyboard / vision strategies (whose open closes this window). Inside the
+    hands-off fence: no focus, mouse or keys. Never raises."""
+    from core import media_uia as _mu
+    from core import media_now_playing as _mnp
+    from core.failure_markers import TERMINAL_FAILURE_PREFIX as _TFP
+    label = cfg.get("name") or "Apple Music"
+    title = artist = ""
+    if resolved and resolved.get("url"):
+        url = str(resolved["url"])
+        title = str(resolved.get("name") or "")
+        artist = str(resolved.get("artist") or "")
+        what = f"{title} by {artist}" if artist else title
+    elif cfg.get("search_url"):
+        url = cfg["search_url"].format(q=urllib.parse.quote(q))
+        what = q
+    else:
+        return None
+    seen: dict = {}
+
+    def _pick(r):
+        b = r.names("Button")
+        if title:
+            return _mu.pick_apple_track(b, title, artist)
+        return _mu.pick_apple_search(b, q, r.names("Hyperlink"))
+
+    try:
+        with _hands_off.fence("music:apple_music", max_s=60):
+            before_sessions = _mnp.session_op("list") or []
+            hw = _music_quiet_open(cfg, "apple_music", url, seen)
+            if hw is None:
+                hw = _music_quiet_find_late(cfg, "apple_music", seen)
+            if hw is None:
+                # Nothing was pressed: the older strategies (their own open,
+                # snapshot and adopt) take over - review M7.
+                print(f"  [music] {label}: the window it opened was not found "
+                      f"- the older strategies take over", flush=True)
+                return None
+            rd = _mu.wait_for(hw, lambda r: _pick(r) is not None,
+                              beat=_music_beat)
+            buttons = rd.names("Button") if rd.ok else []
+            _music_uia_note_playlists(buttons)
+            target = _pick(rd) if (rd.ok and rd.doc) else None
+            main_play = False
+            if target is None and title and rd.ok:
+                target = _mu.pick_apple_collection_play(buttons)
+                main_play = target is not None
+            if target is None:
+                print(f"  [music] {label}: nothing to press by name "
+                      f"({rd.why or 'no matching play button'}) - the older "
+                      f"strategies take over", flush=True)
+                return None
+            pressed = _mu.invoke(hw, target, "Button")
+            if pressed is False:
+                return None
+            _mnp.note_started_media(title or q)
+            # What counts as THIS play (review S1 / M5) - never "any new
+            # browser session", which may be a tab of his own:
+            #   the song's row -> that song's title;
+            #   the page's main Play (no row matched) -> it plays the album
+            #     from its first track: any track the page lists, or what
+            #     JARVIS's own player window shows;
+            #   a search result -> its album / playlist name, or what the
+            #     player window shows.
+            if title and not main_play:
+                sess = _mnp.confirm_playing(title, before=before_sessions,
+                                            strict=True, sleep=_music_sleep)
+            else:
+                extra = ([title] + _mu.apple_track_titles(buttons)
+                         if main_play else [_mu.play_target(target)])
+                sess = _mnp.confirm_playing(
+                    "", before=before_sessions, any_of=extra,
+                    titles_fn=lambda: _apple_player_titles(hw),
+                    sleep=_music_sleep)
+            if sess is None:
+                _music_log_sessions(title or q)
+                return (_TFP + f"I pressed play on {what} in {label}, sir, "
+                        f"but it hasn't started playing - the page may need "
+                        f"a click from you.")
+            return _music_uia_confirmed(sess, label, "apple_music")
+    except Exception as e:
+        return (_TFP + f"I couldn't start {what} on {label}, sir "
+                f"({type(e).__name__}).")
+
+
+def _apple_music_uia_playlist(cfg: dict, name: str,
+                              shuffle: bool = False) -> str | None:
+    """One of HIS Apple Music playlists by name (v3.0.38, brief B).
+
+      1. open the direct link (APPLE_MUSIC_PLAYLIST_LINKS) or the library's
+         All Playlists page (APPLE_MUSIC_LIBRARY_URL - the v3.0.37 URL was
+         a dead page);
+      2. read the sidebar's playlist buttons (every Apple page lists them),
+         settled over a few reads, and keep them (data/apple_playlists.json);
+      3. match the spoken name (core.media_uia.match_playlist): a clear
+         winner is pressed - the sidebar button navigates to it; a near-tie
+         or a weak match is said honestly with the closest names, never a
+         guess;
+      4. on the playlist's own page (its "Play" / "Shuffle", a tab title
+         that leads with its name) press "Play" - "Shuffle" when he said
+         shuffle;
+      5. the media session must show a new browser session playing.
+
+    The spoken line, or None when UI Automation could not read or press
+    anything (the older keyboard / vision steps take over). Never
+    raises."""
+    from core import media_uia as _mu
+    from core import media_now_playing as _mnp
+    from core.failure_markers import TERMINAL_FAILURE_PREFIX as _TFP
+    label = cfg.get("name") or "Apple Music"
+    direct = _apple_music_playlist_link(name)
+    url = direct or APPLE_MUSIC_LIBRARY_URL
+    seen: dict = {}
+    try:
+        with _hands_off.fence("music:apple_music", max_s=75):
+            before_sessions = _mnp.session_op("list") or []
+            hw = _music_quiet_open(cfg, "apple_music", url, seen)
+            if hw is None:
+                hw = _music_quiet_find_late(cfg, "apple_music", seen)
+            if hw is None:
+                print(f"  [music] {label}: the window it opened was not found "
+                      f"- the older steps take over", flush=True)
+                return None
+            target = name
+            if not direct:
+                rd = _mu.wait_for(
+                    hw, lambda r: bool(_mu.apple_sidebar_playlists(
+                        r.names("Button"))), beat=_music_beat)
+                if not rd.ok:
+                    print(f"  [music] {label}: UI Automation could not read "
+                          f"the page ({rd.why}) - the older steps take over",
+                          flush=True)
+                    return None
+                names = _mu.apple_sidebar_playlists(rd.names("Button"))
+                for _ in range(3):        # the sidebar fills in as it loads
+                    if not names:
+                        break
+                    _music_sleep(0.6)
+                    again = _mu.read(hw, ("Button",))
+                    more = (_mu.apple_sidebar_playlists(again.names("Button"))
+                            if again.ok else [])
+                    if not more or more == names:
+                        break
+                    names = more
+                if not names:
+                    if not rd.doc:
+                        print(f"  [music] {label}: the page never showed - "
+                              f"the older steps take over", flush=True)
+                        return None
+                    return (_TFP + f"I opened your {label} library, sir, but "
+                            f"I couldn't read your playlists there - {label} "
+                            f"may need you to sign in in that window.")
+                _music_uia_save_playlists(names, authoritative=True)
+                m = _mu.match_playlist(name, names)
+                print(f"  [music] playlist {name!r}: {m.verdict} "
+                      f"{m.name or list(m.closest)!r} ({m.score:.2f}) among "
+                      f"{len(names)}", flush=True)
+                if (m.verdict in ("ambiguous", "weak")
+                        and _music_turn_says_playlist() is False):
+                    # Review M3: he never said "playlist" ("shuffle <artist>"
+                    # reached here via play_playlist): a name merely LIKE one
+                    # of his playlists is an artist / song. This line keeps
+                    # "couldn't find a playlist", which makes the playlist
+                    # skill play the name as music instead.
+                    return (_TFP + f"I couldn't find a playlist named "
+                            f"'{name}' in your {label} library, sir.")
+                if m.verdict == "ambiguous":
+                    return (_TFP + f"More than one of your playlists could be "
+                            f"'{name}', sir: {_music_say_names(m.closest)}. "
+                            f"Which one should I play?")
+                if m.verdict == "weak":
+                    return (_TFP + f"I don't see a playlist called '{name}' "
+                            f"in your library, sir. The closest "
+                            f"{'is' if len(m.closest) == 1 else 'are'} "
+                            f"{_music_say_names(m.closest)}.")
+                if m.verdict != "match" or not m.name:
+                    return (_TFP + f"I couldn't find a playlist named "
+                            f"'{name}' in your {label} library, sir.")
+                target = m.name
+                pressed = _mu.invoke(hw, target, "Button",
+                                     allow_exact=(target,))
+                if pressed is False:
+                    return None
+            want_btn = _mu.APPLE_SHUFFLE if shuffle else _mu.APPLE_PLAY
+
+            def _on_page(r):
+                return (want_btn in r.names("Button") and _title_names_playlist(
+                    _window_title_for_hwnd(hw), target))
+
+            rd2 = _mu.wait_for(hw, _on_page, beat=_music_beat)
+            if not (rd2.ok and rd2.doc and _on_page(rd2)):
+                return (_TFP + f"I opened your '{target}' playlist in "
+                        f"{label}, sir, but its page didn't finish loading, "
+                        f"so I didn't press play.")
+            _music_uia_note_playlists(rd2.names("Button"))
+            pressed = _mu.invoke(hw, want_btn, "Button")
+            if pressed is False:
+                return (_TFP + f"I opened your '{target}' playlist in "
+                        f"{label}, sir, but I couldn't press "
+                        f"{want_btn.lower()} on it.")
+            # Only one of THIS playlist's tracks (the rows its page lists) or
+            # what JARVIS's own player window shows counts - never just any
+            # new browser session, which may be his own tab (review S1).
+            tracks = _mu.apple_track_titles(rd2.names("Button"))
+            sess = _mnp.confirm_playing(
+                "", before=before_sessions, any_of=tracks,
+                titles_fn=lambda: _apple_player_titles(hw),
+                sleep=_music_sleep)
+            if sess is None:
+                _music_log_sessions(target)
+                return (_TFP + f"I pressed {want_btn.lower()} on your "
+                        f"'{target}' playlist, sir, but it hasn't started "
+                        f"playing - the page may need a click from you.")
+            _music_uia_confirmed(sess, label, "apple_music")
+            how = " on shuffle" if shuffle else ""
+            return f"playing your {target} playlist{how} on {label}, sir"
+    except Exception as e:
+        return (_TFP + f"I couldn't start your '{name}' playlist on {label}, "
+                f"sir ({type(e).__name__}).")
+
+
+def _ytm_uia_press(hw, q: str, yt_resolved=None) -> tuple:
+    """Press the YouTube Music search page's matching "Play <title> -
+    <artist>" by UI Automation (v3.0.38, brief C - the autoplay fix: an
+    Invoke is a user activation, so the page's held-back autoplay starts).
+    (True | None, title) when pressed (None = sent, unconfirmed; title ''
+    when only the top result's plain "Play" was there) or (False, '') when
+    nothing could be pressed. Never raises."""
+    try:
+        from core import media_uia as _mu
+        rt = str((yt_resolved or {}).get("title") or "")
+
+        # Wait for the song rows (the plain top-result "Play" shows first),
+        # then pick among ALL the buttons: a matching row, else the top
+        # result's "Play", else nothing (the resolve fallback runs) - never
+        # an unrelated row (2026-12-13 review M4).
+        rd = _mu.wait_for(
+            hw, lambda r: bool(_mu.ytm_track_rows(r.names("Button"))),
+            beat=_music_beat)
+        if not (rd.ok and rd.doc):
+            return (False, "")
+        target = _mu.pick_ytm_track(rd.names("Button"), q, rt)
+        if not target:
+            return (False, "")
+        pressed = _mu.invoke(hw, target, "Button")
+        if pressed is False:
+            return (False, "")
+        m = re.match(r"^Play\s+(.+?)\s+-\s+[^-]+$", target.strip())
+        return (pressed, m.group(1).strip() if m else "")
+    except Exception:
+        return (False, "")
+
+
+def _youtube_uia_open_result(cfg: dict, q: str) -> bool:
+    """On JARVIS's YouTube results page, open the best video result by UI
+    Automation (core.media_uia.pick_youtube_result - no vision click on a
+    thumbnail). Sets cfg["expect_title"] so the media session confirms THIS
+    video. True when its link was pressed. Never raises."""
+    try:
+        from core import media_uia as _mu
+        hw = _JARVIS_MEDIA_WINDOW_HWND.get(cfg.get("service_key"))
+        if hw is None:
+            return False
+
+        def _pick(r):
+            return _mu.pick_youtube_result(r.names("Hyperlink"), q)
+
+        rd = _mu.wait_for(hw, lambda r: _pick(r) is not None,
+                          beat=_music_beat)
+        link = _pick(rd) if (rd.ok and rd.doc) else None
+        if not link:
+            return False
+        if _mu.invoke(hw, link, "Hyperlink", allow_exact=(link,)) is False:
+            return False
+        cfg["expect_title"] = _mu.youtube_result_title(link)
+        print(f"  [auto-play] opened the YouTube result "
+              f"{cfg['expect_title'][:70]!r} by name", flush=True)
+        return True
+    except Exception:
+        return False
+
+
+def _youtube_uia_press_play(cfg: dict) -> tuple[bool, str]:
+    """The "uia_play" play strategy (v3.0.38, brief C): when the video in
+    JARVIS's window is not playing, press its "Play (k)" by UI Automation -
+    never the global media key. Exact names only: a playing video shows
+    "Pause (k)", so this can never pause it. (attempted, description).
+    Never raises."""
+    try:
+        from core import media_uia as _mu
+        hw = _JARVIS_MEDIA_WINDOW_HWND.get(cfg.get("service_key"))
+        if hw is None or not _music_uia_ready():
+            return False, "UI Automation can't reach the player"
+        if cfg.get("expect_title"):
+            ok, why = _streaming_smtc_corroborates(cfg)
+            if ok:
+                return True, f"already playing ({why})"
+        rd = _mu.read(hw, ("Button",))
+        names = rd.names("Button") if rd.ok else []
+        if _mu.YT_PAUSE in names:
+            return True, "the player shows Pause - it is playing"
+        if _mu.YT_PLAY not in names:
+            return False, f"no '{_mu.YT_PLAY}' button ({rd.why or 'not found'})"
+        if _mu.invoke(hw, _mu.YT_PLAY, "Button") is False:
+            return False, f"couldn't press '{_mu.YT_PLAY}'"
+        return True, f"pressed '{_mu.YT_PLAY}' by name"
+    except Exception as e:
+        return False, f"UI Automation failed ({type(e).__name__})"
+
 
 def _minimize_no_activate(hwnd) -> bool:
     """Minimize ``hwnd`` without activating anything (SW_SHOWMINNOACTIVE).
@@ -36704,7 +37333,27 @@ def _music_note_visible_session(service_key: str, result: str) -> None:
         pass
 
 
-def _music_follow_transport(app, title, artist="") -> bool:
+def _music_recorded_player_label() -> str | None:
+    """The service name of a music player window JARVIS opened that is
+    still open ("Apple Music"), or None (v3.0.38: "pause the music" after a
+    play that never started says so, not "nothing playing"). Never
+    raises."""
+    try:
+        recorded = {k: _JARVIS_MEDIA_WINDOW_HWND.get(k)
+                    for k in _MUSIC_SERVICE_KEYS
+                    if _JARVIS_MEDIA_WINDOW_HWND.get(k) is not None}
+        if not recorded:
+            return None
+        live = _live_window_titles(recorded.values())
+        for k, h in recorded.items():
+            if h in live:
+                return (_STREAMING_SERVICES.get(k) or {}).get("name") or k
+    except Exception:
+        pass
+    return None
+
+
+def _music_follow_transport(app, title, artist="", before_title=None) -> bool:
     """Keep JARVIS's noted player current after a next / previous moved it
     to a new track (2026-12-12 LIVE retest: after "skip this song" the
     session said "Another Day" while the noted titles and the window title
@@ -36712,7 +37361,12 @@ def _music_follow_transport(app, title, artist="") -> bool:
     the page kept playing and the close met "Leave site?"). Narrow: only a
     BROWSER session, only while a music-player window JARVIS recorded is
     still open, and never when the noted player is another app's. True when
-    the new title was noted. Never raises."""
+    the new title was noted. Never raises.
+
+    ``before_title`` (v3.0.38, the v3.0.37 review): what the moved session
+    showed BEFORE the skip. When it is known it must be JARVIS's noted
+    player (or a title he started) - a skip of HIS other Chrome tab must not
+    re-point the note. None (not reported) keeps the older behaviour."""
     try:
         from core import media_now_playing as _mnp
         t = " ".join(str(title or "").split())
@@ -36728,6 +37382,14 @@ def _music_follow_transport(app, title, artist="") -> bool:
         lp = _mnp.last_player() or {}
         if lp.get("app") and lp.get("app") != app:
             return False
+        if before_title is not None:
+            mine = [lp.get("title") or ""] + list(_mnp.recent_started_titles(
+                globals().get("MUSIC_GRACE_PERIOD", 1800) or 1800))
+            if not (str(before_title).strip() and any(
+                    m and _mnp.titles_match(before_title, m) for m in mine)):
+                print(f"  [music] the skipped session ({before_title!r}) was "
+                      f"not JARVIS's player - note left alone", flush=True)
+                return False
         service = lp.get("service") or ""
         if service not in open_keys:
             service = open_keys[0]
@@ -36748,8 +37410,15 @@ def _music_visible_play(service_key: str, run):
     it was before the first click (always); after a CONFIRMED play the
     player is noted for the next pause, minimized without activation
     (MUSIC_MINIMIZE_AFTER_CONFIRM) and the window he had in front gets the
-    foreground back. An unconfirmed play stays in view for him to click.
-    A previous player left on a "Leave site?" prompt is said."""
+    foreground back. A previous player left on a "Leave site?" prompt is
+    said.
+
+    v3.0.38 (live 2026-12-13: a failed playlist play was left MAXIMIZED in
+    front, and "pause the music" then said nothing was playing): a play
+    that did NOT confirm is minimized and handed back the same way, and its
+    window stays noted as JARVIS's player (the next play closes it). The
+    foreground goes back only while JARVIS's player still holds it - a
+    window he switched to meanwhile keeps it (_music_put_desk_back)."""
     _fg = _foreground_now()
     fg_before = _fg[0] if isinstance(_fg, (tuple, list)) and _fg else None
     _cursor_keep_begin()
@@ -36758,20 +37427,18 @@ def _music_visible_play(service_key: str, run):
     finally:
         _cursor_keep_end()
     try:
-        if isinstance(out, str) and out.startswith("playing "):
+        played = isinstance(out, str) and out.startswith("playing ")
+        if played:
+            _music_note_visible_session(service_key, out)
+        hw = _JARVIS_MEDIA_WINDOW_HWND.get(service_key)
+        if hw is not None and globals().get(
+                "MUSIC_MINIMIZE_AFTER_CONFIRM", True):
             label = (_STREAMING_SERVICES.get(service_key) or {}).get(
                 "name") or service_key
-            _music_note_visible_session(service_key, out)
-            hw = _JARVIS_MEDIA_WINDOW_HWND.get(service_key)
-            if hw is not None and globals().get(
-                    "MUSIC_MINIMIZE_AFTER_CONFIRM", True):
-                if _minimize_no_activate(hw):
-                    print(f"  [music] minimized the {label} window without "
-                          f"activating it", flush=True)
-                if fg_before and fg_before != hw:
-                    if _restore_foreground(fg_before):
-                        print("  [music] handed the foreground back",
-                              flush=True)
+            if (_music_put_desk_back(hw, fg_before, label) and not played
+                    and isinstance(out, str) and out.strip()
+                    and "minimized" not in out):
+                out = out.rstrip() + " It's minimized on the taskbar."
         note = _music_stuck_note()
         if note and isinstance(out, str):
             out = out + note
@@ -36780,7 +37447,31 @@ def _music_visible_play(service_key: str, run):
     return out
 
 
-def _music_quiet_play(cfg: dict, service_key: str, q: str, yt_resolved) -> str:
+def _music_put_desk_back(hw, fg_before, label: str = "") -> bool:
+    """Minimize JARVIS's player ``hw`` without activating anything, then -
+    only while the foreground still belongs to one of JARVIS's own player
+    windows (v3.0.37 review: he may have switched windows during the play)
+    - hand it back to ``fg_before``, the window he had in front. True when
+    the player was minimized. Never raises."""
+    try:
+        _now = _foreground_now()
+        fg_at = _now[0] if isinstance(_now, (tuple, list)) and _now else None
+        if not _minimize_no_activate(hw):
+            return False
+        print(f"  [music] minimized the {label or 'player'} window without "
+              f"activating it", flush=True)
+        mine = {h for h in _JARVIS_MEDIA_WINDOW_HWND.values() if h is not None}
+        mine.add(hw)
+        if fg_before and fg_before not in mine and fg_at in mine:
+            if _restore_foreground(fg_before):
+                print("  [music] handed the foreground back", flush=True)
+        return True
+    except Exception:
+        return False
+
+
+def _music_quiet_play(cfg: dict, service_key: str, q: str, yt_resolved,
+                      uia: bool = False) -> str:
     """Play a resolved song / mix on a music service (cfg["music"]) the
     quiet way - see the section comment. Never raises.
 
@@ -36789,16 +37480,25 @@ def _music_quiet_play(cfg: dict, service_key: str, q: str, yt_resolved) -> str:
     (confirmed or not), the window he had in front before the open gets the
     foreground back through _restore_foreground - the Apple path's helper,
     run AFTER the hands-off fence closes (the fence refuses it) - unless
-    that window is gone, is JARVIS's own player, or is still in front."""
+    that window is gone, is JARVIS's own player, or is still in front.
+
+    v3.0.37 review / v3.0.38: and only while the foreground still belonged
+    to JARVIS's player when it was minimized (seen["fg_at_minimize"]) - a
+    window he switched to during the confirm keeps the foreground.
+    ``uia`` (v3.0.38, core.media_uia): the song is pressed by name on the
+    service's search page - the YouTube Music autoplay fix."""
     _fg = _foreground_now()
     fg_before = _fg[0] if isinstance(_fg, (tuple, list)) and _fg else None
     seen: dict = {}
-    out = _music_quiet_play_steps(cfg, service_key, q, yt_resolved, seen)
+    out = _music_quiet_play_steps(cfg, service_key, q, yt_resolved, seen,
+                                  uia=uia)
     try:
         hw = seen.get("hwnd")
-        if (seen.get("minimized") and fg_before and fg_before != hw
-                and fg_before not in {h for h in _JARVIS_MEDIA_WINDOW_HWND.values()
-                                      if h is not None}):
+        mine = {h for h in _JARVIS_MEDIA_WINDOW_HWND.values() if h is not None}
+        if hw is not None:
+            mine.add(hw)
+        if (seen.get("minimized") and fg_before and fg_before not in mine
+                and seen.get("fg_at_minimize") in mine):
             _now = _foreground_now()
             fg_now = _now[0] if isinstance(_now, (tuple, list)) and _now else None
             if fg_now != fg_before and _restore_foreground(fg_before):
@@ -36808,17 +37508,94 @@ def _music_quiet_play(cfg: dict, service_key: str, q: str, yt_resolved) -> str:
     return out
 
 
+def _music_quiet_minimize(hw, seen: dict) -> bool:
+    """Minimize the quiet player ``hw`` without activation, noting in
+    ``seen`` that it was minimized and who held the foreground just before
+    (_music_quiet_play's hand-back guard). Never raises."""
+    try:
+        _now = _foreground_now()
+        seen["fg_at_minimize"] = (_now[0] if isinstance(_now, (tuple, list))
+                                  and _now else None)
+        if _minimize_no_activate(hw):
+            seen["minimized"] = True
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _music_quiet_open(cfg: dict, service_key: str, url: str, seen: dict):
+    """Open ``url`` in a dedicated, unfocused window and record it as
+    JARVIS's ``service_key`` player. Its handle, or None when no new window
+    showed up. Never raises."""
+    try:
+        before = _window_handles_snapshot()
+        seen["open_before"] = before        # for _music_quiet_find_late
+        via = _open_url_in_browser(url, media=True)
+        print(f"  [music] opened {cfg.get('name') or service_key} at "
+              f"{url[:90]!r} (via {via}), unfocused", flush=True)
+        terms = cfg.get("tab_match")
+        win = None
+        for _ in range(8):
+            _music_sleep(0.5)
+            win = (_find_browser_window_matching(terms, exclude=before)
+                   if terms else None)
+            if win is not None:
+                break
+        hw = getattr(win, "_hWnd", None) if win is not None else None
+        if hw is not None:
+            seen["hwnd"] = hw
+            _JARVIS_MEDIA_WINDOW_HWND[service_key] = hw
+            _opened_ledger.note_opened(
+                "play_streaming", url, hwnd=hw, kind="window",
+                title=getattr(win, "title", "") or "")
+        return hw
+    except Exception:
+        return None
+
+
+def _music_quiet_find_late(cfg: dict, service_key: str, seen: dict):
+    """One more look for the window _music_quiet_open opened but did not
+    find in its 4 s (a cold Chrome profile can be slower - review M7): a new
+    window of the service that was not there before that open. Recorded as
+    JARVIS's player when found, so it is used or closed - never orphaned.
+    Its handle, or None. Never raises."""
+    try:
+        before = seen.get("open_before")
+        terms = cfg.get("tab_match")
+        if before is None or not terms:
+            return None
+        _music_sleep(1.0)
+        win = _find_browser_window_matching(terms, exclude=before)
+        hw = getattr(win, "_hWnd", None) if win is not None else None
+        if hw is not None:
+            seen["hwnd"] = hw
+            _JARVIS_MEDIA_WINDOW_HWND[service_key] = hw
+            print(f"  [music] found the {cfg.get('name') or service_key} "
+                  f"window late", flush=True)
+        return hw
+    except Exception:
+        return None
+
+
 def _music_quiet_play_steps(cfg: dict, service_key: str, q: str, yt_resolved,
-                            seen: dict) -> str:
+                            seen: dict, uia: bool = False) -> str:
     """The fenced body of _music_quiet_play. ``seen`` gets "hwnd" (the new
-    player window) and "minimized" (it was minimized). Never raises."""
+    player window), "minimized" (it was minimized) and "fg_at_minimize".
+
+    ``uia`` (v3.0.38, brief C): open the service's SEARCH page and press the
+    matching "Play <title> - <artist>" by UI Automation - an Invoke counts as
+    a user activation, so YouTube Music's held-back autoplay starts. When
+    that cannot press anything, the resolved watch page is the fallback
+    (resolved here, after the search window is closed). Never raises."""
     from core.failure_markers import TERMINAL_FAILURE_PREFIX as _TFP
     from core import media_now_playing as _mnp
     label = cfg.get("name") or service_key
-    if not yt_resolved or not yt_resolved.get("url"):
+    search_url = ((cfg.get("search_url") or "").format(
+        q=urllib.parse.quote(q)) if uia and cfg.get("search_url") else "")
+    if not search_url and (not yt_resolved or not yt_resolved.get("url")):
         return _TFP + f"I couldn't find {q} on {label}, sir."
-    url = yt_resolved["url"]
-    want = (yt_resolved.get("title") or q).strip()
+    want = ((yt_resolved or {}).get("title") or q).strip()
     try:
         with _hands_off.fence("music:" + service_key, max_s=60):
             closed = _stop_jarvis_music_players()
@@ -36826,29 +37603,51 @@ def _music_quiet_play_steps(cfg: dict, service_key: str, q: str, yt_resolved,
                 print(f"  [music] closed {closed} of JARVIS's previous "
                       f"player window(s)", flush=True)
             before_sessions = _mnp.session_op("list") or []
-            before = _window_handles_snapshot()
-            via = _open_url_in_browser(url, media=True)
-            print(f"  [music] opened {label} for {want!r} (via {via}), "
-                  f"unfocused", flush=True)
-            _mnp.note_started_media(want)
             hw = None
-            terms = cfg.get("tab_match")
-            win = None
-            for _ in range(8):
-                time.sleep(0.5)
-                win = (_find_browser_window_matching(terms, exclude=before)
-                       if terms else None)
-                if win is not None:
-                    break
-            if win is not None:
-                hw = getattr(win, "_hWnd", None)
-                if hw is not None:
-                    seen["hwnd"] = hw
-                    _JARVIS_MEDIA_WINDOW_HWND[service_key] = hw
-                    _opened_ledger.note_opened(
-                        "play_streaming", url, hwnd=hw, kind="window",
-                        title=getattr(win, "title", "") or "")
-            sess = _mnp.confirm_playing(want, before=before_sessions)
+            strict = False
+            if search_url:
+                hw = _music_quiet_open(cfg, service_key, search_url, seen)
+                if hw is None:
+                    # Never open the watch page on top of a search window
+                    # that is there but was not found (review M7).
+                    hw = _music_quiet_find_late(cfg, service_key, seen)
+                pressed = (_ytm_uia_press(hw, q, yt_resolved)
+                           if hw is not None else (False, ""))
+                if pressed[0] is not False:
+                    want = pressed[1] or q
+                    strict = bool(pressed[1])
+                    _mnp.note_started_media(want)
+                else:
+                    print(f"  [music] {label}: nothing to press by name on "
+                          f"the search page - opening the song's own page",
+                          flush=True)
+                    if hw is not None:
+                        # Nothing was pressed there, so nothing plays: a
+                        # plain close of THAT window (its recorded handle).
+                        try:
+                            _close_browser_windows_matching(
+                                cfg.get("tab_match") or (), only_hwnd=hw,
+                                title_must_match=True)
+                        except Exception:
+                            pass
+                        _JARVIS_MEDIA_WINDOW_HWND.pop(service_key, None)
+                        seen.pop("hwnd", None)
+                    if not yt_resolved:
+                        yt_resolved = _youtube_resolve_video(q)
+                        if yt_resolved:
+                            yt_resolved = _streaming_music_resolved(
+                                cfg, service_key, yt_resolved)
+                    if not yt_resolved or not yt_resolved.get("url"):
+                        return _TFP + f"I couldn't find {q} on {label}, sir."
+                    want = (yt_resolved.get("title") or q).strip()
+                    search_url = ""
+                    hw = None
+            if not search_url:
+                hw = _music_quiet_open(cfg, service_key, yt_resolved["url"],
+                                       seen)
+                _mnp.note_started_media(want)
+            sess = _mnp.confirm_playing(want, before=before_sessions,
+                                        strict=strict, sleep=_music_sleep)
             if sess is None:
                 # 2026-12-12 LIVE music test: a player that never started was
                 # left in front, maximized. The sessions seen are logged (was
@@ -36867,8 +37666,7 @@ def _music_quiet_play_steps(cfg: dict, service_key: str, q: str, yt_resolved,
                 _where = ""
                 if hw is not None and globals().get(
                         "MUSIC_MINIMIZE_AFTER_CONFIRM", True):
-                    if _minimize_no_activate(hw):
-                        seen["minimized"] = True
+                    if _music_quiet_minimize(hw, seen):
                         _where = " It's minimized on the taskbar."
                 return (_TFP + f"I opened {want} on {label}, sir, but it "
                         f"hasn't started playing - the page may need a click "
@@ -36879,8 +37677,7 @@ def _music_quiet_play_steps(cfg: dict, service_key: str, q: str, yt_resolved,
                                   service=service_key)
             if hw is not None and globals().get(
                     "MUSIC_MINIMIZE_AFTER_CONFIRM", True):
-                if _minimize_no_activate(hw):
-                    seen["minimized"] = True
+                if _music_quiet_minimize(hw, seen):
                     print(f"  [music] minimized the {label} window without "
                           f"activating it", flush=True)
             t, a = _mnp.clean_now_playing(title, sess.get("artist") or "")
@@ -36988,6 +37785,12 @@ def _streaming_auto_play_steps(service_key: str, query: str) -> str:
     # asked to watch - it must not be minimized or swap his other players
     # out (verifier, 2026-12-11).
     quiet_music_service = bool(cfg.get("music"))
+    if (quiet_music_service and cfg.get("resolve_youtube")
+            and cfg.get("search_url") and _music_uia_ready()):
+        # v3.0.38 (brief C): the search page's "Play <title> - <artist>"
+        # pressed by name - the autoplay fix. The song is resolved only if
+        # that cannot press anything (_music_quiet_play_steps).
+        return _music_quiet_play(cfg, service_key, q, None, uia=True)
     resolved = _apple_music_resolve_track(q) if cfg.get("resolve_itunes") else None
     yt_resolved = None
     if not resolved and cfg.get("resolve_youtube"):
@@ -37018,6 +37821,13 @@ def _streaming_auto_play_steps(service_key: str, query: str) -> str:
                       f"player window(s) before {service_label}", flush=True)
         except Exception:
             pass
+    if service_key == "apple_music" and _music_uia_ready():
+        # v3.0.38 (brief B): UI Automation FIRST - the song's own play button
+        # (or the search page's best result) pressed by name. None = it could
+        # press nothing: the keyboard / vision steps below take over.
+        _uia_out = _apple_music_uia_play(cfg, q, resolved)
+        if _uia_out is not None:
+            return _uia_out
     if resolved:
         url = resolved["url"]
         q = (f"{resolved['name']} by {resolved['artist']}"
@@ -37048,6 +37858,8 @@ def _streaming_auto_play_steps(service_key: str, query: str) -> str:
             # button + highlighted row and then SKIP the real play, leaving
             # nothing playing (seen live 2026-06-04).
             "verify_first": False,
+            # v3.0.38 (brief D): the media session must show THIS song.
+            "expect_title": resolved.get("name") or "",
         }
         print(f"  [auto-play] resolved track via iTunes API -> {q}", flush=True)
     elif yt_resolved:
@@ -37083,6 +37895,9 @@ def _streaming_auto_play_steps(service_key: str, query: str) -> str:
     # (2026-10-01) - see _find_browser_window_matching's `exclude`.
     _before = _window_handles_snapshot()
     _fg_before = _foreground_now()
+    # ...and every media session (review S4): with no known title, only a
+    # session that is new since now can corroborate a vision YES.
+    cfg["before_sessions"] = _streaming_sessions_snapshot()
     # A music service always gets its own dedicated window (media=True,
     # 2026-12-12 LIVE music test): the first Apple play of a session went
     # down the tab path, so there was no player window to minimize or to
@@ -37109,6 +37924,7 @@ def _streaming_auto_play_steps(service_key: str, query: str) -> str:
         except Exception:
             pass
     time.sleep(cfg["load_wait"])
+    _music_beat()
 
     # Record, focus and maximize the NEW player window, and pin vision-capture
     # to the single monitor it occupies (ANY service, via its tab_match
@@ -37143,7 +37959,20 @@ def _streaming_auto_play_steps(service_key: str, query: str) -> str:
     ui_only = select_method == "none" or (
         bool(cfg.get("title_confirm")) and select_method == "keyboard"
     )
-    if ui_only:
+    # v3.0.38 (brief C): a YouTube results page is picked by NAME (UI
+    # Automation), no vision click; a video then gets its own "Play (k)"
+    # pressed by name when it has not started (the "uia_play" strategy, in
+    # place of the first blind re-check).
+    uia_select = (select_method == "vision" and service_key == "youtube"
+                  and _music_uia_ready())
+    if service_key == "youtube" and _music_uia_ready():
+        _strats = list(cfg.get("play_strategies") or [])
+        if "recheck" in _strats and "uia_play" not in _strats:
+            _strats[_strats.index("recheck")] = "uia_play"
+            cfg["play_strategies"] = _strats
+    if uia_select:
+        pass
+    elif ui_only:
         if not UI_AUTOMATION_ENABLED:
             # Must carry a canonical FAILURE_MARKER ("couldn't"). These
             # capability-gate returns are failure-shaped but used to match NO
@@ -37177,6 +38006,15 @@ def _streaming_auto_play_steps(service_key: str, query: str) -> str:
             f"  [auto-play] on {service_label} track page — no result pick "
             f"needed, going straight to play",
             flush=True,
+        )
+    elif uia_select and _youtube_uia_open_result(cfg, q):
+        pass        # the result's link was pressed by name - no coords
+    elif uia_select and not (SCREEN_VISION_ENABLED and UI_AUTOMATION_ENABLED
+                             and _vision_click_backend_available()):
+        return (
+            f"opened {service_label} search for '{q}', but I couldn't pick "
+            f"a result by name, and the vision click fallback is off - you "
+            f"may need to click it yourself"
         )
     elif select_method == "keyboard":
         try:
@@ -37500,7 +38338,9 @@ def _apple_music_play_playlist_steps(name: str) -> str:
     # (b) _streaming_go_fullscreen focused the STALE recorded hwnd and pressed
     # 'f' into the wrong window. Mirror the search flow: close only the window
     # JARVIS opened last time, then record the freshly-opened one.
-    library_url = "https://music.apple.com/library/playlists"
+    # v3.0.38 (live 2026-12-13): "/library/playlists" is a dead page - the
+    # library's playlists live at /library/all-playlists/.
+    library_url = APPLE_MUSIC_LIBRARY_URL
     direct_url = _apple_music_playlist_link(name)
     service_key = cfg["service_key"]
     # Never two players (review 2026-12-12): JARVIS's previous music
@@ -37514,10 +38354,24 @@ def _apple_music_play_playlist_steps(name: str) -> str:
                   f"window(s) before {service_label}", flush=True)
     except Exception:
         pass
+    _music_beat()
+    if _music_uia_ready():
+        # v3.0.38 (brief B): UI Automation FIRST - the sidebar's playlist
+        # button and the playlist's own Play / Shuffle, pressed by name. None
+        # = it could not read or press anything: the keyboard / vision steps
+        # below take over (their open closes that window).
+        _uia_out = _apple_music_uia_playlist(
+            cfg, name, shuffle=_music_turn_says_shuffle())
+        if _uia_out is not None:
+            return _uia_out
+        _music_beat()
     _prior_hwnd = _JARVIS_MEDIA_WINDOW_HWND.get(service_key)
     # Only a window that did not exist before the open can be the one JARVIS
     # opened (2026-10-01, see _find_browser_window_matching).
     _before = _window_handles_snapshot()
+    # The media sessions before the open (review S4): only a NEW one can
+    # back up a vision YES for this playlist, never a tab of his.
+    cfg["before_sessions"] = _streaming_sessions_snapshot()
     _open_url_in_browser(
         direct_url or library_url,
         close_matching=cfg.get("tab_match") if _prior_hwnd is not None else None,
@@ -37532,6 +38386,7 @@ def _apple_music_play_playlist_steps(name: str) -> str:
         flush=True,
     )
     time.sleep(cfg["load_wait"])
+    _music_beat()
 
     # Record the handle of the window we just opened so the title-confirm is
     # scoped to it and the fullscreen key lands on it — not a stale sibling —
@@ -37540,6 +38395,7 @@ def _apple_music_play_playlist_steps(name: str) -> str:
     # photographed the whole 4-monitor desktop (2026-10-01).
     _adopt_media_window(cfg, service_key, _before)
     _vm = cfg.get("vision_monitor")
+    _music_beat()
 
     # Step 2a: already on the playlist's own page (direct link) — straight to
     # the play step; no tile to find.
@@ -37557,6 +38413,7 @@ def _apple_music_play_playlist_steps(name: str) -> str:
         opened = _apple_music_keyboard_open_playlist(cfg, name)
     except UIFailsafeError as e:
         return f"couldn't open playlist '{name}' on Apple Music — {e}"
+    _music_beat()
     if opened:
         return _streaming_play_and_verify(cfg, service_label, name)
 
@@ -37591,23 +38448,27 @@ def _apple_music_play_playlist_steps(name: str) -> str:
             "the 'Library' link in the Apple Music left sidebar",
             monitor=_vm,
         )
+        _music_beat()       # v3.0.38 review M6: one per vision call
         if lib_coords is not None:
             try:
                 ui_click(lib_coords[0], lib_coords[1])
             except UIFailsafeError as e:
                 return f"couldn't navigate to Apple Music Library — {e}"
             time.sleep(cfg["post_click"])
+            _music_beat()
             pl_coords = find_click_target(
                 "the 'Playlists' sub-link in the Apple Music left sidebar "
                 "(under the Library section)",
                 monitor=_vm,
             )
+            _music_beat()
             if pl_coords is not None:
                 try:
                     ui_click(pl_coords[0], pl_coords[1])
                 except UIFailsafeError as e:
                     return f"couldn't open Apple Music Playlists — {e}"
                 time.sleep(cfg["post_click"])
+                _music_beat()
         playlist_coords = _streaming_find_with_retry(
             playlist_hint, attempts=2, wait_between=2.0, monitor=_vm
         )
@@ -37629,6 +38490,7 @@ def _apple_music_play_playlist_steps(name: str) -> str:
         flush=True,
     )
     time.sleep(cfg["post_click"])
+    _music_beat()
 
     # Step 4-5: click Play/Shuffle and verify playback via vision. Reuses
     # the strict verify-and-retry path the album/artist search flow uses,
@@ -61815,8 +62677,15 @@ def mark_intentional_exit() -> None:
     """Record that the stop about to happen is the OWNER'S choice.
 
     Only an intentional stop may leave the watchdog handshake flag. See
-    _write_clean_shutdown_flag for why this exists."""
+    _write_clean_shutdown_flag for why this exists. It also ends the peer
+    hand-off's boot-ask retries (v3.0.38 review T3): a stopping instance
+    must never ask the peer to stand down."""
     _intentional_exit[0] = True
+    try:
+        from core import peer_handoff as _ph_stop
+        _ph_stop.stop()
+    except Exception:
+        pass
 
 
 def _write_clean_shutdown_flag(force: bool = False) -> None:

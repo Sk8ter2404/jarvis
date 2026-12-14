@@ -407,8 +407,12 @@ class KeeperTests(unittest.TestCase):
         for _ in range(8):
             k.tick()
             self.assertTrue(self.c.store.flush(5.0))
-        self.assertEqual(self.srv.tts_texts().count(runaway), 1)
-        self.assertEqual(sorted(self.srv.tts_texts()), sorted(SEEDS))
+        # One seeding of it: the first take and the runaway guard's one
+        # fresh take (core.clone_voice_client._fix_runaway), then never again.
+        self.assertEqual(self.srv.tts_texts().count(runaway), 2)
+        self.assertEqual(sorted(self.srv.tts_texts()),
+                         sorted(list(SEEDS) + [runaway]))
+        self.assertFalse(self.c.is_cached(runaway))
 
     def test_each_line_is_seeded_once_per_voice_ever(self):
         k = self.setup()

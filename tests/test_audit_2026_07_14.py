@@ -1689,6 +1689,7 @@ class TeamsNoDeclineAfterOutOfBandAnswerTests(unittest.TestCase):
 
 
 @requires_monolith
+@mock.patch("core.media_now_playing._available", False)   # no real SMTC
 class ApplePlaylistMediaWindowContractTests(unittest.TestCase):
     """Finding #25. _apple_music_play_playlist opened Library>Playlists with a
     bare _open_url_in_browser — no close_hwnd, and it never recorded the new
@@ -1720,6 +1721,8 @@ class ApplePlaylistMediaWindowContractTests(unittest.TestCase):
              mock.patch.object(bc, "_find_browser_window_matching", return_value=fake_win), \
              mock.patch.object(bc, "_ensure_window_visible_maximized", return_value=True), \
              mock.patch.object(bc, "SCREEN_VISION_ENABLED", False), \
+             mock.patch.object(bc, "_minimize_no_activate", return_value=True), \
+             mock.patch.object(bc, "_restore_foreground", return_value=False), \
              mock.patch("time.sleep"):
             # SCREEN_VISION_ENABLED False makes it return right after the open +
             # record block — which is all this test needs to observe.
@@ -2179,6 +2182,8 @@ class StreamingVerifyPinsMonitorTests(unittest.TestCase):
              mock.patch.object(bc, "_vision_click_backend_available", return_value=True), \
              mock.patch.object(bc, "_streaming_title_confirms_playback",
                                return_value=(False, "no title")), \
+             mock.patch.object(bc, "_streaming_smtc_corroborates",
+                               return_value=(True, "media session playing")), \
              mock.patch.object(bc, "_streaming_verify_playback",
                                side_effect=_fake_verify):
             bc._streaming_confirm_playback(cfg, "is it playing?")

@@ -535,6 +535,7 @@ class StopJarvisMusicPlayersTests(MonolithGlobalsTestCase):
 
 
 @requires_monolith
+@mock.patch.object(mnp, "_available", False)   # no real SMTC (review S4)
 class AppleWebFlowStopsQuietPlayerTests(MonolithGlobalsTestCase):
     """MUSIC_DEFAULT_SERVICE 'apple_music': the Apple web flow pauses and
     closes JARVIS's quiet YouTube Music player first - never two players."""
@@ -618,6 +619,8 @@ class AppleWebFlowStopsQuietPlayerTests(MonolithGlobalsTestCase):
              mock.patch.object(bc, "_foreground_now", return_value=None), \
              mock.patch.object(bc, "_window_handles_snapshot",
                                return_value=set()), \
+             mock.patch.object(bc, "_streaming_sessions_snapshot",
+                               return_value=[]), \
              mock.patch.object(bc.time, "sleep"):
             try:
                 bc._streaming_auto_play("youtube", "a talk")
@@ -680,6 +683,8 @@ class ReusedMusicWindowSurvivesOpenTests(MonolithGlobalsTestCase):
                   mock.patch.object(bc, "_foreground_now", return_value=None),
                   mock.patch.object(bc, "_window_handles_snapshot",
                                     return_value=set()),
+                  mock.patch.object(bc, "_streaming_sessions_snapshot",
+                                    return_value=[]),
                   mock.patch.object(bc, "_JARVIS_MEDIA_WINDOW_HWND",
                                     {"apple_music": 33}),
                   mock.patch.object(bc.time, "sleep")]
@@ -778,7 +783,11 @@ class VisibleMusicPlayTests(MonolithGlobalsTestCase):
         self.pag = _FakePag()
         self.p(bc, "_get_pyautogui", return_value=self.pag)
         self.p(bc, "_publish_reticle")
-        self.p(bc, "_foreground_now", return_value=(999, "His Editor"))
+        # His editor is in front; the web player then takes the foreground
+        # (the older flow activates it) - the last answer repeats.
+        self.fg = [(999, "His Editor"), (4242, "Apple Music")]
+        self.p(bc, "_foreground_now", side_effect=lambda: (
+            self.fg.pop(0) if len(self.fg) > 1 else self.fg[0]))
         self.minimize = self.p(bc, "_minimize_no_activate", return_value=True)
         self.restore = self.p(bc, "_restore_foreground", return_value=True)
         self.note = self.p(bc, "_music_note_visible_session")
@@ -807,15 +816,30 @@ class VisibleMusicPlayTests(MonolithGlobalsTestCase):
             "apple_music", "playing 'Lofi Mix by A Band' on Apple Music")
         self.focus.assert_not_called()      # never the minimize/restore flash
 
-    def test_an_unconfirmed_play_stays_in_view_but_the_cursor_returns(self):
+    def test_an_unconfirmed_play_is_minimized_and_the_desk_put_back(self):
+        # v3.0.38 (live 2026-12-13: a failed playlist play was left
+        # maximized in front): a failure is minimized and handed back too,
+        # and the window stays JARVIS's noted player for the next play.
         self._steps(TFP + "I opened X on Apple Music, sir, but couldn't "
                     "confirm it started playing - it may need a click from you.")
         out = self.bc._streaming_auto_play("apple_music", "x")
         self.assertTrue(out.startswith(TFP))
-        self.minimize.assert_not_called()
-        self.restore.assert_not_called()
+        self.assertTrue(out.endswith("It's minimized on the taskbar."))
+        self.minimize.assert_called_once_with(4242)
+        self.restore.assert_called_once_with(999)
         self.note.assert_not_called()
+        self.assertEqual(self.bc._JARVIS_MEDIA_WINDOW_HWND.get("apple_music"),
+                         4242)
         self.assertEqual(self.pag.moves, [(10, 20)])
+
+    def test_a_window_he_switched_to_keeps_the_foreground(self):
+        # The v3.0.37 review: he clicked into another window while the play
+        # ran - minimizing the player must not steal it back for the editor.
+        self.fg[:] = [(999, "His Editor"), (555, "His Browser")]
+        self._steps("playing 'x' on Apple Music")
+        self.bc._streaming_auto_play("apple_music", "x")
+        self.minimize.assert_called_once_with(4242)
+        self.restore.assert_not_called()
 
     def test_no_click_means_the_cursor_is_never_touched(self):
         self._steps("playing 'x' on Apple Music", click=False)
@@ -832,6 +856,8 @@ class VisibleMusicPlayTests(MonolithGlobalsTestCase):
 
     def test_the_playlist_flow_puts_the_desk_back_too(self):
         bc = self.bc
+
+        self.fg[:] = [(999, "His Editor"), (4343, "Apple Music")]
 
         def run(name):
             bc._JARVIS_MEDIA_WINDOW_HWND["apple_music"] = 4343
@@ -901,6 +927,8 @@ class AppleOwnWindowTests(MonolithGlobalsTestCase):
              mock.patch.object(bc, "_apple_music_playlist_link", return_value=None), \
              mock.patch.object(bc, "_foreground_now", return_value=None), \
              mock.patch.object(bc, "_window_handles_snapshot", return_value=set()), \
+             mock.patch.object(bc, "_streaming_sessions_snapshot",
+                               return_value=[]), \
              mock.patch.object(bc, "_JARVIS_MEDIA_WINDOW_HWND", {}), \
              mock.patch.object(bc.time, "sleep"):
             for call in (lambda: bc._streaming_auto_play("apple_music", "x"),
@@ -973,6 +1001,26 @@ class MediaKeyStrategyTests(MonolithGlobalsTestCase):
         self.assertFalse(attempted)
         press.assert_not_called()
 
+    def test_unreadable_sessions_never_press_the_key_for_any_service(self):
+        # v3.0.38 review S2: a YouTube video vision saw playing, the session
+        # list timed out, no music window recorded - the key could pause it.
+        (attempted, desc), press, _ = self._apply(
+            None, {"service_key": "youtube"})
+        self.assertFalse(attempted)
+        self.assertIn("unreadable", desc)
+        press.assert_not_called()
+
+    def test_no_toggle_once_vision_saw_it_playing(self):
+        for strategy in ("playpause", "space"):
+            with self.subTest(strategy=strategy):
+                with mock.patch.object(self.bc, "ui_press") as press, \
+                        mock.patch.object(self.bc, "_focus_music_window") as f:
+                    ok, desc = self.bc._streaming_apply_play_strategy(
+                        strategy, {"_no_toggle": True}, None)
+                self.assertFalse(ok)
+                press.assert_not_called()
+                f.assert_not_called()
+
 
 @requires_monolith
 class YouTubeConfirmAndFailureTests(MonolithGlobalsTestCase):
@@ -1002,6 +1050,70 @@ class YouTubeConfirmAndFailureTests(MonolithGlobalsTestCase):
                 {"expect_title": "Bohemian Rhapsody"}, "q")
         self.assertFalse(ok)
         vis.assert_called_once()
+
+    def test_a_vision_yes_the_session_cannot_back_never_gets_toggled(self):
+        # v3.0.38 review S2: vision YES + an unreadable media session used to
+        # run on to the "playpause" attempt and pause the playing video.
+        bc = self.bc
+        cfg = {"play_strategies": ["uia_play", "recheck", "playpause"],
+               "verify_attempts": 3, "verify_wait": 0,
+               "service_key": "youtube", "title_confirm": True}
+        unproven = (False, bc._VISION_YES_UNPROVEN
+                    + ": YES; but the media session is unreadable")
+        with mock.patch.object(bc, "_streaming_confirm_playback",
+                               return_value=unproven), \
+             mock.patch.object(bc, "_youtube_uia_press_play",
+                               return_value=(True, "pressed")), \
+             mock.patch.object(mnp, "session_op", return_value=[]), \
+             mock.patch.object(bc, "ui_press") as press, \
+             mock.patch.object(bc, "_streaming_go_fullscreen"), \
+             mock.patch.object(bc.time, "sleep"):
+            out = bc._streaming_play_and_verify(cfg, "YouTube", "Some Video")
+        press.assert_not_called()
+        self.assertTrue(out.startswith(TFP))
+
+    def test_without_a_before_snapshot_his_playing_tab_never_corroborates(self):
+        # v3.0.38 review S4: no title known - only a session NEW since the
+        # open backs up a vision YES, never his tab that was already playing.
+        bc = self.bc
+        his = {"app": "Chrome", "title": "His Podcast", "status": "playing"}
+        new = {"app": "Chrome", "title": "Fresh Track", "status": "playing"}
+        cfg = {"before_sessions": [dict(his)]}
+        with mock.patch.object(mnp, "session_op", return_value=[his]):
+            ok, _ = bc._streaming_smtc_corroborates(cfg)
+        self.assertFalse(ok)
+        with mock.patch.object(mnp, "session_op", return_value=[his, new]):
+            ok, why = bc._streaming_smtc_corroborates(cfg)
+        self.assertTrue(ok)
+        self.assertIn("Fresh Track", why)
+        with mock.patch.object(mnp, "session_op", return_value=[new]):
+            ok, _ = bc._streaming_smtc_corroborates({"before_sessions": None})
+        self.assertFalse(ok)
+
+    def test_the_open_takes_the_session_snapshot_first(self):
+        bc = self.bc
+
+        class _Stop(Exception):
+            pass
+        order = []
+
+        def _open(url, *a, **k):
+            order.append("open")
+            raise _Stop
+        with mock.patch.object(bc, "_streaming_sessions_snapshot",
+                               side_effect=lambda: order.append("snap")), \
+             mock.patch.object(bc, "_open_url_in_browser", side_effect=_open), \
+             mock.patch.object(bc, "_music_uia_ready", return_value=False), \
+             mock.patch.object(bc, "_youtube_resolve_video",
+                               return_value=None), \
+             mock.patch.object(bc, "_window_handles_snapshot",
+                               return_value=set()), \
+             mock.patch.object(bc, "_foreground_now", return_value=None):
+            with self.assertRaises(_Stop):
+                bc._streaming_auto_play_steps("youtube", "some video")
+        self.assertEqual(order, ["snap", "open"])
+        # The per-call copy got it, never the shared template.
+        self.assertNotIn("before_sessions", bc._STREAMING_SERVICES["youtube"])
 
     def test_an_unconfirmed_play_is_terminal_and_owner_facing(self):
         bc = self.bc
@@ -1160,9 +1272,48 @@ class MusicFollowTransportTests(MonolithGlobalsTestCase):
         self.assertEqual(
             out, "skipped to Another Day by Example Jazz Ensemble in "
                  "Chrome, sir")
+        # v3.0.38: the title before the skip rides along (None = the
+        # transport did not report one - the older behaviour).
         follow.assert_called_once_with("Chrome", "Another Day",
-                                       "Example Jazz Ensemble")
+                                       "Example Jazz Ensemble",
+                                       before_title=None)
         self.started.assert_called_once_with("Another Day")
+
+    def test_a_skip_of_his_own_tab_leaves_the_note_alone(self):
+        # v3.0.37 review: the session that moved was HIS other Chrome tab
+        # (it showed "Some Podcast Episode" before the skip), not JARVIS's
+        # "Jazz Music Mix" - the note must not be re-pointed at it.
+        from core import actions as A
+        bc = self.bc
+        self.p(mnp, "recent_started_titles", return_value=("Jazz Music Mix",))
+
+        def fake_transport(op, *a, **k):
+            mnp._last_transport.update(title="Another Episode", artist="",
+                                       before_title="Some Podcast Episode")
+            return ("done", "Chrome")
+        self.p(mnp, "transport", side_effect=fake_transport)
+        self.p(A, "_turn_music_intent", return_value=None)
+        self.p(A, "_turn_names_music", return_value=True)
+        self.p(A, "_music_session_titles", return_value=())
+        self.p(A, "_loaded_bc", return_value=bc)
+        A._smtc_transport_reply("next")
+        self.started.assert_not_called()
+        self.last.assert_not_called()
+
+    def test_a_skip_from_his_noted_player_is_followed(self):
+        self.p(mnp, "recent_started_titles", return_value=())
+        ok = self.bc._music_follow_transport(
+            "Chrome", "Another Day", "Example Jazz Ensemble",
+            before_title="Jazz Music Mix")
+        self.assertTrue(ok)
+        self.last.assert_called_once_with("Another Day", app="Chrome",
+                                          service="apple_music")
+
+    def test_an_untitled_session_before_the_skip_is_not_followed(self):
+        self.p(mnp, "recent_started_titles", return_value=())
+        self.assertFalse(self.bc._music_follow_transport(
+            "Chrome", "Another Day", before_title=""))
+        self.last.assert_not_called()
 
     def test_the_pause_before_close_asks_for_the_skipped_to_title(self):
         # With the note kept current, pause_jarvis_media's titles hold the
