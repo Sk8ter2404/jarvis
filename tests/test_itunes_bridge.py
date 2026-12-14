@@ -109,6 +109,14 @@ class _BridgeBase(unittest.TestCase):
         self._orig_auto = ib._AUTO_LAUNCH
         self._orig_check = ib._apple_music_active_check
         self.addCleanup(self._restore)
+        # Start every test with NO Apple-Music predicate. Importing the
+        # monolith (any monolith test earlier in the full suite) installs
+        # bobert_companion._apple_music_chrome_active here, and that predicate
+        # live-scans the real desktop's browser windows - so with an Apple
+        # Music tab open on the test box, get_client() short-circuited and 7
+        # gating tests failed only in the full suite. Tests that want the
+        # guard set their own predicate.
+        ib._apple_music_active_check = None
         # Fresh TLS so _ensure_com_init runs CoInitialize again.
         ib._itunes_com_tls = ib.threading.local()
 
