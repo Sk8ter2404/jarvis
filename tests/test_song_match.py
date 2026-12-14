@@ -1,10 +1,10 @@
 """core.song_match (v3.0.38, brief L, sheet J-551): the iTunes resolver
 scores every candidate against what was heard - never the API's first hit.
 
-Live 2026-12-13 the spoken "No Pole" by Don Toliver reached the resolver as
-"Poll by Don Tolliver" (a dropped leading word, a misspelled artist) and the
-first search hit, "No Idea", played. Song titles and artists are public
-catalog data; the iTunes API is faked (no network)."""
+The brief's case: a heard "Poll by Don Tolliver" (a dropped leading word, a
+misspelled artist) must play "No Pole", never the search API's first hit
+"No Idea". Song titles and artists are public catalog data (other examples
+are invented); the iTunes API is faked (no network)."""
 from __future__ import annotations
 
 import unittest
@@ -20,10 +20,11 @@ TOLIVER = ["No Idea", "After Party", "Lose My Mind", "No Pole", "Bandit",
            "Way Bigger", "Cardigan", "Too Many Nights"]
 
 
-def _row(name, artist=ARTIST, artist_id=ARTIST_ID, track_id=None):
+def _row(name, artist=ARTIST, artist_id=ARTIST_ID, track_id=None, album=""):
     tid = track_id or abs(hash((name, artist))) % 10 ** 9
     return {"wrapperType": "track", "kind": "song", "trackName": name,
             "artistName": artist, "artistId": artist_id, "trackId": tid,
+            "collectionName": album,
             "trackViewUrl": f"https://music.apple.com/us/song/x/{tid}?uo=4"
                             f"&uo=4"}
 
@@ -63,8 +64,8 @@ def _resolve(query, api):
     return res, logs
 
 
-class LiveCaseTests(unittest.TestCase):
-    """The exact 12-13 case: "Poll by Don Tolliver"."""
+class MisheardTitleTests(unittest.TestCase):
+    """The brief's case: "Poll by Don Tolliver"."""
 
     def setUp(self):
         self.catalog = [_row(n) for n in TOLIVER]
@@ -243,6 +244,124 @@ class ScoreTests(unittest.TestCase):
             {"wrapperType": "track", "kind": "song", "trackName": "X"},
             _row("No Pole")]})
         self.assertEqual([c["name"] for c in out], ["No Pole"])
+
+
+class ReviewFixTests(unittest.TestCase):
+    """v3.0.38 review fixes (invented artists; the API is faked)."""
+    BAND = "Example Band"
+
+    def _band(self, *names, aid=21, album=""):
+        return [_row(n, self.BAND, aid, album=album) for n in names]
+
+    def test_title_ending_in_a_version_word_is_an_exact_match(self):
+        # "Long Live" / "Take Cover": the trailing word is the title, not a
+        # version request - both readings are scored, the better kept.
+        rows = self._band("Long Live", "Long Story Short", "Take Cover",
+                          "Undercover")
+        for q, want in (("Long Live by Example Band", "Long Live"),
+                        ("Long Live", "Long Live"),
+                        ("Take Cover by Example Band", "Take Cover")):
+            with self.subTest(q=q):
+                res, _ = _resolve(q, FakeItunes(search={q: rows}))
+                self.assertEqual(res.status, "match")
+                self.assertEqual(res.track["name"], want)
+                self.assertEqual(res.score, 1.0)
+        self.assertEqual(sm.title_score("Long Live", "Long Live"), 1.0)
+        # A version asked for still prefers that version.
+        self.assertGreater(sm.title_score("Hello remix", "Hello (Remix)"),
+                           sm.title_score("Hello remix", "Hello"))
+
+    def test_one_heard_word_in_several_titles_is_unsure_even_when_strong(self):
+        rows = [_row(n, "Invented Artist", 22) for n in
+                ("Midnight Rain", "Rain on Me", "Purple Rain Dance")]
+        api = FakeItunes(search={"Rain by Invented Artist": rows},
+                         by_id={22: rows})
+        res, _ = _resolve("Rain by Invented Artist", api)
+        self.assertEqual(res.status, "unsure")
+        self.assertEqual(len(res.closest), 3)
+        # The artist's own songs were looked at before saying so.
+        self.assertTrue(any("/lookup?id=22" in u for u in api.urls))
+        # The full title still plays.
+        api = FakeItunes(search={"Midnight Rain by Invented Artist": rows})
+        res, _ = _resolve("Midnight Rain by Invented Artist", api)
+        self.assertEqual((res.status, res.track["name"]),
+                         ("match", "Midnight Rain"))
+
+    def test_filler_and_a_garbled_extra_word_are_forgiven(self):
+        rows = self._band("Hello", "Hometown Lights", "Rolling Deep")
+        for q in ("the song Hello by Example Band",
+                  "the track Hello by Example Band",
+                  "Hello song by Example Band"):
+            with self.subTest(q=q):
+                res, _ = _resolve(q, FakeItunes(search={q: rows}))
+                self.assertEqual(res.status, "match")
+                self.assertEqual(res.track["name"], "Hello")
+        # The brief's own example: a garbled leading word.
+        q = "Playmoke Pole by Don Tolliver"
+        api = FakeItunes(search={q: [_row("No Idea")]},
+                         by_id={ARTIST_ID: [_row(n) for n in TOLIVER]})
+        res, _ = _resolve(q, api)
+        self.assertEqual(res.status, "match")
+        self.assertEqual(res.track["name"], "No Pole")
+
+    def test_mood_asks_by_an_artist_go_to_the_search_page(self):
+        rows = self._band("We Will Rock Them", "Night Parade", "Glass Kite")
+        for q in ("chill songs by Example Band",
+                  "something upbeat by Example Band",
+                  "acoustic covers by Example Band",
+                  "rock music by Example Band"):
+            with self.subTest(q=q):
+                api = FakeItunes(search={q: rows}, by_id={21: rows})
+                res, _ = _resolve(q, api)
+                self.assertEqual(res.status, "weak")
+                self.assertIsNone(res.track)
+                # A mood ask needs no artist lookup.
+                self.assertEqual(len(api.urls), 1)
+
+    def test_an_album_of_the_artist_goes_to_the_search_page(self):
+        rows = (self._band("Paper Moons", "Low Tide", album="Glass Garden")
+                + self._band("Night Parade", album="Other Days"))
+        for q in ("Glass Garden by Example Band",
+                  "the album Glass Garden by Example Band"):
+            with self.subTest(q=q):
+                res, _ = _resolve(q, FakeItunes(search={q: rows},
+                                                by_id={21: rows}))
+                self.assertEqual(res.status, "weak")
+        # A title naming no song and no album is still said honestly.
+        q = "Purple Elephant by Example Band"
+        res, _ = _resolve(q, FakeItunes(search={q: rows}, by_id={21: rows}))
+        self.assertEqual(res.status, "unsure")
+
+    def test_artist_lookups_stop_at_the_time_budget(self):
+        class Clock:
+            t = 0.0
+
+            def __call__(self):
+                return self.t
+        clock = Clock()
+        first = [_row("No Idea"), _row("Bandit", artist_id=ARTIST_ID + 1)]
+        calls = []
+
+        def api(url, step):
+            calls.append(url)
+            clock.t += step
+            if "/lookup" in url:
+                return {"results": [_row(n) for n in TOLIVER]}
+            return {"results": first}
+        # A slow first lookup: no artist lookup starts at all.
+        logs = []
+        res = sm.resolve("Poll by Don Tolliver", lambda u: api(u, 5.0),
+                         log=logs.append, clock=clock)
+        self.assertEqual(len(calls), 1)
+        self.assertNotEqual(res.status, "match")
+        self.assertTrue(any("over the 4s budget" in ln for ln in logs))
+        # Two artist ids, each lookup slow: the second never starts.
+        calls.clear()
+        clock.t = 0.0
+        res = sm.resolve("Poll by Don Tolliver", lambda u: api(u, 2.5),
+                         clock=clock)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(res.track["name"], "No Pole")
 
 
 if __name__ == "__main__":

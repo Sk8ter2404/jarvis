@@ -36340,8 +36340,9 @@ def _apple_music_resolve_track(query: str) -> dict | None:
     """Resolve a free-text music query to an EXACT Apple Music track via the
     public iTunes Search API (no auth, no key). Returns
     {"name", "artist", "track_id", "url"} for the song he meant, or None on
-    any failure (network, no results, bad JSON) or a weak match with no
-    artist named, so the caller falls back to the ordinary search-page flow.
+    any failure (network, no results, bad JSON), a weak match with no
+    artist named, a mood ask or an album of the named artist, so the caller
+    falls back to the ordinary search-page flow.
 
     Why this exists: the modern music.apple.com SEARCH page cannot be driven
     reliably by keyboard — Tab+Enter lands on a song row's "..." overflow menu
@@ -37436,6 +37437,10 @@ def _music_visible_play(service_key: str, run):
         if played:
             _music_note_visible_session(service_key, out)
         hw = _JARVIS_MEDIA_WINDOW_HWND.get(service_key)
+        if _music_opened_nothing(out):
+            # The resolver's honest "not sure which song" line opened
+            # nothing: the noted player is his song playing, left alone.
+            hw = None
         if hw is not None and globals().get(
                 "MUSIC_MINIMIZE_AFTER_CONFIRM", True):
             label = (_STREAMING_SERVICES.get(service_key) or {}).get(
@@ -37450,6 +37455,18 @@ def _music_visible_play(service_key: str, run):
     except Exception:
         pass
     return out
+
+
+def _music_opened_nothing(out) -> bool:
+    """True when a play's result is the song resolver's terminal "not sure
+    which song you meant" line (v3.0.38 brief L): nothing was opened, so
+    no window is put back. Never raises."""
+    try:
+        from core.failure_markers import TERMINAL_FAILURE_PREFIX as _TFP
+        from core.song_match import UNSURE_PREFIX as _UP
+        return isinstance(out, str) and out.startswith(_TFP + _UP)
+    except Exception:
+        return False
 
 
 def _music_put_desk_back(hw, fg_before, label: str = "") -> bool:
@@ -47522,9 +47539,11 @@ def _emit_mid_task_status(name: str, arg: str, fired_flag: list[bool]) -> None:
 # Live 2026-12-13: after the early mid-task line a slow play (cold Chrome, a
 # playlist page loading, a retry) ran 30+ s in silence. A music / video play
 # still running MUSIC_PROGRESS_LINE_DELAY_S after it started says ONE short
-# line (core.music_progress): never twice, never after it returned, never
-# over his voice or a line already playing, never muted / standby / focus /
-# DND / night-owl / game (the processing filler's gates). Spoken by _speak
+# line (core.music_progress): never twice in one owner turn, never after it
+# returned, never over his voice (heard on the open mic:
+# _music_progress_voice_live) or a line already playing, never muted /
+# standby / focus / DND / night-owl / game (the processing filler's
+# gates). Spoken by _speak
 # on a daemon thread - the mid-task status line's path.
 _music_progress_line = None
 
@@ -47549,7 +47568,7 @@ def _music_progress_suppressed() -> str | None:
         why = _filler_suppressed(transient_ok=True, for_status=True)
         if why:
             return why
-        if _utterance_in_progress[0]:
+        if _utterance_in_progress[0] or _music_progress_voice_live():
             return "owner speaking"
         if (_SPEAK_LOCK.locked() or _tts_playback_active[0]
                 or _filler_on_device[0]):
@@ -47557,6 +47576,34 @@ def _music_progress_suppressed() -> str | None:
         return None
     except Exception:
         return "error"
+
+
+def _music_progress_voice_live(window_s: float = 0.5) -> bool:
+    """Someone is talking near the mic now (v3.0.38 review): a play runs on
+    the main thread, so record_speech is not listening and
+    _utterance_in_progress cannot rise - the newest samples of the mic that
+    IS open during a dispatch (the always-open mic bus's echo-suppressed
+    ring, else the wake listener's rolling voice buffer) over VAD_THRESHOLD
+    hold the line (loud room audio holds it too; past its window the line
+    is dropped - the silence of before). No open mic -> False. Never
+    raises."""
+    try:
+        from core import music_progress as _mp
+        sr = int(globals().get("SAMPLE_RATE", 16000))
+        n = max(1, int(window_s * sr))
+        samples = None
+        bus = _mic_bus_obj[0]
+        if bus is not None and bus.is_open():
+            samples = bus.last("sup", n)
+        if samples is None:
+            wl = sys.modules.get("skill_wake_listener")
+            snap = getattr(wl, "_snapshot_voice_audio", None)
+            if callable(snap):
+                samples = snap(window_s, sr)
+        return _mp.voice_live(samples,
+                              float(globals().get("VAD_THRESHOLD", 0.008)))
+    except Exception:
+        return False
 
 
 def _music_progress_start(name: str):
@@ -47572,7 +47619,9 @@ def _music_progress_start(name: str):
         pl = _music_progress_line
         delay = float(globals().get("MUSIC_PROGRESS_LINE_DELAY_S",
                                     _mp.DEFAULT_DELAY_S))
-        token = pl.arm(name, delay_s=delay)
+        # One line per owner turn, not per action: a retry or a second
+        # play in the same turn says nothing more (v3.0.38 review).
+        token = pl.arm(name, delay_s=delay, turn=_last_owner_turn_at[0])
         threading.Thread(
             target=_mp.run_watch, args=(pl, token),
             kwargs={"suppressed": _music_progress_suppressed,

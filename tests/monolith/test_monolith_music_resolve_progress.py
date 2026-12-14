@@ -1,13 +1,15 @@
 """v3.0.38 brief L + K in the monolith:
 
   * L (sheet J-551): _apple_music_resolve_track scores every iTunes
-    candidate (core.song_match) - the live "Poll by Don Tolliver" plays
+    candidate (core.song_match) - the brief's "Poll by Don Tolliver" plays
     "No Pole", not the API's first hit "No Idea"; a title-and-artist ask with
-    no clear match is said honestly (TERMINAL) and nothing is opened;
+    no clear match is said honestly (TERMINAL), nothing is opened and his
+    player window is left alone;
   * K: a music / video play still running after MUSIC_PROGRESS_LINE_DELAY_S
-    says ONE progress line through _speak - wired into the dispatcher, never
-    after the play returned, never while the gates (his voice, a line
-    playing, DND / quiet modes) hold it, switchable off.
+    says ONE progress line per owner turn through _speak - wired into the
+    dispatcher, never after the play returned, never while the gates (his
+    voice on the open mic, a line playing, DND / quiet modes) hold it,
+    switchable off.
 
 Song titles / artists are public catalog data; the iTunes API is faked."""
 from __future__ import annotations
@@ -35,7 +37,7 @@ class _Base(MonolithGlobalsTestCase):
 
 @requires_monolith
 class ResolverTests(_Base):
-    def test_live_case_plays_no_pole_and_logs_it(self):
+    def test_misheard_title_plays_no_pole_and_logs_it(self):
         api = FakeItunes(
             search={"Poll by Don Tolliver": [_row("No Idea"),
                                              _row("After Party")]},
@@ -82,6 +84,36 @@ class ResolverTests(_Base):
         stop.assert_not_called()          # his current music is left alone
         uia.assert_not_called()
 
+    def test_unsure_leaves_his_player_window_alone(self):
+        # v3.0.38 review: the visible-play wrapper must not minimize the
+        # player noted from his CURRENT song, nor claim it did.
+        bc = self.bc
+        from core import song_match as sm
+        line = sm.UNSURE_PREFIX + ", sir - I heard 'x' by Y."
+        self.p(bc, "_apple_music_resolve_track",
+               return_value={"unsure": True, "line": line, "closest": []})
+        self.p(bc, "_open_url_in_browser")
+        self.p(bc, "_stop_jarvis_music_players", return_value=0)
+        self.p(bc, "_apple_music_uia_play")
+        self.p(bc, "_foreground_now", return_value=(111, "chrome"))
+        self.p(bc, "_cursor_keep_begin")
+        self.p(bc, "_cursor_keep_end")
+        self.p(bc, "_music_stuck_note", return_value="")
+        mini = self.p(bc, "_minimize_no_activate", return_value=True)
+        self.p(bc, "_JARVIS_MEDIA_WINDOW_HWND", {"apple_music": 4242})
+        with redirect_stdout(io.StringIO()):
+            out = bc._streaming_auto_play("apple_music", "x by Y")
+        self.assertEqual(out, TFP + line)
+        self.assertNotIn("minimized", out)
+        mini.assert_not_called()
+        # Any other failed play is still put away.
+        self.p(bc, "_streaming_auto_play_steps",
+               return_value=TFP + "the player never started, sir.")
+        with redirect_stdout(io.StringIO()):
+            out = bc._streaming_auto_play("apple_music", "x by Y")
+        mini.assert_called_once_with(4242)
+        self.assertTrue(out.endswith("It's minimized on the taskbar."))
+
 
 @requires_monolith
 class ProgressGateTests(_Base):
@@ -98,11 +130,12 @@ class ProgressGateTests(_Base):
         self.p(bc, "_tts_playback_active", [False])
         self.p(bc, "_filler_on_device", [False])
         self.p(bc, "_tts_layer", None)
+        self.p(bc, "_mic_bus_obj", [None])
         patcher = mock.patch.dict(sys.modules)
         patcher.start()
         self.addCleanup(patcher.stop)
         for mod in ("skill_dnd_focus_mode", "skill_night_owl_mode",
-                    "skill_game_mode"):
+                    "skill_game_mode", "skill_wake_listener"):
             sys.modules.pop(mod, None)
 
     def test_clear_when_nothing_holds_it(self):
@@ -123,6 +156,39 @@ class ProgressGateTests(_Base):
         bc._utterance_in_progress[0] = False
         bc._tts_playback_active[0] = True
         self.assertEqual(bc._music_progress_suppressed(), "speaking")
+
+    def test_held_while_the_open_mic_hears_him_during_the_play(self):
+        # v3.0.38 review: a play runs on the main thread, so record_speech
+        # is not listening and _utterance_in_progress stays False - the open
+        # mic's newest samples are what hold the line.
+        bc = self.bc
+        loud = [0.05, -0.05] * 4000
+        quiet = [0.0005, -0.0005] * 4000
+
+        class Bus:
+            def __init__(self, samples):
+                self.samples, self.asked = samples, []
+
+            def is_open(self):
+                return True
+
+            def last(self, kind, n):
+                self.asked.append((kind, n))
+                return self.samples
+        bus = Bus(loud)
+        bc._mic_bus_obj[0] = bus
+        self.assertEqual(bc._music_progress_suppressed(), "owner speaking")
+        self.assertEqual(bus.asked[0][0], "sup")
+        bus.samples = quiet
+        self.assertIsNone(bc._music_progress_suppressed())
+        # No bus: the wake listener's rolling voice buffer.
+        bc._mic_bus_obj[0] = None
+        sys.modules["skill_wake_listener"] = types.SimpleNamespace(
+            _snapshot_voice_audio=lambda secs, sr: loud)
+        self.assertEqual(bc._music_progress_suppressed(), "owner speaking")
+        sys.modules["skill_wake_listener"] = types.SimpleNamespace(
+            _snapshot_voice_audio=lambda secs, sr: None)
+        self.assertIsNone(bc._music_progress_suppressed())
 
     def test_held_in_quiet_and_dnd_modes(self):
         bc = self.bc
@@ -203,6 +269,24 @@ class ProgressDispatchTests(_Base):
         self.assertEqual(results[0][1], "playing x")
         self.assertEqual(len(self.said), 1)
         self.assertIn(self.said[0], mp.LINES)
+
+    def test_a_retry_in_the_same_turn_says_no_second_line(self):
+        self.p(self.bc, "MUSIC_PROGRESS_LINE_DELAY_S", 0.05)
+        self.p(self.bc, "_last_owner_turn_at", [500.0])
+
+        def slow(_arg):
+            self.spoke.wait(3.0)
+            return "failed: the player never started"
+        self._run(slow)
+        self.assertEqual(len(self.said), 1)
+        # The follow-up retry of the same turn: slow again, no line.
+        self._run(lambda _arg: threading.Event().wait(0.4) and "" or "x")
+        self.assertEqual(len(self.said), 1)
+        # His next turn may hear one again.
+        self.bc._last_owner_turn_at[0] = 600.0
+        self.spoke.clear()
+        self._run(slow)
+        self.assertEqual(len(self.said), 2)
 
     def test_a_play_that_returns_first_says_nothing(self):
         self.p(self.bc, "MUSIC_PROGRESS_LINE_DELAY_S", 0.3)

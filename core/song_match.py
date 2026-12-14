@@ -21,7 +21,8 @@ picks the best one only when it is a clear, good match:
 ``resolve(query, fetch)`` returns a Resolution: "match" (play it), "unsure"
 (a title-and-artist ask with no clear good match: say so and name the closest
 1-3, never a random hit), "weak" (no artist was named and nothing matched
-well - the caller's search page handles moods / genres as before), "none"
+well, a mood / genre ask "<mood> by <artist>", or an album of the named
+artist - the caller's search page handles those as before), "none"
 (no results) or "error" (the lookup itself failed). ``fetch(url)`` returns
 the API's parsed JSON; tests fake it (no network here). Stdlib only, never
 imports the monolith."""
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import difflib
 import re
+import time
 import unicodedata
 import urllib.parse
 from typing import Callable, NamedTuple, Optional
@@ -40,6 +42,9 @@ ARTIST_SONGS_URL = ("https://itunes.apple.com/lookup?id={artist_id}"
 ARTIST_TERM_URL = ("https://itunes.apple.com/search?term={term}&entity=song"
                    "&attribute=artistTerm&limit=200&media=music")
 FIRST_LIMIT = 25
+# No artist lookup STARTS once the resolve has run this long (each lookup has
+# its own socket timeout; the resolve runs on the main thread's play path).
+EXTRA_LOOKUP_BUDGET_S = 4.0
 
 MATCH_MIN = 0.62      # the combined score a song needs to be played
 TITLE_MIN = 0.60      # ...and its title alone (an artist never picks a song)
@@ -51,6 +56,7 @@ CLOSEST_MAX = 3
 CLOSEST_FLOOR = 0.35  # a runner-up below this is never named
 CLOSEST_SPREAD = 0.25  # ...nor one this far below the best
 TITLE_WEIGHT = 0.75   # title vs artist in the combined score
+ALBUM_MIN = 0.80      # a heard "title" this close to an album of his artist
 
 # Version tags that make a DIFFERENT recording; others (remastered, radio
 # edit, single, deluxe ...) are the same song.
@@ -62,7 +68,24 @@ _GENERIC_TITLE = frozenset({
     "song", "songs", "music", "something", "anything", "stuff", "track",
     "tracks", "some", "hits", "the", "a", "an", "any", "me", "more", "play",
     "his", "her", "their", "best", "top", "greatest", "new", "latest",
-    "popular", "favorite", "favourite", "good", "old", "of"})
+    "popular", "favorite", "favourite", "good", "old", "of", "album",
+    "albums", "playlist", "record", "ep"})
+# Mood / genre / style words: a " by <artist>" ask whose title is only these
+# (and generic words) - "chill songs", "something upbeat", "acoustic covers" -
+# is a mood ask for the search page, not a song title to be unsure about.
+# (A real song titled with such words still matches through the whole-query
+# reading.)
+_MOOD_WORDS = frozenset({
+    "chill", "chilled", "chilling", "relaxing", "relax", "calm", "mellow",
+    "upbeat", "happy", "sad", "energetic", "hype", "party", "workout", "gym",
+    "study", "studying", "sleep", "sleepy", "focus", "dance", "dancing",
+    "rock", "pop", "rap", "hip", "hop", "hiphop", "jazz", "country", "rnb",
+    "acoustic", "covers", "remixes", "instrumental", "instrumentals", "slow",
+    "fast", "loud", "soft", "quiet", "romantic", "classic", "classics",
+    "early", "older", "recent", "deep", "cuts", "vibes", "vibe", "jams",
+    "bangers", "ballads", "emotional", "moody", "dark", "summer", "winter",
+    "christmas", "holiday", "morning", "night", "evening", "driving", "mix",
+    "radio", "station", "live", "love"})
 
 _FEAT_BRACKET_RE = re.compile(
     r"\s*[\(\[]\s*(?:feat\.?|ft\.?|featuring|with)\s[^\)\]]*[\)\]]", re.I)
@@ -172,21 +195,52 @@ def text_sim(heard: str, real: str) -> float:
     return best
 
 
-def title_score(heard, real) -> float:
+def _heard_variants(words: list, loose: bool) -> list:
+    """[(heard text, factor), ...]: the heard words as said, then (at
+    DROP_PENALTY) with filler words taken out ("the song Hello"; never down
+    to mood words alone) and - when
+    ``loose`` (an artist was named, so it is a song ask) - with 1-2 leading
+    or trailing words taken off (a garbled extra word). Pure."""
+    out = [(" ".join(words), 1.0)]
+    kept = [w for w in words if w not in _GENERIC_TITLE]
+    # ...but never down to mood words alone ("rock music": a mood ask).
+    alts = [kept] if not all(w in _MOOD_WORDS for w in kept) else []
+    if loose:
+        for k in (1, 2):
+            if len(words) - k >= 1:
+                alts += [words[k:], words[:-k]]
+    for alt in alts:
+        t = " ".join(alt)
+        if t and all(t != o[0] for o in out):
+            out.append((t, DROP_PENALTY))
+    return out
+
+
+def title_score(heard, real, loose: bool = False) -> float:
     """0..1: how well the heard title names the real one. A version he asked
     for ("... remix") that the real title lacks costs 0.12; a version tag he
-    did not ask for costs 0.04 (the original is preferred). Pure."""
+    did not ask for costs 0.04 (the original is preferred). A trailing tag
+    word may also be part of the real title ("Long Live", "Take Cover"):
+    both readings are scored and the better one kept. Filler / extra heard
+    words: _heard_variants. Pure."""
     h_bare, h_tags = split_title(heard)
-    words = h_bare.split()
+    r_bare, r_tags = split_title(real)
+    r_ver = r_tags & VERSION_TAGS
+    all_words = h_bare.split()
+    words = list(all_words)
     asked = set()
     while len(words) > 1 and words[-1] in VERSION_TAGS:
         asked.add(words.pop())
-    asked |= (h_tags & VERSION_TAGS)
-    r_bare, r_tags = split_title(real)
-    r_ver = r_tags & VERSION_TAGS
-    s = text_sim(" ".join(words), r_bare)
-    s -= 0.12 * len(asked - r_ver) + 0.04 * len(r_ver - asked)
-    return max(0.0, min(1.0, s))
+    readings = [(words, asked | (h_tags & VERSION_TAGS))]
+    if asked:
+        readings.append((all_words, h_tags & VERSION_TAGS))
+    best = 0.0
+    for ws, want in readings:
+        sim = max(f * text_sim(t, r_bare)
+                  for t, f in _heard_variants(ws, loose))
+        s = sim - 0.12 * len(want - r_ver) - 0.04 * len(r_ver - want)
+        best = max(best, s)
+    return max(0.0, min(1.0, best))
 
 
 def artist_score(heard, real) -> float:
@@ -207,15 +261,16 @@ def artist_score(heard, real) -> float:
 def heard_parts(query) -> list:
     """Every way to read the spoken query: [(title, artist), ...] - the whole
     query as a title (artist ""), then one split per " by " (a title can hold
-    " by " itself: "Stand by Me"). A split whose title is only generic words
-    ("songs by <artist>") is not a title. Pure."""
+    " by " itself: "Stand by Me"). A split whose title is only generic or
+    mood words ("songs by <artist>", "chill songs by <artist>") is not a
+    title. Pure."""
     q = " ".join(str(query or "").split())
     out = [(q, "")] if q else []
     for m in _BY_RE.finditer(q):
         t, a = q[:m.start()].strip(), q[m.end():].strip()
         if not t or not a:
             continue
-        if all(w in _GENERIC_TITLE for w in norm(t).split()):
+        if _mood_only(t):
             continue
         out.append((t, a))
     return out
@@ -226,20 +281,28 @@ def score(title, artist, cand) -> tuple:
     reading of the query. Pure."""
     name, by = cand.get("name") or "", cand.get("artist") or ""
     if artist:
-        t = title_score(title, name)
+        t = title_score(title, name, loose=True)
         return TITLE_WEIGHT * t + (1 - TITLE_WEIGHT) * artist_score(
             artist, by), t
     # No artist named: the query may still hold one ("<artist> <title>",
     # "<title> <artist>") - its words are taken off and the rest is the
-    # title. The artist alone never scores a song.
+    # title. The artist alone never scores a song, nor does a mood phrase
+    # left beside it ("rock music by <artist>": the search page's job).
     s = t = title_score(title, name)
     rest = _strip_artist(norm(title), by)
-    if rest is not None:
+    if rest is not None and not _mood_only(rest[0]):
         t2, a2 = title_score(rest[0], name), rest[1]
         s2 = TITLE_WEIGHT * t2 + (1 - TITLE_WEIGHT) * a2
         if s2 > s:
             s, t = s2, t2
     return s, t
+
+
+def _mood_only(title) -> bool:
+    """True when every word of ``title`` is a generic or mood word ("chill
+    songs", "rock music"): a mood ask, never a song title. Pure."""
+    return all(w in _GENERIC_TITLE or w in _MOOD_WORDS
+               for w in norm(title).split())
 
 
 def _strip_artist(heard: str, artist) -> Optional[tuple]:
@@ -281,6 +344,7 @@ def candidates(data) -> list:
         if not url or not name:
             continue
         out.append({"name": name, "artist": r.get("artistName") or "",
+                    "album": r.get("collectionName") or "",
                     "track_id": r.get("trackId"),
                     "artist_id": r.get("artistId"),
                     "url": str(url).split("&uo=")[0]})
@@ -334,19 +398,38 @@ def _named_artist(query) -> str:
     return parts[-1][1] if parts else ""
 
 
+def _album_asked(ranked, query) -> bool:
+    """True when the heard title of the " by <artist>" reading names an
+    ALBUM of that artist among the candidates ("Scorpion by <artist>"): the
+    search page plays albums, the song resolver must not call it unsure.
+    Pure."""
+    parts = [p for p in heard_parts(query) if p[1]]
+    if not parts:
+        return False
+    title, artist = parts[-1]
+    for _s, _t, _r, c in ranked:
+        album = c.get("album") or ""
+        if (album and artist_score(artist, c.get("artist")) >= ARTIST_SAME
+                and title_score(title, album) >= ALBUM_MIN):
+            return True
+    return False
+
+
 def _verdict(ranked, query) -> str:
     if not ranked:
         return "none"
     s, ts, reading, c = ranked[0]
     if s >= MATCH_MIN and ts >= TITLE_MIN:
-        if s >= STRONG:
-            return "match"
+        # A different title this close is never a clear winner - even at
+        # STRONG (one heard word inside several of the artist's titles).
         bare = split_title(c.get("name"))[0]
         for s2, _ts2, _r2, c2 in ranked[1:]:
             if split_title(c2.get("name"))[0] != bare:
                 return "unsure" if s2 >= s - TIE_MARGIN else "match"
         return "match"
-    return "unsure" if _named_artist(query) else "weak"
+    if not _named_artist(query) or _album_asked(ranked, query):
+        return "weak"
+    return "unsure"
 
 
 def _artist_ids(cands, artist) -> list:
@@ -373,11 +456,14 @@ def _log(log, line) -> None:
 
 
 def resolve(query, fetch: Callable[[str], dict],
-            log: Optional[Callable[[str], None]] = None) -> Resolution:
+            log: Optional[Callable[[str], None]] = None,
+            clock: Callable[[], float] = time.monotonic) -> Resolution:
     """The song he meant by ``query`` ("<title> by <artist>", a bare title,
     "<artist> <title>"). ``fetch(url)`` -> parsed JSON (may raise). One line
     '[music-resolve] heard <t> by <a> -> chose <t2> by <a2> (score s)' (or
-    '-> unsure / weak ...') through ``log``. Never raises."""
+    '-> unsure / weak ...') through ``log``. No artist lookup starts once
+    EXTRA_LOOKUP_BUDGET_S has passed (``clock``). Never raises."""
+    t0 = clock()
     q = " ".join(str(query or "").split())
     if not q:
         return Resolution("none", None, 0.0, (), "", "")
@@ -391,17 +477,22 @@ def resolve(query, fetch: Callable[[str], dict],
     cands = first
     ranked = rank(q, cands)
     artist = _named_artist(q)
-    if artist and (not ranked or ranked[0][0] < STRONG):
+    if artist and (not ranked or ranked[0][0] < STRONG
+                   or _verdict(ranked, q) != "match"):
         # The best title is not a clear match: his artist's own songs.
         extra = []
         try:
             ids = _artist_ids(first, artist)
-            for aid in ids:
-                extra += candidates(fetch(ARTIST_SONGS_URL.format(
-                    artist_id=urllib.parse.quote(str(aid)))))
-            if not ids:
-                extra = candidates(fetch(ARTIST_TERM_URL.format(
-                    term=urllib.parse.quote(artist))))
+            urls = ([ARTIST_SONGS_URL.format(
+                artist_id=urllib.parse.quote(str(aid))) for aid in ids]
+                or [ARTIST_TERM_URL.format(term=urllib.parse.quote(artist))])
+            for url in urls:
+                if clock() - t0 >= EXTRA_LOOKUP_BUDGET_S:
+                    _log(log, f"[music-resolve] artist lookup skipped for "
+                              f"{artist!r}: over the "
+                              f"{EXTRA_LOOKUP_BUDGET_S:.0f}s budget")
+                    break
+                extra += candidates(fetch(url))
         except Exception as e:
             _log(log, f"[music-resolve] artist lookup failed for "
                       f"{artist!r}: {type(e).__name__}")
@@ -435,6 +526,9 @@ def resolve(query, fetch: Callable[[str], dict],
     return Resolution(verdict, None, s, closest, h_t, h_a)
 
 
+UNSURE_PREFIX = "I'm not sure which song you meant"
+
+
 def unsure_line(res: Resolution) -> str:
     """The honest line for an "unsure" resolution (the music honest-failure
     shape): what was heard, then the closest 1-3 songs. Pure."""
@@ -443,10 +537,10 @@ def unsure_line(res: Resolution) -> str:
     names = [f"'{c['name']}' by {c['artist']}" if c.get("artist")
              else f"'{c['name']}'" for c in res.closest if c.get("name")]
     if not names:
-        return (f"I'm not sure which song you meant, sir - I heard {heard}, "
+        return (f"{UNSURE_PREFIX}, sir - I heard {heard}, "
                 f"and I couldn't find it.")
     said = names[0] if len(names) == 1 else (", ".join(names[:-1])
                                             + " or " + names[-1])
-    return (f"I'm not sure which song you meant, sir - I heard {heard}. "
+    return (f"{UNSURE_PREFIX}, sir - I heard {heard}. "
             f"The closest I found {'is' if len(names) == 1 else 'are'} "
             f"{said}.")

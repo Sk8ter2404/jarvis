@@ -132,6 +132,30 @@ class ProgressLineTests(unittest.TestCase):
         self.assertEqual(out, "")
         self.assertIn("failed", logs[-1])
 
+    def test_one_line_per_owner_turn_not_per_action(self):
+        # v3.0.38 review: a retry / second play in the SAME turn says
+        # nothing more; the next turn's slow play may say one again.
+        tok = self.pl.arm("play_music", turn=7.0)
+        self.assertEqual(_watch(self.pl, tok, self.clock)[1], [mp.LINES[0]])
+        tok = self.pl.arm("play_music", turn=7.0)
+        out, said, _ = _watch(self.pl, tok, self.clock)
+        self.assertEqual((out, said), ("", []))
+        tok = self.pl.arm("play_music", turn=8.0)
+        self.assertEqual(_watch(self.pl, tok, self.clock)[1], [mp.LINES[0]])
+        # A turn whose first play said nothing (it returned first) keeps
+        # its one line for the retry.
+        tok = self.pl.arm("play_music", turn=9.0)
+        self.pl.finish(tok)
+        tok = self.pl.arm("play_music", turn=9.0)
+        self.assertEqual(_watch(self.pl, tok, self.clock)[1], [mp.LINES[0]])
+
+    def test_voice_live(self):
+        self.assertTrue(mp.voice_live([0.05, -0.05] * 400, 0.008))
+        self.assertFalse(mp.voice_live([0.001, -0.001] * 400, 0.008))
+        self.assertFalse(mp.voice_live(None, 0.008))
+        self.assertFalse(mp.voice_live([], 0.008))
+        self.assertFalse(mp.voice_live(["x"], 0.008))
+
     def test_lines_are_short_and_in_persona(self):
         for line in mp.LINES:
             self.assertIn("sir", line)

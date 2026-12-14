@@ -7,8 +7,10 @@ retried - the owner noticed nothing said it was still working. A play still
 running PROGRESS_DELAY_S after it started now says ONE short line from a
 small pool:
 
-  * at most one per request (a claim latch), never after the play returned
-    (finished or failed: ``finish``), never for a stale request;
+  * at most one per request (a claim latch) AND per owner turn (``arm``'s
+    ``turn`` key: a retry or a second play in the same turn says nothing
+    more), never after the play returned (finished or failed: ``finish``),
+    never for a stale request;
   * never over speech: the caller's ``suppressed()`` (his voice, a line
     already playing, mute / standby / focus / DND / night-owl / game) is
     polled; a busy moment waits for a gap up to WINDOW_S past the delay,
@@ -53,14 +55,20 @@ class ProgressLine:
         self._fired = False
         self._done = True
         self._name = ""
+        self._turn = None
+        self._said_turn = None
 
-    def arm(self, name: str = "", delay_s: Optional[float] = None) -> int:
+    def arm(self, name: str = "", delay_s: Optional[float] = None,
+            turn=None) -> int:
         """A new request starts now; returns its token (any older request's
-        watcher goes stale)."""
+        watcher goes stale). ``turn`` identifies the owner's turn: once a
+        line was said for a turn, a later request of the SAME turn (a retry,
+        a second play) is armed already spent - never a second line."""
         with self._lock:
             self._token += 1
             self._started = self._clock()
-            self._fired = False
+            self._turn = turn
+            self._fired = turn is not None and turn == self._said_turn
             self._done = False
             self._name = str(name or "")
             if delay_s is not None:
@@ -102,6 +110,7 @@ class ProgressLine:
                     or now > self._started + self.delay_s + self.window_s):
                 return False
             self._fired = True
+            self._said_turn = self._turn
             return True
 
     def fired(self) -> bool:
@@ -145,6 +154,21 @@ def run_watch(pl: ProgressLine, token: int, *,
     except Exception as e:
         _log(log, f"[music-progress] failed: {type(e).__name__}")
         return ""
+
+
+def voice_live(samples, threshold: float) -> bool:
+    """True when the newest mic samples (float, -1..1) are louder than the
+    speech ``threshold`` (RMS): someone is talking near the mic. Pure;
+    False on no samples or any error."""
+    try:
+        if samples is None or len(samples) == 0:
+            return False
+        total = 0.0
+        for v in samples:
+            total += float(v) * float(v)
+        return (total / len(samples)) ** 0.5 > float(threshold)
+    except Exception:
+        return False
 
 
 def _log(log, line) -> None:
