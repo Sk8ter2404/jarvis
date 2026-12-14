@@ -114,8 +114,8 @@ class QuietPlayerTests(MonolithGlobalsTestCase):
         self.restore.assert_called_once_with(999)
 
     def test_no_hand_back_to_a_jarvis_player_or_when_never_minimized(self):
-        # The window in front was JARVIS's own YouTube video window.
-        self.fg[:] = [(66, "Some Talk - YouTube - Google Chrome"),
+        # The window in front was JARVIS's previous MUSIC player.
+        self.fg[:] = [(77, "Old Song - Apple Music - Google Chrome"),
                       (4242, "YouTube Music - Google Chrome")]
         self.play()
         self.restore.assert_not_called()
@@ -125,6 +125,17 @@ class QuietPlayerTests(MonolithGlobalsTestCase):
         self.minimize.return_value = False
         self.play()
         self.restore.assert_not_called()
+
+    def test_a_jarvis_video_he_was_watching_gets_the_foreground_back(self):
+        # Fix-up review (2026-12-14): a YouTube video JARVIS opened is not a
+        # music player - he was watching it, so the foreground the new
+        # player took goes back to it.
+        self.fg[:] = [(66, "Some Talk - YouTube - Google Chrome"),
+                      (4242, "YouTube Music - Google Chrome")]
+        self.play()
+        self.restore.assert_called_once_with(66)
+        self.assertNotIn(mock.call(66, release=True),
+                         self.minimize.call_args_list)
 
     def test_no_hand_back_when_his_window_never_lost_the_foreground(self):
         self.play()                          # (999, ...) all along

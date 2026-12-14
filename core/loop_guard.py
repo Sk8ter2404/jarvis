@@ -150,14 +150,21 @@ class LoopGuard:
     def __init__(self) -> None:
         self._calls: list[tuple[str, str]] = []   # (name, normalised arg)
         self._counts: dict[tuple[str, str], int] = {}
+        # EFFECT_ACTIONS key -> the batches (reply rounds) it ran in.
+        self._effect_batches: dict[tuple[str, str], list] = {}
         self._polls = 0
 
     def __len__(self) -> int:
         return len(self._calls)
 
-    def check(self, name, arg="") -> "str | None":
+    def check(self, name, arg="", batch=None) -> "str | None":
         """Record the call; the reason this chain looks like a loop, or
-        None. Never raises (a fault reads as 'no loop')."""
+        None. ``batch`` names the reply round the call came from: an
+        EFFECT_ACTIONS repeat counts once per batch (fix-up review
+        2026-12-14: "[volume_up][volume_up]" in ONE reply is two notches he
+        asked for, not a loop - only a LATER round repeating it is). Without
+        a batch every call is its own. Never raises (a fault reads as 'no
+        loop')."""
         try:
             n, a = _norm_name(name), _norm_arg(arg)
             if not n or n.startswith("_"):
@@ -192,8 +199,15 @@ class LoopGuard:
                 self._polls += 1
                 if self._polls > POLL_BUDGET:
                     return f"poll budget {n} x{self._polls}"
-            if n in EFFECT_ACTIONS and self._counts[key] >= EFFECT_REPEAT_LIMIT:
-                return f"{EFFECT_REASON} {n} x{self._counts[key]}"
+            if n in EFFECT_ACTIONS:
+                runs = self._effect_batches.setdefault(key, [])
+                if batch is None or batch not in runs:
+                    runs.append(object() if batch is None else batch)
+                if len(runs) >= EFFECT_REPEAT_LIMIT:
+                    return f"{EFFECT_REASON} {n} x{self._counts[key]}"
+                # Judged by rounds above, never by the plain call count
+                # ("up three notches" is one reply, three calls).
+                return self._ping_pong()
             if self._counts[key] >= REPEAT_LIMIT:
                 return f"repeat {n} x{self._counts[key]}"
             return self._ping_pong()

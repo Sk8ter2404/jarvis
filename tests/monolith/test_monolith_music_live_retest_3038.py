@@ -142,6 +142,30 @@ class EnforcedEffectRepeatTests(_Base):
         self.assertNotIn("[loop-guard]", printed)
         self.assertGreater(len(self.calls["pause_music"]), 2)
 
+    def test_two_notches_in_one_reply_never_cut_the_answer_round(self):
+        # Fix-up review (2026-12-14): a repeat inside ONE reply is what he
+        # asked for ("up a couple of notches") - only a later round
+        # repeating it is a loop. The time must still be read back.
+        bc = self.bc
+        self._p(bc, "LOOP_GUARD_MODE", "shadow")
+        self._stub("volume_up", "Volume up to 60%, sir.",
+                   "Volume up to 70%, sir.")
+        self._stub("get_time", "It is 3:15 PM.")
+        self._p(bc, "get_response_with_animation",
+                return_value="[ACTION: volume_up][ACTION: volume_up]"
+                             "[ACTION: get_time] Certainly, sir.")
+        self.gfr = self._p(bc, "get_followup_response",
+                           side_effect=["It's a quarter past three, sir."]
+                           + [None] * 4)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            bc._run_llm_dispatch("turn it up two notches and what time is it")
+        printed = buf.getvalue()
+        self.assertEqual(len(self.calls["volume_up"]), 2)
+        self.assertNotIn("repeat-effect", printed)
+        self.assertEqual(self.gfr.call_count, 1)
+        self.assertIn("It's a quarter past three, sir.", " ".join(self.spoken))
+
     def test_the_cut_speaks_no_close_out_over_an_answer(self):
         bc = self.bc
         self.assertEqual(bc._chain_close_out_line(
@@ -194,8 +218,38 @@ class MeasuredLibraryTests(_MusicUiaBase):
                    for i in range(1, 30)]
         with fake_uia(self.pages), mock.patch.object(media_uia, "WAIT_S", 0.6):
             self.bc._apple_music_play_playlist("back porch")
-        self.assertEqual(media_uia.load_playlist_cache(path=self.cache),
-                         BIG_LIBRARY)
+        cache = media_uia.load_playlist_cache(path=self.cache)
+        self.assertEqual(cache[:len(BIG_LIBRARY)], BIG_LIBRARY)
+
+    # Fix-up review (2026-12-14): the settled read is the sidebar plus the
+    # grid's RENDERED tiles only.
+    def test_a_settled_read_never_drops_a_cached_folder_playlist(self):
+        media_uia.save_playlist_cache(LIBRARY + ["Folder Gem"],
+                                      path=self.cache)
+        pg = self.library()
+        self.tile_plays(pg, "Back Porch")
+        with fake_uia(self.pages):
+            self.bc._apple_music_play_playlist("back porch")
+        self.assertIn("Folder Gem",
+                      media_uia.load_playlist_cache(path=self.cache))
+
+    def test_a_folder_playlist_never_cached_is_found_by_scrolling(self):
+        pg = self.library()
+        pg.scroller = True
+
+        def scrolled(p, pct):
+            if pct >= 75:
+                p.items = apple_library_page(LIBRARY, ["Folder Gem"])
+        pg.on_scroll = scrolled
+        self.tile_plays(pg, "Folder Gem")
+        with fake_uia(self.pages):
+            out = self.bc._apple_music_play_playlist("folder gem")
+        self.assertEqual(out,
+                         "playing your Folder Gem playlist on Apple Music, sir")
+        self.assertEqual(pg.invoked, ["Play Folder Gem"])
+        self.assertIn("Folder Gem",
+                      media_uia.load_playlist_cache(path=self.cache))
+        self.assert_hands_off()
 
     def test_a_cached_playlist_not_rendered_yet_is_found_by_scrolling(self):
         media_uia.save_playlist_cache(LIBRARY + ["Folder Gem"],
@@ -302,6 +356,36 @@ class ForegroundReleaseTests(MonolithGlobalsTestCase):
         bc._music_note_his_foreground(999)
         self.assertEqual(bc._MUSIC_HIS_FOREGROUND["hwnd"], 999)
 
+    # Fix-up review (2026-12-14): a VIDEO window JARVIS opened (recorded
+    # under "youtube") that he is watching is never a music player - a
+    # music play never minimizes it or hands the foreground away from it.
+    def _video_in_front(self):
+        self.p(self.bc, "_JARVIS_MEDIA_WINDOW_HWND",
+               {"youtube": 8080, "apple_music": 4242})
+        self.fg[:] = [(8080, "Some Video - YouTube - Google Chrome")]
+        self.bc._MUSIC_HIS_FOREGROUND["hwnd"] = 999
+
+    def test_a_jarvis_video_in_front_is_never_minimized_by_a_music_play(self):
+        self._video_in_front()
+        self.bc._music_put_desk_back(4242, 8080, "Apple Music")
+        self.minimize.assert_called_once_with(4242)
+        self.restore.assert_not_called()
+
+    def test_a_quiet_play_never_takes_the_foreground_from_a_jarvis_video(self):
+        self._video_in_front()
+        bc = self.bc
+
+        def steps(cfg, key, q, yt, seen, uia=False):
+            seen["hwnd"] = 4242
+            bc._music_quiet_minimize(4242, seen)
+            return "playing Example Song on YouTube Music, sir"
+        self.p(bc, "_music_quiet_play_steps", side_effect=steps)
+        bc._music_quiet_play({"name": "YouTube Music"}, "youtube_music",
+                             "example song", None)
+        self.minimize.assert_called_once_with(4242)
+        self.restore.assert_not_called()
+        self.assertFalse(bc._music_jarvis_window(8080))
+
     def test_a_window_the_player_owns_in_front_is_released_too(self):
         # A dialog of JARVIS's player window holding the foreground.
         self.fg[:] = [(6060, "")]
@@ -333,10 +417,10 @@ class ForegroundReleaseTests(MonolithGlobalsTestCase):
         self.fg[:] = [(999, "His Editor"), (5151, "Untitled - Google Chrome")]
         self.facts.side_effect = lambda h: (
             {"cls": "Chrome_WidgetWin_1", "iconic": False, "visible": True,
-             "root_owner": 5151} if h == 5151 else {})
+             "root_owner": 5151, "exe": "chrome.exe"} if h == 5151 else {})
         self.p(bc, "_open_url_in_browser", return_value="chrome")
         win = types.SimpleNamespace(_hWnd=5151, title="Apple Music")
-        self.p(bc, "_find_browser_window_matching", return_value=win)
+        found = self.p(bc, "_find_browser_window_matching", return_value=win)
         self.p(bc, "_opened_ledger", mock.Mock())
         self.p(bc, "_music_beat")
         self.p(bc.time, "sleep")
@@ -351,6 +435,34 @@ class ForegroundReleaseTests(MonolithGlobalsTestCase):
         self.minimize.assert_called_once_with(5151, release=True)
         self.restore.assert_not_called()
         self.assertEqual(bc._MUSIC_HIS_FOREGROUND["hwnd"], 999)
+        # Released AT ONCE - before the window was even found by title.
+        self.assertEqual(found.call_count, 1)
+
+    def test_the_open_never_minimizes_another_apps_new_window(self):
+        # Fix-up review (2026-12-14): an Electron app (same window class)
+        # he restores from the tray, or an Edge window, during the open is
+        # his - only a new window of the browser the launch used is not.
+        bc = self.bc
+        self.p(bc, "_window_handles_snapshot", return_value={999, 4242})
+        self.p(bc, "_open_url_in_browser", return_value="chrome")
+        self.p(bc, "_find_browser_window_matching", return_value=None)
+        self.p(bc, "_opened_ledger", mock.Mock())
+        self.p(bc, "_music_beat")
+        self.p(bc.time, "sleep")
+        cfg = {"name": "Apple Music", "tab_match": ["apple music"]}
+        for exe in ("discord.exe", "code.exe", "msedge.exe", None):
+            with self.subTest(exe=exe):
+                self.minimize.reset_mock()
+                self.fg[:] = [(999, "His Editor"), (7171, "His Chat")]
+                self.facts.side_effect = lambda h, exe=exe: (
+                    {"cls": "Chrome_WidgetWin_1", "iconic": False,
+                     "visible": True, "root_owner": 7171, "exe": exe}
+                    if h == 7171 else {})
+                with hands_off.fence("music:apple_music", max_s=5):
+                    hw = bc._music_quiet_open(cfg, "apple_music",
+                                              "https://music.apple.com/x", {})
+                self.assertIsNone(hw)
+                self.minimize.assert_not_called()
 
     def test_a_press_minimizes_a_shown_player_first(self):
         bc = self.bc

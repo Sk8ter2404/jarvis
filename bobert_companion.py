@@ -36716,16 +36716,23 @@ def _music_turn_says_playlist():
 def _music_uia_save_playlists(names, authoritative: bool = False) -> list:
     """Keep the library's playlist names (data/apple_playlists.json) - his
     "log every playlist" ask (2026-12-13): refreshed from EVERY Apple Music
-    page JARVIS reads, so a playlist he makes later is known next time. A
-    list SHORTER than the cached one is only taken from an ``authoritative``
-    (settled) read - a sidebar still filling in never shrinks the cache.
-    Never raises."""
+    page JARVIS reads, so a playlist he makes later is known next time. Only
+    an ``authoritative`` read replaces the cache; any other read is ADDED to
+    it (fix-up review 2026-12-14: a sidebar still filling in, or the
+    virtualised grid's rendered tiles, is never the whole library - a folder
+    playlist below the rendered rows must not drop out). Never raises."""
     try:
         from core import media_uia as _mu
         names = [n for n in (names or ()) if str(n or "").strip()]
         if not names:
             return []
-        if not authoritative and len(names) < len(_mu.load_playlist_cache()):
+        if not authoritative:
+            cached = _mu.load_playlist_cache()
+            new = [n for n in names if n not in cached]
+            if not new:
+                return names
+            names_all = cached + new
+            _mu.save_playlist_cache(names_all)
             return names
         _mu.save_playlist_cache(names)
         return names
@@ -36903,6 +36910,30 @@ def _apple_music_uia_play(cfg: dict, q: str, resolved) -> str | None:
 _APPLE_GRID_SCROLL_STEPS = (25, 50, 75, 100)
 
 
+def _apple_library_scan(hw) -> list:
+    """Every playlist the All Playlists page shows while its grid is
+    scrolled by UI Automation through _APPLE_GRID_SCROLL_STEPS (fix-up
+    review 2026-12-14: a folder playlist below the rendered rows that no
+    read had cached yet was never looked for), in page order, [] when
+    nothing could be scrolled or read. Never raises."""
+    out: list = []
+    try:
+        from core import media_uia as _mu
+        for pct in _APPLE_GRID_SCROLL_STEPS:
+            if not _mu.scroll_page(hw, pct):
+                break
+            _music_sleep(0.5)
+            rd = _mu.read(hw, ("Button", "Hyperlink"))
+            if not (rd.ok and rd.doc):
+                break
+            for n in _mu.library_playlists(rd):
+                if n not in out:
+                    out.append(n)
+    except Exception:
+        pass
+    return out
+
+
 def _apple_library_find(hw, playlist):
     """The read of the All Playlists page once ``playlist``'s grid tile
     shows (scrolling the grid by UI Automation when it is not rendered
@@ -37044,7 +37075,10 @@ def _apple_music_uia_playlist(cfg: dict, name: str,
                             f"I couldn't read your playlists there - {label} "
                             f"may need you to sign in in that window.")
                 cached = _mu.load_playlist_cache()
-                _music_uia_save_playlists(names, authoritative=settled)
+                # Fix-up review: the read is the sidebar plus the grid's
+                # RENDERED tiles, never the whole library - it is added to
+                # the cache, never replaces it.
+                _music_uia_save_playlists(names)
                 m = _mu.match_playlist(name, names)
                 if m.verdict != "match":
                     # Known from an earlier read but not on the page yet (a
@@ -37060,6 +37094,19 @@ def _apple_music_uia_playlist(cfg: dict, name: str,
                             names = names + [mc.name]
                             m = mc
                             rd = rd_more
+                if m.verdict != "match":
+                    # Never cached either (fix-up review 2026-12-14): read
+                    # the whole grid by scrolling, keep what it shows, and
+                    # match against all of it.
+                    more = [n for n in _apple_library_scan(hw)
+                            if n not in names]
+                    if more:
+                        names = names + more
+                        _music_uia_save_playlists(names)
+                        m2 = _mu.match_playlist(name, names)
+                        if m2.verdict == "match" and m2.name:
+                            rd = _apple_library_find(hw, m2.name) or rd
+                        m = m2
                 print(f"  [music] playlist {name!r}: {m.verdict} "
                       f"{m.name or list(m.closest)!r} ({m.score:.2f}) among "
                       f"{len(names)}{'' if settled else ' (unsettled read)'}",
@@ -37278,7 +37325,8 @@ _CHROME_WINDOW_CLASS = "Chrome_WidgetWin_1"
 
 def _music_window_facts(hwnd) -> dict:
     """Read-only facts about a real window: {"cls", "iconic", "visible",
-    "root_owner"}; {} when it is not a window (or unreadable). The
+    "root_owner", "exe"} ("exe": its process's file name, lower case, or
+    None when unreadable); {} when it is not a window (or unreadable). The
     window-table boundary - tests patch it. Never raises."""
     try:
         import ctypes
@@ -37289,18 +37337,38 @@ def _music_window_facts(hwnd) -> dict:
         buf = ctypes.create_unicode_buffer(256)
         u.GetClassNameW(h, buf, 256)
         root = int(u.GetAncestor(h, 3) or 0) & 0xFFFFFFFF   # GA_ROOTOWNER
+        exe = None
+        try:
+            k = ctypes.windll.kernel32
+            pid = ctypes.c_ulong(0)
+            u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+            ph = k.OpenProcess(0x1000, False, pid.value)  # QUERY_LIMITED_INFO
+            if ph:
+                try:
+                    path = ctypes.create_unicode_buffer(1024)
+                    size = ctypes.c_ulong(1024)
+                    if k.QueryFullProcessImageNameW(ph, 0, path,
+                                                    ctypes.byref(size)):
+                        exe = os.path.basename(path.value).lower() or None
+                finally:
+                    k.CloseHandle(ph)
+        except Exception:
+            exe = None
         return {"cls": buf.value, "iconic": bool(u.IsIconic(h)),
                 "visible": bool(u.IsWindowVisible(h)),
-                "root_owner": root or None}
+                "root_owner": root or None, "exe": exe}
     except Exception:
         return {}
 
 
 def _music_players_now(hw=None) -> set:
-    """JARVIS's open player windows: the recorded ones and ``hw``. Never
-    raises."""
+    """JARVIS's open MUSIC player windows: the recorded _MUSIC_SERVICE_KEYS
+    ones and ``hw``. Never a video window JARVIS opened (YouTube, Netflix
+    ...): he may be watching it, so a music play never minimizes it or takes
+    the foreground from it (fix-up review 2026-12-14). Never raises."""
     try:
-        mine = {h for h in _JARVIS_MEDIA_WINDOW_HWND.values() if h is not None}
+        mine = {_JARVIS_MEDIA_WINDOW_HWND.get(k) for k in _MUSIC_SERVICE_KEYS}
+        mine.discard(None)
         if hw is not None:
             mine.add(hw)
         return mine
@@ -37849,6 +37917,7 @@ def _music_quiet_open(cfg: dict, service_key: str, url: str, seen: dict):
         via = _open_url_in_browser(url, media=True)
         print(f"  [music] opened {cfg.get('name') or service_key} at "
               f"{url[:90]!r} (via {via})", flush=True)
+        exe = _MUSIC_BROWSER_EXE.get(str(via or "").split(":")[0])
         terms = cfg.get("tab_match")
         win = None
         released = False
@@ -37862,7 +37931,8 @@ def _music_quiet_open(cfg: dict, service_key: str, url: str, seen: dict):
         for i in range(40):
             _music_sleep(0.1)
             if not released:
-                released = _music_release_new_window(before, fg0=fg0)
+                released = _music_release_new_window(before, fg0=fg0,
+                                                     exe=exe)
             if i % 5 == 4:
                 win = (_find_browser_window_matching(terms, exclude=before)
                        if terms else None)
@@ -37882,21 +37952,31 @@ def _music_quiet_open(cfg: dict, service_key: str, url: str, seen: dict):
         return None
 
 
-def _music_release_new_window(before, hw=None, fg0=None) -> bool:
+# The browser process the launch used (_open_url_in_browser's "via").
+_MUSIC_BROWSER_EXE = {"chrome": "chrome.exe", "edge": "msedge.exe"}
+
+
+def _music_release_new_window(before, hw=None, fg0=None, exe=None) -> bool:
     """When the foreground is a window the open just made (``hw``, or a new
-    Chrome window: not in the non-empty ``before`` snapshot and not ``fg0``,
-    the foreground when the open started), minimize it with SW_MINIMIZE so
-    the foreground goes back to the window below (v3.0.38 live retest).
-    Never a window that was in front before the open. True when it did.
-    Never raises."""
+    Chrome-class window of the browser the launch used - process ``exe`` -
+    not in the non-empty ``before`` snapshot and not ``fg0``, the foreground
+    when the open started), minimize it with SW_MINIMIZE so the foreground
+    goes back to the window below (v3.0.38 live retest). Never a window that
+    was in front before the open, and never another app's window (fix-up
+    review 2026-12-14: VS Code, Discord, Teams, Slack, Edge ... share the
+    Chrome window class, and one he restores from the tray during the open
+    was not in the visible-window snapshot). True when it did. Never
+    raises."""
     try:
         _now = _foreground_now()
         fg = _now[0] if isinstance(_now, (tuple, list)) and _now else None
         if fg is None or fg == fg0 or fg in (before or ()):
             return False
-        if fg != hw and (not before or (_music_window_facts(fg) or {}).get(
-                "cls") != _CHROME_WINDOW_CLASS):
-            return False
+        if fg != hw:
+            f = (_music_window_facts(fg) or {}) if before and exe else {}
+            if (f.get("cls") != _CHROME_WINDOW_CLASS
+                    or str(f.get("exe") or "").lower() != exe):
+                return False
         if _minimize_no_activate(fg, release=True):
             print("  [music] the new player window took the foreground - "
                   "minimized it at once", flush=True)
@@ -50247,15 +50327,17 @@ def _loop_guard_mode() -> str:
 
 def _loop_guard_feed(guard, seen: int):
     """Feed ``guard`` every call this owner turn recorded after the first
-    ``seen`` of them. Returns (first reason or None, new ``seen``). Outside a
-    turn nothing is recorded, so nothing is judged. Never raises."""
+    ``seen`` of them - one reply round, so one batch (an effect repeated
+    inside one reply is what he asked for: "up a couple of notches").
+    Returns (first reason or None, new ``seen``). Outside a turn nothing is
+    recorded, so nothing is judged. Never raises."""
     try:
         frame = getattr(_turn_grounding, "frame", None)
         calls = list(frame.get("calls") or []) if frame else []
         seen = min(int(seen), len(calls))
         reason = None
         for (n, a) in calls[seen:]:
-            r = guard.check(n, a)
+            r = guard.check(n, a, batch=seen)
             reason = reason or r
         return reason, len(calls)
     except Exception:

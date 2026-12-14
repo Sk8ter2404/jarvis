@@ -441,6 +441,39 @@ class OriginalOverCoverTests(unittest.TestCase):
         ranked = sm.rank("same song", sm.candidates({"results": rows}))
         self.assertEqual(ranked[0][3]["artist"], "First Band")
 
+    # Fix-up review (2026-12-14): a row count or an earlier release date of
+    # a DIFFERENT artist never outranks the API's popularity order - only a
+    # title one artist clearly holds does. Invented names, real shapes.
+    def test_an_older_song_by_another_artist_never_outranks_the_api_first(self):
+        rows = [_dated("Night Shift", "New Star", "Night Shift - Album",
+                       "2019-03-29"),
+                _dated("Night Shift", "Old Rapper", "Old Rapper LP",
+                       "2013-11-05", "Hip-Hop/Rap")]
+        res, _ = _resolve("night shift",
+                          FakeItunes(search={"night shift": rows}))
+        self.assertEqual(res.track["artist"], "New Star")
+
+    def test_a_few_more_compilation_rows_never_outrank_the_api_first(self):
+        rows = [_dated("Greetings", "Big Ballad Singer", "Quarter Century",
+                       "2015-10-23"),
+                _dated("Greetings", "Soul Veteran", "Slow Lane Days",
+                       "1983-10-11", "R&B/Soul"),
+                _dated("Greetings", "Soul Veteran", "The Definitive Hits",
+                       "1983-10-11", "R&B/Soul")]
+        res, _ = _resolve("greetings", FakeItunes(search={"greetings": rows}))
+        self.assertEqual(res.track["artist"], "Big Ballad Singer")
+
+    def test_dominant_artist_needs_a_clear_lead(self):
+        cands = sm.candidates({"results": _COVER_ANSWER})
+        self.assertEqual(sm._dominant_artists(cands),
+                         {"glass harbor": sm.norm(_ORIGINAL)})
+        two_each = sm.candidates({"results": [
+            _dated("Same Song", "Band A", "A1", "2001-01-01"),
+            _dated("Same Song", "Band A", "A2", "2001-01-01"),
+            _dated("Same Song", "Band B", "B1", "1990-01-01"),
+            _dated("Same Song", "Band B", "B2", "1990-01-01")]})
+        self.assertEqual(sm._dominant_artists(two_each), {})
+
 
 if __name__ == "__main__":
     unittest.main()

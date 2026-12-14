@@ -188,6 +188,16 @@ class EffectRepeatTests(unittest.TestCase):
                 self.assertEqual(g.check(name, "example song"),
                                  f"repeat-effect {name} x2")
 
+    def test_a_repeat_inside_one_reply_round_is_not_a_loop(self):
+        # Fix-up review (2026-12-14): "[volume_up][volume_up]" in ONE reply
+        # is two notches he asked for; the same effect in a LATER round is.
+        g = LoopGuard()
+        for _ in range(3):
+            self.assertIsNone(g.check("volume_up", "", batch=0))
+        self.assertIsNone(g.check("get_time", "", batch=0))
+        self.assertEqual(g.check("volume_up", "", batch=3),
+                         "repeat-effect volume_up x4")
+
     def test_a_different_argument_is_a_new_effect(self):
         g = LoopGuard()
         self.assertIsNone(g.check("play_music", "Example Song"))

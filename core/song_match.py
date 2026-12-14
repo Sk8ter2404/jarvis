@@ -395,6 +395,39 @@ def _asked_cover(query) -> bool:
     return bool(set(norm(query).split()) & COVER_ASK_WORDS)
 
 
+# A title's DOMINANT artist (rank's tie break): this many of its non-cover
+# catalog rows (album, deluxe, hits, remix, live ...) and this many times the
+# rows of any other artist for that title.
+DOMINANT_MIN_ROWS = 4
+DOMINANT_RATIO = 3
+
+
+def _lead_artist(c) -> str:
+    """The first credited artist, normalised ("A & B" / "A, B" -> "a"). Pure."""
+    return norm(_ARTIST_SPLIT_RE.split(str(c.get("artist") or ""), 1)[0])
+
+
+def _dominant_artists(cands) -> dict:
+    """{bare title: lead artist} for the titles one artist clearly holds:
+    at least DOMINANT_MIN_ROWS non-cover rows of that title (any version
+    tag) and DOMINANT_RATIO times the rows of every other artist. A tie or a
+    small lead names nobody (the API's order decides). Pure."""
+    counts: dict = {}
+    for c in cands:
+        if _is_cover(c):
+            continue
+        per = counts.setdefault(split_title(c.get("name"))[0], {})
+        lead = _lead_artist(c)
+        per[lead] = per.get(lead, 0) + 1
+    out = {}
+    for bare, per in counts.items():
+        ns = sorted(per.values(), reverse=True)
+        runner = ns[1] if len(ns) > 1 else 0
+        if ns[0] >= DOMINANT_MIN_ROWS and ns[0] >= DOMINANT_RATIO * runner:
+            out[bare] = max(per, key=per.get)
+    return out
+
+
 def _key(c) -> tuple:
     return (split_title(c.get("name"))[0], norm(c.get("artist")))
 
@@ -419,9 +452,12 @@ def rank(query, cands) -> list:
     Equal scores (v3.0.38 live retest 2026-12-14: a bare "blinding lights"
     tied the original with a dozen covers, and iTunes listed a cover first
     and the original 8th) are broken by, in order: not a cover (_is_cover -
-    unless he asked for one, _asked_cover), the most catalog rows by that
-    artist for that title (the original sits on the album, the deluxe and
-    the hits), the earliest release date, then the API's order."""
+    unless he asked for one, _asked_cover), the title's DOMINANT artist
+    (_dominant_artists - only when one artist clearly holds the catalog for
+    that title), then the API's order (its popularity order: a row count or
+    an earlier release date is never a cross-artist tie break - the fix-up
+    review found "hello", "bad guy", "hurt" ... turning to an older or
+    more-compiled song by a different artist)."""
     readings = heard_parts(query)
     covers_ok = _asked_cover(query)
     rows = []
@@ -433,15 +469,14 @@ def rank(query, cands) -> list:
                 best = (s, ts, (t, a))
         if best is not None:
             rows.append((best[0], best[1], best[2], i, c))
-    per_song: dict = {}
-    for c in cands:
-        per_song[_key(c)] = per_song.get(_key(c), 0) + 1
+    dominant = _dominant_artists(cands)
 
     def _order(r):
         c = r[4]
         cover = 0 if covers_ok else int(_is_cover(c))
-        return (-round(r[0], 9), cover, -per_song.get(_key(c), 0),
-                str(c.get("released") or "") or "9999", r[3])
+        bare = split_title(c.get("name"))[0]
+        lead = 0 if dominant.get(bare) == _lead_artist(c) else 1
+        return (-round(r[0], 9), cover, lead, r[3])
     rows.sort(key=_order)
     seen, out = set(), []
     for s, ts, reading, _i, c in rows:
