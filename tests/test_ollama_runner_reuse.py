@@ -181,6 +181,12 @@ class NoUnpinnedGenerationCallsTests(unittest.TestCase):
                 # mention in a comment might, so require an actual post/request.
                 if not re.search(r"(requests\.post|urlopen|Request\()", window):
                     continue
+                # An unload (keep_alive 0, no prompt and no messages) generates
+                # nothing and loads nothing, so it has no window to pin.
+                near = src[m.start():m.end() + 200]
+                if (re.search(r'"keep_alive": 0\b', near)
+                        and not re.search(r'"(prompt|messages)"', near)):
+                    continue
                 line = src[:m.start()].count("\n") + 1
                 offenders.append(f"{rel}:{line}")
         self.assertEqual(

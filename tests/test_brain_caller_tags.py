@@ -98,6 +98,9 @@ RAW_CHAT_ALLOWED = {
         "_wedge_unload_vision_once": "D7 shed: model management "
                                      "(keep_alive 0), no generation",
     },
+    "core/brain_offline.py": {
+        "unload_models": "model management (keep_alive 0), no generation",
+    },
     "core/orchestrator.py": {
         "_ollama_call": "the orchestrator's local stage helper; caller= "
                         "declared by its callers (this scan)",
