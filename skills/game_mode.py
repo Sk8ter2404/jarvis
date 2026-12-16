@@ -562,6 +562,9 @@ def _keep_warm(tag: str) -> str:
             return True
         return False
 
+    from core import brain_offline
+    if brain_offline.is_offline():
+        return "brain offline - skipped"
     if not any(_same(m["name"]) for m in (_resident_models() or [])):
         return "not resident — skipped (a refresh now would BE a cold load)"
     try:

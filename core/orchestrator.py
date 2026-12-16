@@ -291,7 +291,10 @@ def _ollama_call(
     Proven live 2026-07-21; see core/ollama_opts for the incident record.
     """
     import urllib.request
+    from core import brain_offline
     from core.ollama_opts import chat_options
+    if brain_offline.blocked("orchestrator", caller):
+        raise brain_offline.BrainOffline("the local brain is offline")
     body = {
         "model": model,
         "stream": False,

@@ -522,6 +522,9 @@ class _OllamaEmbedder:
 
     def _embed_one(self, text: str, allow_evict: bool = False,
                    owner: bool = False) -> list[float]:
+        from core import brain_offline
+        if brain_offline.blocked("embedding", "rag"):
+            raise EmbedDeferred("the local brain is offline")
         coload = None
         if owner:
             _wait_owner_quiet()

@@ -1567,7 +1567,18 @@ def _successor_env(bc):
     plan to restore: a self-restart left the PC on High Performance
     (verified live). Handing the plan down lets
     bobert_companion._activate_high_performance_plan adopt it. None (inherit
-    unchanged) when there is nothing to hand down. NEVER raises."""
+    unchanged) when there is nothing to hand down. NEVER raises.
+
+    An offline brain crosses the restart too (core/brain_offline): the
+    successor is told it was not started by the owner."""
+    keep = False
+    try:
+        from core import brain_offline as _bo
+        keep = _bo.is_offline()
+        if keep:
+            os.environ[_bo.RESTART_ENV] = "1"
+    except Exception:
+        pass
     try:
         prior = getattr(bc, "_prior_power_plan_guid", None)
         hp = str(getattr(bc, "_HIGH_PERF_GUID", "") or "")

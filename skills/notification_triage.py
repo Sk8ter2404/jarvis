@@ -1057,6 +1057,14 @@ def _classify_with_llm(app: str, title: str, body: str) -> str | None:
     _system = ("You are a precise notification triage classifier. "
                "Respond with one of: urgent, fyi, newsletter, spam.")
 
+    # Brain offline: the notification is logged unsorted (the caller's path
+    # for "no verdict"), counted for the line JARVIS says when it is back, and
+    # NOT sent to Claude instead.
+    from core import brain_offline
+    if brain_offline.blocked("sorting", "notification_triage"):
+        brain_offline.note_held()
+        return None
+
     if _sorter_backend() == "claude":
         return (_classify_claude(_system, prompt)
                 or _classify_local(_system, prompt))

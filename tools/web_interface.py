@@ -1101,6 +1101,15 @@ def _awake_state(hud: dict) -> str:
     return "Unknown"
 
 
+def _brain_is_offline() -> bool:
+    """The owner's brain-offline switch (core/brain_offline)."""
+    try:
+        from core.brain_offline import is_offline
+        return bool(is_offline())
+    except Exception:
+        return False
+
+
 def _gpu_summary() -> dict:
     """One-shot VRAM/model summary via core.gpu_usage, or a graceful stub.
     Returns ``{"lines": [...], "bar": "..."}``; on any failure (module missing on
@@ -1134,6 +1143,7 @@ def build_status(hud_state_path: str, log_dir: str) -> dict:
         # resolved local model tag) - the same field the tray's AI menu reads.
         "model": _model_label(hud),
         "llm_backend": str(hud.get("llm_backend") or ""),
+        "brain_offline": _brain_is_offline(),
         "last_intent_tag": str(hud.get("last_intent_tag") or ""),
         "routing": (_gpu_summary_routing(gpu)),
         "now_playing": hud.get("now_playing", ""),

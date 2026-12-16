@@ -480,6 +480,7 @@ except Exception:  # pragma: no cover - defensive fallback when an optional modu
 # _autocorrect_protected): the shared risk table, and the "turn it off" with no
 # referent question (_run_pronoun_switch_shortcut).
 from core import action_risk as _action_risk  # noqa: E402
+from core import brain_offline as _brain_off  # noqa: E402
 from core import pronoun_switch as _pronoun_switch  # noqa: E402
 # Exact invented-name -> real-name table, consulted before the fuzzy layer
 # when ACTION_ALIASES is on (v3 W04, see _runner in parse_and_run_actions).
@@ -6240,6 +6241,12 @@ def _dispatch_tray_command(cmd: str, entry: dict) -> None:
         print("  [tray] enter_standby — sleep + standby flags set")
     elif cmd == "force_wake":
         _force_wake(speak=True, source="tray")
+    elif cmd in ("brain_offline", "brain_online"):
+        # Also the door for another program that needs the graphics card
+        # (a render job): it sends brain_offline, and brain_online only if it
+        # was the one that sent brain_offline.
+        _brain_power_set(cmd == "brain_offline",
+                         str(entry.get("source") or "tray"))
     elif cmd in ("restart", "shutdown"):
         # LLM-INDEPENDENT CONTROL PLANE (2026-07-14). Restart and shutdown were
         # reachable ONLY as voice/inject ACTIONS — which means they first pass
@@ -24879,12 +24886,16 @@ def _ollama_chat_bounded(model, messages, *, caller: str = "",
     import ollama
     from core.ollama_opts import chat_options as _chat_options
     _oc_name, _oc_bg = _lt.resolve_caller(caller, background)
+    if _brain_off.blocked("ollama-chat", _oc_name):
+        raise _brain_off.BrainOffline("the local brain is offline")
     if _oc_bg and _bg_brain_paused("ollama-chat", _oc_name):
         # Raise like a refused call: every caller's except degrades already.
         raise RuntimeError("background brain calls are paused (brain wedge, "
                            "memory pressure)")
     client = ollama.Client(host=LOCAL_LLM_BASE_URL, timeout=_OLLAMA_CHAT_TIMEOUT_S)
     with _lt.call_scope(caller, background) as (_cn, _cb), _lt.slot():
+        if _brain_off.blocked("ollama-chat", _cn):
+            raise _brain_off.BrainOffline("the local brain is offline")
         resp = client.chat(
             model=model, messages=messages,
             options=_chat_options(model, extra={"num_ctx": _local_num_ctx(model)}),
@@ -26386,6 +26397,8 @@ def _call_local_llm(system: str, messages: list, max_tokens: int = 500, *,
                                       caller, background)
     if _bg_text:
         return _bg_text
+    if _brain_off.blocked("chat", _lt.resolve_caller(caller, background)[0]):
+        return None
     if not _ollama_alive():
         _ollama_selfheal_async()   # mid-session death: restart in background
         _ollama_install_async()    # (no-op when the binary is present+installed)
@@ -26445,6 +26458,10 @@ def _call_local_llm(system: str, messages: list, max_tokens: int = 500, *,
                     yet produced no content (exactly what gemma4:26b-a4b-it-qat's
                     Q4_0 build did, muting the local brain on 2026-07-09).
           'fail'  → HTTP error, read timeout, or exception (treat as down)."""
+        # Asked again here: a background call may have waited for its slot
+        # while the brain was taken offline.
+        if _brain_off.blocked("chat", _declared[0]):
+            return (None, "fail")
         # One builder for this call AND the idle re-prime: options via
         # core.ollama_opts.chat_options with num_ctx pinned by _local_num_ctx,
         # keep_alive "20m", think per model family. See _local_chat_payload.
@@ -26767,6 +26784,8 @@ def _local_unavailable_message() -> str:
     answer AND the cloud isn't an option either. Specific when we have evidence
     Smart App Control blocked the runner this boot; generic otherwise. Never
     fabricates an answer to the user's actual question."""
+    if _brain_off.is_offline():
+        return _brain_off.SPOKEN_OFFLINE
     if _sac_blocked_local_recently():
         return ("Windows Smart App Control blocked my local model this boot, "
                 "sir — and I can't reach the cloud either, so I'm unable to "
@@ -26889,6 +26908,9 @@ def _warm_up_local_llm_async() -> None:
             or _is_staging()):
         return
     if not LOCAL_LLM_FALLBACK:
+        return
+
+    if _brain_off.blocked("warm-up", "boot"):
         return
 
     def _do() -> None:
@@ -27233,6 +27255,8 @@ def _call_local_vision_raw(question: str, png_images: list[bytes],
         _caller_frame = _caller_frame.f_back or _caller_frame
     _note_untagged_local_call("vision", _caller_frame)
     _vis_name, _vis_bg = _lt.resolve_caller(caller, background)
+    if _brain_off.blocked("vision", _vis_name):
+        return None
     if _vis_bg and _bg_brain_paused("vision", _vis_name):
         return None
     _lt.wait_for_quiet()
@@ -27303,6 +27327,8 @@ def _call_local_vision_raw(question: str, png_images: list[bytes],
     # images EXACTLY as sent.
     try:
         with _lt.call_scope(caller, background) as (_cn, _cb), _lt.slot():
+            if _brain_off.blocked("vision", _cn):
+                return None
             try:
                 b64_images = [base64.standard_b64encode(p).decode("utf-8") for p in png_images]
                 payload = {
@@ -27586,6 +27612,8 @@ def _wedge_probe(model_tag: str, why: str) -> bool:
     runner can answer a 1-token request while every real turn still hangs,
     and clearing the counter on the probe then kept the 2-timeout reap from
     ever firing (verifier, 2026-12-10)."""
+    if _brain_off.blocked("probe", "wedge"):
+        return False
     ok = False
     t0 = time.perf_counter()
     try:
@@ -29897,6 +29925,8 @@ def _post_prime(payload: dict) -> tuple:
     prefix the next turn wants). Both bodies come from _local_chat_payload,
     so num_ctx is pinned (chat_options / _local_num_ctx) exactly as on a
     turn and a prime can never reload the runner. Never raises."""
+    if _brain_off.blocked("re-prime", "idle_reprime"):
+        return (False, 0, -1, None, "brain-offline")
     t0 = time.perf_counter()
     try:
         with _lt.TRACKER.track(count=False):
@@ -29937,6 +29967,8 @@ def _reprime_skip_reason(quiet: bool = False) -> str | None:
         return "disabled"
     if not LOCAL_LLM_FALLBACK:
         return "local-off"
+    if _brain_off.is_offline():
+        return "brain-offline"
     try:
         if not _chat_takes_local_branch():
             return "route"
@@ -30536,6 +30568,12 @@ def _call_llm(user_text: str) -> str:
     _stream_spoken_prefix[0] = ""
     # Brain glow: whichever generate answers THIS turn notes itself below.
     _turn_brain_tls.served = None
+    # Brain offline (v3.0.40): a turn the local brain would answer gets one
+    # fixed line. No model is loaded and the turn does not go to Claude.
+    if (_brain_off.is_offline()
+            and (AI_BACKEND == "ollama" or _chat_takes_local_branch())):
+        print("  [brain-offline] turn answered with the offline line")
+        return _brain_off.SPOKEN_OFFLINE
     conversation_history.append({"role": "user", "content": user_text})
     # Trim BEFORE the API request, not just after (line ~9750). A boot-time /
     # follow-up-loop assistant-only append can leave conversation_history
@@ -56342,6 +56380,8 @@ def _local_complete(system: str, messages: list, *, max_tokens: int = 220,
         if not LOCAL_LLM_FALLBACK:
             return None
         _lc_name, _lc_bg = _lt.resolve_caller(caller, background)
+        if _brain_off.blocked("complete", _lc_name):
+            return None
         if _lc_bg and _bg_brain_paused("complete", _lc_name):
             return None
         if local_only and not _is_loopback_url(LOCAL_LLM_BASE_URL):
@@ -56371,6 +56411,8 @@ def _local_complete(system: str, messages: list, *, max_tokens: int = 220,
         timeout = (min(5.0, t), t)
         _note_untagged_local_call("complete", sys._getframe(1), caller)
         with _lt.call_scope(caller, background) as (_cn, _cb), _lt.slot():
+            if _brain_off.blocked("complete", _cn):
+                return None
             did_post = True
             with _lt.TRACKER.track():
                 r = requests.post(f"{LOCAL_LLM_BASE_URL}/api/chat",
@@ -60900,6 +60942,9 @@ def _handle_sleep_standby(injected_text: str | None):
         # priority order (late-night repeat > morning-first > mid-print >
         # looking-away > variety bank). The wake text is passed so the variety
         # picker can read stress markers (rushed / frustrated → terse ack).
+        # "Jarvis, wake up" out of standby wakes an offline brain too; his
+        # name alone does not.
+        _handle_brain_power(text)
         _greeting, _vol = context_aware_greeting(
             from_standby=_was_standby, wake_text=text)
         print(f"  [wake] greeting='{_greeting}' vol={_vol}")
@@ -60959,6 +61004,69 @@ def _handle_ambient_music(text: str) -> bool:
             return True
     # Either way, the music transcription itself isn't speech to respond to.
     set_state("idle")
+    return True
+
+
+def _brain_unload_worker() -> None:
+    """Empty the graphics card after the switch went on. Asked again a few
+    times: a reply already being written when he said it keeps the model loaded
+    until it ends. Stops as soon as nothing is loaded or he woke it."""
+    for wait_s in (0.0, 5.0, 20.0, 40.0):
+        if wait_s:
+            time.sleep(wait_s)
+        if not _brain_off.is_offline():
+            return
+        n = _brain_off.unload_models(LOCAL_LLM_BASE_URL)
+        print(f"  [brain-offline] models asked to unload: {n}")
+        if not n:
+            return
+
+
+def _brain_power_set(offline: bool, source: str = "", *,
+                     speak: bool = False) -> str:
+    """Take the local brain offline (and off the graphics card) or bring it
+    back (core/brain_offline). The one place the switch is flipped: voice, and
+    the tray inbox commands brain_offline / brain_online. The load and the
+    unload run on a thread. Returns the line that says what happened; spoken
+    only with ``speak``. Never raises."""
+    if offline:
+        if not _brain_off.set_offline(source):
+            line = "I couldn't take my brain offline, sir."
+        else:
+            print(f"  [brain-offline] ON ({source or 'unnamed'})")
+            threading.Thread(target=_brain_unload_worker,
+                             name="brain-unload", daemon=True).start()
+            line = ("My brain is offline, sir. It stays off until you say "
+                    "'wake up'.")
+    elif not _brain_off.is_offline():
+        line = "My brain is already online, sir."
+    elif not _brain_off.set_online():
+        line = "I couldn't bring my brain back online, sir."
+    else:
+        print(f"  [brain-offline] OFF ({source or 'unnamed'})")
+        held = _brain_off.take_held()
+        _LOCAL_WARMUP_TRIGGERED[0] = False
+        _warm_up_local_llm_async()
+        line = "Waking my brain, sir. Give me a few seconds."
+        if held:
+            line += (f" {held} notification{'' if held == 1 else 's'} came "
+                     f"in while it was off.")
+    if speak:
+        try:
+            _speak(line)
+        except Exception as _e:
+            print(f"  [brain-offline] line not spoken: {type(_e).__name__}")
+    return line
+
+
+def _handle_brain_power(text: str, *, speak: bool = True) -> bool:
+    """The spoken / typed form: True when ``text`` was a brain command and
+    was carried out. "Wake up" is one only while the brain is offline, so it
+    keeps its old meaning otherwise."""
+    cmd = _brain_off.match_command(text)
+    if cmd is None or (cmd == "online" and not _brain_off.is_offline()):
+        return False
+    _brain_power_set(cmd == "offline", "his words", speak=speak)
     return True
 
 
@@ -62628,6 +62736,13 @@ def main():  # pragma: no cover - boot entrypoint + infinite main event loop (si
     except Exception as _e:
         print(f"  [ollama-env] ensure-cap failed (non-fatal): {_e}")
 
+    # Starting JARVIS wakes an offline brain; a self-restart does not.
+    if os.environ.pop(_brain_off.RESTART_ENV, "") == "1":
+        if _brain_off.is_offline():
+            print("  [brain-offline] self-restart: the brain stays offline")
+    elif not _is_staging() and _brain_off.set_online():
+        print("  [brain-offline] OFF (startup)")
+
     # Non-blocking: confirm the LOCAL brain actually generates (not just that
     # /api/tags answers) and warm it resident so the first fallback turn is
     # fast. Daemon thread — never delays boot; gated off in staging/test.
@@ -63530,6 +63645,9 @@ def main():  # pragma: no cover - boot entrypoint + infinite main event loop (si
                 # (b) the phrase must match with word boundaries — so casual
                 # mentions like "if I say stop listening it should…" don't
                 # trigger sleep mid-explanation.
+                if _handle_brain_power(text):
+                    set_state("idle")
+                    continue
                 if _handle_sleep_triggers(text):
                     continue
 
