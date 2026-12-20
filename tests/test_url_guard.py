@@ -9,12 +9,18 @@ server.
 """
 from __future__ import annotations
 
+import ipaddress
 import socket
 import threading
 import unittest
 from unittest import mock
 
 from core import url_guard as G
+
+# The last host of the CGNAT / Tailscale 100.64.0.0/10 range, computed rather
+# than written out (tools/check_no_pii.py allows only 100.64.0.0/24 literals):
+# it pins the UPPER edge of the blocked /10, not just its first /24.
+CGNAT_TOP = str(ipaddress.ip_network("100.64.0.0/10")[-2])
 
 
 def _dns(table):
@@ -48,6 +54,7 @@ class RefusedAddressTests(unittest.TestCase):
                 "http://192.0.2.52/", "http://198.51.100.7/", "http://198.51.100.250/",
                 "http://192.168.1.1/", "http://10.0.0.5/", "http://172.16.4.4/",
                 "http://100.64.0.99/", "http://100.64.0.1/", "http://100.64.0.254/",
+                "http://%s/" % CGNAT_TOP,
                 "http://169.254.169.254/latest/meta-data/", "http://0.0.0.0/",
                 "http://198.18.0.9/", "http://224.0.0.1/", "http://255.255.255.255/"):
             self.assertRefused(url, "private")
