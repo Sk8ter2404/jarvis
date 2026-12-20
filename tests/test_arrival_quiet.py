@@ -1,6 +1,6 @@
 """core/arrival_quiet.py: the quiet period after he arrives (v3.0.10).
 
-Live 2026-10-29 07:21-07:23: the "while you were away" recap, the morning
+A live turn: the "while you were away" recap, the morning
 briefing, an anticipation pattern offer and a stretch nudge inside 90 s. The
 arrival briefing stamps note_arrival(); the stretch nudge and the offers wait
 ARRIVAL_QUIET_MINUTES (core/config.py, read live; 0 = off).

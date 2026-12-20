@@ -44,7 +44,7 @@ never goes into the repo). Stdlib only.
 "[turn-flags] KEY=value ..." line (the monolith's _log_turn_flags); a session
 without one (older logs, or a key it did not print) groups as "?".
 
-The 2026-10-01 15:16:47 turn is excluded by default (attributed to Plan A's
+The 2026-10-01 turn is excluded by default (attributed to Plan A's
 own live benchmark, unverified); --no-default-exclude keeps it.
 
 COVERAGE: JARVIS deletes all but its newest LOG_KEEP_COUNT (50) .log files at

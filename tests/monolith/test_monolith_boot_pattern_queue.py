@@ -1,4 +1,4 @@
-"""n20-F6 (live 11-17 19:51:29) - BOOT_PATTERN_VIA_QUEUE: the boot-time day/hour
+"""n20-F6 (a live turn) - BOOT_PATTERN_VIA_QUEUE: the boot-time day/hour
 pattern remark and the habit offer were spoken straight to the speaker, before
 listening was ready and past every hold (room talk, presence, a game). On (the
 default) they go through the proactive queue as source "pattern_offer"; an

@@ -9,7 +9,7 @@ skills/standby_audio_detect.should_refuse_wake) that only accepted "jarvis"
 as the FIRST word (or "hey / ok / okay jarvis"), plus a regex stripper
 (core/fast_paths._WAKE_LEAD_RE) with its own idea of the same lead.
 
-Live 2026-10-01 20:57: "What Jarvis what model are you?" was dropped as
+A live turn: "What Jarvis what model are you?" was dropped as
 overheard audio in wake-word mode ("[bg-audio] wake-word mode — ignoring
 non-wake utterance") — a spoken interjection before the name is normal
 speech, and Whisper writes it down.

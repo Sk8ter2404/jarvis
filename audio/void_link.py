@@ -46,7 +46,7 @@ THE ONLY INTERPRETATIONS THE DATA SUPPORTS
                        Anything else is garbage -> UNKNOWN, never a parse.
   reply[4] == 0x01  -> link UP   (appeared exactly at link-up, 20:21:37)
   reply[4] == 0x02  -> link UP (seen at 10-13% battery and rising - low battery
-                       or charging; the meaning past 'up' is not known). MEASURED 2026-10-19 11:14: 15 of
+                       or charging; the meaning past 'up' is not known). MEASURED 2026-10-19: 15 of
                        15 samples 64000ab102 / 64000aa102 while the owner was
                        wearing and using the headset ("the headset is on
                        though. I'm using it right now", 10:46), battery byte

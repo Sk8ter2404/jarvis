@@ -1,7 +1,7 @@
 """core/ct2_host.py - every CTranslate2 call on a CUDA model runs on ONE
 thread that never exits (v2.0.180).
 
-THE CRASH (v2.0.179, 2026-10-04 20:40, crash dumps): the self-diagnostic's
+THE CRASH (v2.0.179, 2026-10-04, crash dumps): the self-diagnostic's
 throwaway ``probe-stt`` thread decoded on cuda:1 and EXITED; CTranslate2's
 per-thread CUDA destructors ran in the loader's thread teardown, threw (no
 CUDA context) and the process aborted. A thread that exits must never own

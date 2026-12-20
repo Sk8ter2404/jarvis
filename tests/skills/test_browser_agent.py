@@ -341,7 +341,7 @@ class IntentAndGuardThroughActionsTests(unittest.TestCase):
         runner.assert_not_called()   # refused before ever submitting
 
     def test_a_bare_hand_off_asks_instead_of_browsing(self):
-        # Live 2026-10-28 15:58: [ACTION: browser_task, pass over to Clog]
+        # A live turn: [ACTION: browser_task, pass over to Clog]
         # (the STT's "Clog" for "Claude") DuckDuckGo-ed "Clog" for ~47 s.
         for task in ("pass over to Clog", "No, just pass over to Clog for me.",
                      "send it to Claude please", "hand that over to my boss"):

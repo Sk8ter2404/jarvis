@@ -58,7 +58,7 @@ os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 # cv2.ocl.setUseOpenCL(False) after `import cv2` below is PER-THREAD in OpenCV
 # 4 (measured: main thread False, any other thread still True), so the face
 # tracker's own thread kept running the Haar cascade through OpenCL and threw
-# "OpenCL error CL_OUT_OF_RESOURCES" from detectMultiScale (live 12:01, 12:03).
+# "OpenCL error CL_OUT_OF_RESOURCES" from detectMultiScale (a live turn).
 # This switch is read once when cv2 loads and covers the whole process, and
 # the helper processes JARVIS starts inherit it. setdefault: an explicit
 # choice wins.
@@ -112,7 +112,7 @@ def _read_lock_pid(path, max_retries=10, retry_delay=0.05):
     pre-fix code treated empty as 'stale' and deleted the lock — the
     winner's subsequent os.write(fd, pid) then wrote into an unlinked
     inode while the loser claimed a fresh O_EXCL. Both processes thought
-    they owned the singleton (observed 2026-05-29 19:14: PIDs 45196 +
+    they owned the singleton (observed 2026-05-29: PIDs 45196 +
     39540 spawned in the same millisecond, watchdog caught the duplicate).
 
     Retry budget (10 × 50ms = 500ms) easily covers the microsecond gap
@@ -146,7 +146,7 @@ def _read_lock_pid(path, max_retries=10, retry_delay=0.05):
 # death — so a force-killed-but-hung process keeps holding it. That is what
 # makes this immune to the duplicate-instance race the old PID-file approach
 # had (a half-killed process ran its atexit handler, deleted jarvis.lock, then
-# hung; a second instance found no lock and booted — observed 2026-05-30 10:58).
+# hung; a second instance found no lock and booted — observed 2026-05-30).
 #
 # The OS lock lives on a DEDICATED file (jarvis.singleton.lock) that NOTHING
 # ever reads — on Windows byte-range locks are mandatory, so any reader of a
@@ -248,7 +248,7 @@ def _early_boot_singleton_lock():  # pragma: no cover - boot entry: real OS byte
     # already holds — Windows byte-range locks are per-handle, so that lock
     # FAILS even for the same process, the code thinks 'another JARVIS holds
     # it', and sys.exit(0)s mid-import, killing the whole process (observed
-    # 2026-05-30 11:10: PID 38888 self-terminated this way). The env sentinel
+    # 2026-05-30: PID 38888 self-terminated this way). The env sentinel
     # is process-wide (shared across all module objects), so the re-import
     # short-circuits to a no-op. The old O_EXCL code survived this via
     # `if old_pid == os.getpid(): return True`; this is the equivalent.
@@ -1435,7 +1435,7 @@ PROACTIVE_REQUIRE_FACE  = True   # only comment if a webcam can see you
 # this many seconds — no longer any single-frame cascade hit (2026-09-30).
 PROACTIVE_FACE_FRESH_S  = 60
 # The owner must ALSO have spoken to JARVIS (an accepted MIC turn) within this
-# window. 2026-09-30 09:56 / 09:59: two remarks to an empty room — the owner
+# window. 2026-09-30: two remarks to an empty room — the owner
 # was away and had not said a word all session, while a face-like blob kept
 # the camera gate open. 20 min: a remark is designed to land 3-15 min into a
 # quiet spell (PROACTIVE_MIN_SILENCE..PROACTIVE_MAX_SILENCE; at the ramp's
@@ -2382,7 +2382,7 @@ def _persist_budget_history_trim(fitted) -> int:
     whole again once the window is - and only when those messages are still
     the front of the live list.
 
-    2026-11-17 (live 16:11:01, 6 messages deleted by a turn whose overflow
+    2026-11-17 (a live turn, 6 messages deleted by a turn whose overflow
     one routed section explained): kept only when the trim was the
     history's OWN (``history_overflow``: with every section part out, the
     whole history still overflows, so every turn would). A trim this turn's
@@ -4468,7 +4468,7 @@ def _recall_action_note(user_text: str) -> str:
     """RECALL_ACTION_GROUNDING (v3.0.10): for a recall or surprise question
     about what just happened, a prompt note listing the actions of the last
     minute and their results (core.recall_actions.recall_action_note). Live
-    2026-10-29 18:54:51, 14 s after the robot's speak action ran, "... sent
+    2026-10-29, 14 s after the robot's speak action ran, "... sent
     it over to the robot?" was answered "a bit of a misinterpretation".
     "" when off, when the line is no such question or nothing ran. Logs a
     count only. Never raises."""
@@ -5233,7 +5233,7 @@ def _now_doing_label(state: str) -> str:
     """Build the now_doing string for the holographic now_doing ring.
     Thinking includes the active LLM model name so the user can tell at a
     glance whether Claude or local LLM is on the wire (jarvis_todo.md
-    2026-05-29 18:05 — 'are you working' confusion fix)."""
+    2026-05-29 — 'are you working' confusion fix)."""
     s = (state or "idle").lower()
     if s == "thinking":
         # Show the RESOLVED local tag, not the vestigial OLLAMA_MODEL constant
@@ -5290,11 +5290,11 @@ _hud_state_cache: dict = {
     "state": "Idle", "now_playing": "", "timers": [],
     "mic_level": 0.0, "active_action": "",
     # now_doing — single-string realtime status for the holographic HUD's
-    # now_doing ring (jarvis_todo.md 2026-05-29 18:05). Combines current
+    # now_doing ring (jarvis_todo.md 2026-05-29). Combines current
     # high-level state with EXECUTING: <action> while a handler is on the
     # wire. Written by set_state() and parse_and_run_actions().
     "now_doing": "IDLE",
-    # Ticker fields (jarvis_todo.md 2026-05-27 06:15 — ticker line):
+    # Ticker fields (jarvis_todo.md 2026-05-27 — ticker line):
     # recent_action remains set after an action completes so the HUD can
     # show 'last: X (Ns ago)' even when no action is currently running.
     "recent_action": "", "recent_action_at": 0.0,
@@ -5306,7 +5306,7 @@ _hud_state_cache: dict = {
     "last_transcript": "", "last_transcript_at": 0.0,
     # Rolling 5-entry transcript history — most-recent-last. Drives the
     # holographic HUD v2 scrolling transcript panel (jarvis_todo.md
-    # 2026-05-29 09:18 holographic_hud_v2). Appended to in the main loop
+    # 2026-05-29 holographic_hud_v2). Appended to in the main loop
     # alongside last_transcript; capped at 5 entries on write.
     "transcript_history": [],
     # Last [intent:xxx] tag parsed from the most recent LLM reply (see
@@ -5314,11 +5314,11 @@ _hud_state_cache: dict = {
     "last_intent_tag": "",
     # Last spoken JARVIS reply — published from _speak() right before TTS.
     # Surfaces in the holographic overlay's center text panel (the "what
-    # JARVIS just said" half of the spec for jarvis_todo.md 2026-05-27 09:18).
+    # JARVIS just said" half of the spec for jarvis_todo.md 2026-05-27).
     "last_spoken": "", "last_spoken_at": 0.0,
     # TTS playback amplitude (0.0–1.0) — published from play_with_lipsync()
     # at ~30 Hz during speech. Drives the speaking-state ring brightness in
-    # the arc-reactor HUD (jarvis_todo.md 2026-05-27 07:31, arc_reactor_hud).
+    # the arc-reactor HUD (jarvis_todo.md 2026-05-27, arc_reactor_hud).
     "tts_amplitude": 0.0,
     # System-tray applet (tray.py) status flags. Republished by a tiny
     # background thread that polls the system_monitor + bambu_monitor
@@ -6870,7 +6870,7 @@ def _tray_state_publisher():
 #  FACE TRACKING  (Kinect RGB camera + OpenCV face detection)
 # ──────────────────────────────────────────────────────────────────────────
 
-# CUDA face-detection investigation (jarvis_todo 2026-05-29 13:34, closed
+# CUDA face-detection investigation (jarvis_todo 2026-05-29, closed
 # 2026-05-29). Verdict: stay on CPU. cv2.cuda.CascadeClassifier does exist in
 # opencv-contrib's CUDA build and the 3090 would happily run it, but:
 #   1. The pip-installable `opencv-python` / `opencv-contrib-python` wheels
@@ -8023,7 +8023,7 @@ _webcam_fingerprint_leaky_enums = [0]
 # those into free SetupAPI probes instead of leaky DirectShow enumerations.
 #
 # THIS EXISTS BECAUSE THE PATH WAS UNOBSERVABLE, and that is not a small thing.
-# A soak reported on 2026-09-06 04:32-04:55 that "under the full amplifier
+# A soak reported on 2026-09-06 that "under the full amplifier
 # condition (camera permanently unavailable, producer retrying opens forever)
 # mfksproxy was 2 -> 2, +0.000/min over 17.2 min". It was not. At 04:31:14 the
 # preflight had already logged "camera index 0: failed to open in 2.0s -
@@ -8554,7 +8554,7 @@ except Exception:      # pragma: no cover - core/ always ships with the monolith
 # turn that has already cost this owner an evening.
 #
 # For contrast, the three restarts that opened this same webcam BEFORE the
-# 2026-09-05 camera-open rewrite (2026-09-04 23:09, 2026-09-05 00:48, 00:52)
+# 2026-09-05 camera-open rewrite (2026-09-04, 2026-09-05, 00:52)
 # logged exactly ONE boot-window failure each, and it was the boot sweep's:
 # open +70/+75/+99 s, i.e. 18-48 s after that sweep fired, against 8-12 s
 # after it now. (The right camera was then absent from CAMERAS from 09-05
@@ -8571,7 +8571,7 @@ except Exception:      # pragma: no cover - core/ always ships with the monolith
 # second in-process handle on the camera the producer already holds (measured
 # separately at 98.6-99.5% producer read failures; the tile now declines that
 # open and says so - "[kinect-preview] <slot> tile: declined N own-handle
-# open(s)"). Verified live on the 2026-09-06 07:55:26 restart, the first one
+# open(s)"). Verified live on the 2026-09-06 restart, the first one
 # after that gate: right webcam opened 07:55:49, the tile decline was logged in
 # the same second, and the next 32 minutes - covering the 60 s boot sweep AND
 # the first 30-minute interval sweep (08:25:41, which completed in 3 s) -
@@ -9900,8 +9900,8 @@ _KINECT_PREVIEW_TILE_REUSE_MAX_AGE = 2.0   # s; an older cache counts as absent
 # the same iteration, so at composite time its cache is one whole loop period
 # old, and on the first iteration it does not exist at all. On this rig the
 # primary is the LEFT ExampleCam and the non-primary is the RIGHT USB 2.0 Camera,
-# which is why 8 boots out of 8 - EVERY boot in the 2026-09-05 22:00 ->
-# 2026-09-06 07:50 log window in which the producer actually held the right
+# which is why 8 boots out of 8 - EVERY boot in the 2026-09-05 ->
+# 2026-09-06 log window in which the producer actually held the right
 # camera AND the tile had a right slot (22:38:43, 22:41:10, 23:20:21, 02:13:45,
 # 02:23:17, 04:56:21, 06:01:36, 06:12:37) - logged a RIGHT read failure 7-13 s
 # after "[kinect-preview] webcam tiles resolved by name", and not one of them
@@ -12767,7 +12767,7 @@ def find_camera_locking_processes() -> list[str]:
 # and a hub-reset storm is exactly the case where 2 s is wrong: every failed
 # reopen landed on a bus that was still re-enumerating and reset it again,
 # about once a minute for half an hour (Kernel-PnP 1010 on the top hub of the
-# owner's chain, 2026-09-29 15:20-15:48). The gate's rules - 30 -> 60 -> 120
+# owner's chain, 2026-09-29). The gate's rules - 30 -> 60 -> 120
 # -> 300 -> 600 s after a failure, NO timer retries while a locking app holds
 # the device (it is polled instead), the USB-storm cool-down - are in
 # core/camera_gate.py. This function is still the ONE writer of
@@ -14103,7 +14103,7 @@ def _face_tracking_thread_body():
                         # _camera_backend_notes for why those went missing for
                         # every opener after the first, and what that hid. (The
                         # +9 s contender was the side tile's own-handle open;
-                        # once it was gated, the 2026-09-06 07:55:26 restart
+                        # once it was gated, the 2026-09-06 restart
                         # logged NO boot-window failures at all.)
                         gap_str = (f"{time_since_good:.1f}s since last frame"
                                    if time_since_good >= 0 else "no good frame yet")
@@ -15446,7 +15446,7 @@ def _update_check_thread():
 
 
 # ── Audio-device announcement governor (2026-09-29) ─────────────────────────
-# Live 2026-09-29 15:20-15:29: a desk microphone's Windows ENDPOINT flapped
+# A live turn: a desk microphone's Windows ENDPOINT flapped
 # Active <-> NotPresent every ~20-40 s, Windows bounced the default recording
 # device between it and a powered-off headset's still-Active endpoint, and
 # JARVIS spoke 17 audio-device sentences in ~10 minutes to an empty room
@@ -16243,7 +16243,7 @@ def _device_change_sentence(parts) -> str:
     2026-11-17 (overhaul speech-mic-announce). One press usually moves both
     defaults, and the two sentences used to be enqueued one after the other
     through the flap governor, which keeps only the NEWEST held sentence -
-    live 11-16 09:33:38 "Switched to <the desk mic>" (where he is HEARD) was
+    a live turn "Switched to <the desk mic>" (where he is HEARD) was
     superseded by "Switched to <the speakers>" and never said. The same
     device both ways is one plain sentence (the headset: "Switched to your
     headset, sir."); two devices are named in one; each loss clause once."""
@@ -16274,7 +16274,7 @@ def _announce_device_change(prev_name: str, new_name: str,
 
 
 # ── Owner-confirmed switches (2026-11-17, overhaul actions-09) ─────────────
-# Live 11-17 17:12:19 he said "switch the microphone to <the desk mic>";
+# A live turn he said "switch the microphone to <the desk mic>";
 # use_desk_mic moved the Windows default and answered "Listening on <the desk
 # mic> now, sir." at 17:12:22. The refresh pass followed the move
 # at 17:12:33 and queued the neutral "Switched to <the desk mic>, sir.",
@@ -16368,7 +16368,7 @@ def _announce_device_changes(switches) -> None:
 
 
 # ── A newly plugged microphone is asked about, not followed (2026-11-17) ──
-# Overhaul speech-mic-announce. Live 11-17 17:09:57 a "USB microphone" became
+# Overhaul speech-mic-announce. A live turn a "USB microphone" became
 # Active and the Windows default; 17:10:23 JARVIS moved onto it ("Switched to
 # USB microphone") and listened there until he typed the switch back. Following
 # the default is the design (the Stream Deck moves it) and stays so for every
@@ -16831,7 +16831,7 @@ def _refresh_devices(force: bool = False):
                              and _since_reenum >= _OPEN_FAIL_REENUM_MIN_S)
         # A DEFAULT MOVE REORDERS THE MME LIST (2026-11-12). MME numbers the
         # current default first, so after a move the frozen table's rows keep
-        # their names while their indices open other devices. Live 10:04:52:
+        # their names while their indices open other devices. A live turn:
         # the default went headset -> desk mic, the frozen row [2] "desk mic"
         # was adopted, the bus reopened on 2 with no error, and every listen
         # read exact zeros until a restart, where the desk mic was [1]. So an
@@ -17270,7 +17270,7 @@ def _refresh_devices(force: bool = False):
 
 
 # A capture open that fails on a resolved index most often means PortAudio's
-# frozen enumeration no longer matches Windows (live 2026-09-29 15:24:59:
+# frozen enumeration no longer matches Windows (a live turn:
 # -9999 'A device ID has been used that is out of range' [MME error 2] right
 # after the desk mic's endpoint dropped out). _note_input_open_failure asks for
 # a re-enumeration, no sooner than this after the last one.
@@ -17299,7 +17299,7 @@ def _note_input_open_failure(site: str, device, exc, then: str = "",
     passes it when the failed open already WAS the system default (there is
     no retry to announce): its open-failure BACKOFF logs that episode itself
     (_input_open_failed). This per-(site, device, error) throttle attributed
-    counts to the wrong time there — live 18:51:31 printed "2299 identical
+    counts to the wrong time there — a live turn printed "2299 identical
     failure(s) since the last line", all 2,299 of which had happened in the
     18:38 burst, thirteen minutes earlier.
 
@@ -17639,7 +17639,7 @@ def _let_a_requested_reenum_run() -> None:
     re-enumeration is owed (reenum_requested) and its spacing has passed,
     open the DEVICE_CHECK_INTERVAL gate for the pass that follows.
 
-    Live 2026-11-12 11:10:27 (v3.0.15): a followed default move asked for a
+    A live turn (v3.0.15): a followed default move asked for a
     re-enumeration and it never ran. This is the one caller that reaches
     _refresh_devices with no capture claimed, so the only one whose pass can
     suspend the mic bus and re-enumerate - but the speaker side's passes ran
@@ -18126,7 +18126,7 @@ def should_be_proactive() -> bool:
         except Exception:
             pass
 
-    # PRESENCE + PACING (2026-09-30). Live 09:56 / 09:59 JARVIS remarked to an
+    # PRESENCE + PACING (2026-09-30). A live turn JARVIS remarked to an
     # empty room: the owner was away and had not spoken all session, and a
     # face-like blob on the camera was enough. Now he must have SPOKEN to
     # JARVIS recently, a camera must have CONFIRMED a sustained face, and an
@@ -18299,7 +18299,7 @@ def generate_proactive_comment(now: float | None = None) -> str:
     lt = time.localtime(now)
     # On the local model the full prompt cannot fit (2026-10-04): its
     # PC_CONTROL_PROMPT becomes the local cheatsheet, ~18.4k estimated tokens
-    # in all, and Ollama cut it to its last 8,195 tokens (live 10-02 14:59
+    # in all, and Ollama cut it to its last 8,195 tokens (a live turn
     # and 10-04 13:07). The compact cache-stable layout the owner's turns use
     # fits and shares their warm prefix up to the end of the system prompt.
     # A cloud one-shot keeps the full prompt (its cached prefix).
@@ -18546,7 +18546,7 @@ def _thinking_loop(stop_evt: threading.Event):
             # On the LOCAL model a single reply can take 20–40 s under VRAM
             # pressure; without a tick here the 60 s heartbeat goes stale
             # mid-think and the watchdog false-trips, aborting the *next*
-            # record_speech (the 2026-05-30 12:18 stall). This animation
+            # record_speech (the 2026-05-30 stall). This animation
             # only runs while JARVIS is actively thinking, so ticking here
             # means exactly "the main loop is alive and working".
             _i += 1
@@ -20692,7 +20692,7 @@ def _silent_mic_still_valid(token: str) -> bool:
     """Drain-time check for a queued silent-mic warning ("mic_silent:<device>"):
     still worth saying only while the latch is set and JARVIS is still on that
     device. A sustained recovery (he was heard) or a device change since makes
-    it false - live 11-17 16:02:41 the recap told him the desk mic was
+    it false - a live turn the recap told him the desk mic was
     silent right after a turn he spoke on it. Never raises; unreadable state
     keeps the line (a real fault must not be lost to a bug here)."""
     try:
@@ -21174,7 +21174,7 @@ def _safe_close_stream(stream, timeout_sec: float = 2.0) -> None:
         # two threads inside Pa_CloseStream on one WASAPI stream, which is the
         # 0xc0000374 heap corruption the reaper contract at _reap_playback was
         # written to eliminate. It fired benignly three times in the session
-        # logs (most recently 2026-08-20 03:34:47) only because no sd.play()
+        # logs (most recently 2026-08-20) only because no sd.play()
         # happened to be live. (H-7, same day, narrows the second half: a
         # reaper-owned play stream now leaves `_last_callback` at handoff, so
         # sd.stop() could no longer reach it. The rule is unchanged — it still
@@ -21771,7 +21771,7 @@ def _reap_poll_s() -> float:
 
 
 # ── Primed play stream (PLAYBACK_PRIMED_STREAM, 2026-10-05, OFF by default) ─
-# Measured silently on the owner's speaker (MME, 24 kHz, 2026-10-05 00:38):
+# Measured silently on the owner's speaker (MME, 24 kHz, 2026-10-05):
 #   * sd.play() of 1.0 s went inactive 1,056-1,062 ms after start, while a
 #     stream that ends with CallbackStop (paComplete) took 1,231-1,233 ms and
 #     drained for 201 ms after its last callback. sd.play() ends with
@@ -22462,7 +22462,7 @@ def record_speech(timeout: float | None = None, *,
                 # The failed open already WAS the system default, so "retry
                 # with the system default" is the identical call: it can only
                 # fail the same way, and it doubled every failure plus its
-                # chained traceback (live 18:38, 'Error querying device -1'
+                # chained traceback (a live turn, 'Error querying device -1'
                 # twice per attempt). R10.
                 raise
             _opened_dev = None
@@ -23282,7 +23282,7 @@ def _get_mic_buffer_impl(seconds: float,
     # stale), and that can only run while no owner flag is set. Resolved after
     # the claim, it was deferred by Path B's OWN flag, so the stale index was
     # opened anyway: -9999 'A device ID has been used that is out of range'
-    # [MME error 2], live 15:24:59.
+    # [MME error 2], a live turn.
     _pathb_dev = get_input_device()
     # deny_if also covers a Path-B capture ALREADY live (2026-09-29): a
     # boolean claim does not look at its own cell, so two concurrent Path-B
@@ -23460,7 +23460,7 @@ def _resolve_whisper_device() -> str:
 # v2.0.179 aborted 2.5 min after boot: the self-diagnostic's throwaway
 # probe-stt thread decoded on cuda:1 and, as it EXITED, CTranslate2's
 # per-thread CUDA destructors threw (no CUDA context) -> std::terminate ->
-# "Fatal Python error: Aborted" (crash dumps, 2026-10-04 20:40). Two fixes:
+# "Fatal Python error: Aborted" (crash dumps, 2026-10-04). Two fixes:
 #   1. core/cuda_preinit: cuInit(0) - no context - before ctranslate2 loads,
 #      the DLL order v2.0.178 had (via torch) and survived 94 such exits with.
 #   2. core/ct2_host: every CTranslate2 call on a CUDA model (load, decode +
@@ -23551,7 +23551,7 @@ def _register_cuda_dll_dirs() -> None:
     # History: 2026-05-29 first attempt used add_dll_directory only and
     # silently failed inside ctranslate2 on Python 3.14 — first symptom was
     # `[transcribe] failed: Library cublas64_12.dll is not found`. Adding
-    # the PATH prepend fixed it. Re-confirmed 2026-05-30 10:29 after a
+    # the PATH prepend fixed it. Re-confirmed 2026-05-30 after a
     # fresh boot reproduced the same `cublas64_12.dll is not found` error
     # because a code refactor reverted the PATH prepend at some point.
     _existing_path = os.environ.get("PATH", "")
@@ -24446,7 +24446,7 @@ def _transcribe_impl(audio: np.ndarray) -> tuple[str, dict]:
             # ("Zorblat" came out as "a cello"). None when unset = unchanged.
             # The no-VAD retry runs WITHOUT them: its audio is the clip VAD
             # just called non-speech, exactly where Whisper reads the hint
-            # back as a "transcript" (live 17:32, "JARVIS, Zorblat, Entry, ...").
+            # back as a "transcript" (a live turn, "JARVIS, Zorblat, Entry, ...").
             # Read LIVE (2026-10-01): an edit to data/user_settings.json after
             # start applies without a restart (core/stt_vocab.live_hotwords).
             _hot_setting = _stt_vocab.live_hotwords(globals().get("STT_HOTWORDS"))
@@ -24482,7 +24482,7 @@ def _transcribe_impl(audio: np.ndarray) -> tuple[str, dict]:
             _consecutive_whisper_cuda_failures = 0
             text = " ".join((s.text or "").strip() for s in segments).strip()
             if _hot and _stt_vocab.is_hotword_echo(text, _hot_setting):
-                # A hotword echo is not proof of noise (live 22:06, 2026-10-01:
+                # A hotword echo is not proof of noise (a live turn, 2026-10-01:
                 # 1.8 s of the owner's speech, boosted x10, came back as the
                 # hint and the turn was thrown away). Decode the SAME audio
                 # once more with the same VAD and no hint; drop the turn only
@@ -24940,7 +24940,7 @@ def _ollama_selfheal_async() -> None:
     """MID-SESSION self-heal: relaunch a dead Ollama server on a daemon thread.
 
     Boot preflight calls _ensure_ollama_running() synchronously, but until now
-    NOTHING healed a mid-session death — live outage 2026-07-10 09:13: ollama's
+    NOTHING healed a mid-session death — live outage 2026-07-10: ollama's
     llama-server wedged during a chat<->vision model swap ("GPU discovery
     watchdog timed out" + "Load failed"), and every later local turn just said
     unavailable until the next reboot. This fires the same restart logic in the
@@ -24974,7 +24974,7 @@ def _reap_wedged_ollama() -> None:
     """Kill a WEDGED ollama stack before relaunching it.
 
     The API being unreachable while ollama.exe still has a process means the
-    server is hung (live case 2026-07-10 09:13 — llama-server "GPU discovery
+    server is hung (a live turn — llama-server "GPU discovery
     watchdog timed out" mid model-swap and the server never answered again). A
     second `ollama serve` can't bind :11434 next to a wedged one, so kill BOTH
     ollama.exe AND llama-server.exe — killing only ollama ORPHANS its
@@ -25848,7 +25848,7 @@ def _play_music_transport_on() -> bool:
 
 def _play_music_transport_hint() -> str:
     """The one line under play_music in the local cheat sheet (v3.0.9,
-    PLAY_MUSIC_TRANSPORT_WORDS): live 2026-10-29 19:12 "Resume movie." was
+    PLAY_MUSIC_TRANSPORT_WORDS): a live turn "Resume movie." was
     written as play_music, resume. "" with the flag off (the old sheet
     exactly). The sheet cache is keyed on this flag too, so a live flip
     rebuilds it. Never raises."""
@@ -26015,10 +26015,10 @@ def _local_cheatsheet() -> str:
 #     rest of the reply is. The prompt's adjacent-fact rule says the same.
 OFFER_TTL_S = 600.0
 _last_web_search_at: list = [0.0]       # time.time() of the last web_search
-# v3.0.6: live 2026-10-28 17:53 ("what's a good quick dinner idea?") the
+# v3.0.6: a live turn ("what's a good quick dinner idea?") the
 # spoken reply said "see_screen" aloud - this guard named the action in the
 # words it asked for. The offer is now in plain words.
-# 2026-11-13 11:12-11:14: the search page had loaded and its results could
+# 2026-11-13: the search page had loaded and its results could
 # have been read, yet this guard told the model to "offer to read the
 # results" - an offer nothing could carry out (yes ran the news briefing,
 # twice) - and on later turns that the results "were never read", so "read
@@ -26131,7 +26131,7 @@ def _search_results_route(text, offer_yes: str = ""):
 def _feature_offer_route(offer_yes: str = ""):
     """The token of JARVIS's own window when this turn said yes to
     launch_app's "Shall I open the holo HUD instead?" (core.misheard_names,
-    v3.0.26; live 2026-11-17 17:12:41 "open hollow hood"), else None. Only
+    v3.0.26; a live turn "open hollow hood"), else None. Only
     that exact offer, and only while its action is registered. The token runs
     through parse_and_run_actions like any route, every gate included. Never
     raises."""
@@ -26234,7 +26234,7 @@ def _local_keep_alive():
     # A value saved in the settings arrives as a STRING (the settings loader
     # keeps the default's type: -1 -> "-1", 1.5 -> "1.5", null -> "None"),
     # and Ollama answers anything but a number or a duration with HTTP 400 on
-    # EVERY local request - live 2026-10-02 15:05-16:07 ("-1"). A numeric
+    # EVERY local request - a live turn ("-1"). A numeric
     # string is sent as the number of seconds it spells, a duration as
     # itself; anything else falls back to "20m" and is said once in the log.
     if _KEEP_ALIVE_SECONDS_RE.fullmatch(s):
@@ -26422,7 +26422,7 @@ def _call_local_llm(system: str, messages: list, max_tokens: int = 500, *,
         # The system prompt is never trimmed - so when it cannot fit at all
         # (a caller that passed the full prompt: its PC_CONTROL_PROMPT
         # becomes the ~4k-token-bigger local cheatsheet, ~18.4k estimated in
-        # all; live 10-02 14:59 and 10-04 13:07, a proactive remark) the
+        # all; a live turn and 10-04 13:07, a proactive remark) the
         # compact cache-stable layout the turn path uses goes instead, rather
         # than letting Ollama cut the START of the prompt (2026-10-04). Only
         # the fit actually sent is described (its CANNOT FIT line used to
@@ -26938,7 +26938,7 @@ def _warm_up_local_llm_async() -> None:
                 "keep_alive": _local_keep_alive(),
             }
             # A server JARVIS had to start cold also loads the model for the
-            # first time (live 2026-10-09 17:50:44: the 50 s budget ran out
+            # first time (a live turn: the 50 s budget ran out
             # while the model was still loading; it was fine moments later):
             # give it a longer budget and one retry.
             _cold = bool(_OLLAMA_STARTED_COLD[0])
@@ -27519,7 +27519,7 @@ def _text_wedge_note_timeout() -> None:
 
 
 # ── brain-wedge recovery + memory-pressure shedding (D7, 2026-12-10) ────────
-# Live 2026-11-16 23:59-00:12 the local brain wedged with RAM above 90 %: four
+# A live turn the local brain wedged with RAM above 90 %: four
 # turns each waited the flat 50 s read, the reap at 00:04 did not cure it, two
 # more timed out ("a reap ran recently - not thrashing"), then "BOTH local and
 # cloud unavailable": about 13 minutes of a broken assistant. Three pieces,
@@ -28972,7 +28972,7 @@ _prev_owner_turn_at = [0.0]
 # first turn (NEW #8, 2026-10-02).
 _main_loop_started_at = [0.0]
 # Captures that ended WITHOUT becoming a turn while the PC's playback meter
-# read audio, in a row (NEW #8). Live 21:49:59 music on the PC kept the desk
+# read audio, in a row (NEW #8). A live turn music on the PC kept the desk
 # mic tripping, _utterance_in_progress stayed set and the boot prime was
 # skipped as if the owner were mid-sentence. A streak of these means the
 # capture in progress is the music, not him (_capture_is_sustained_music).
@@ -30156,7 +30156,7 @@ def _start_boot_reprime(delay_s: "float | None" = None) -> bool:
     return True
 
 
-# Boot warm-up retries (NEW #8, 2026-10-02). Live 21:49:59 the one boot prime
+# Boot warm-up retries (NEW #8, 2026-10-02). A live turn the one boot prime
 # was skipped ("utterance": music kept the mic tripping) and never tried
 # again, so the first turn at 22:04:11 re-read the whole prompt (3856 ms).
 # A skip for a passing reason is retried every _BOOT_REPRIME_RETRY_S; a
@@ -34403,7 +34403,7 @@ def _adopt_media_window(cfg: dict, service_key: str, before: set,
     # beat to finish spawning before we read its rect. Maximize keeps
     # the window on the SAME monitor, so the vision-monitor pin below
     # (read AFTER this) stays correct.
-    # MUSIC is never maximized (2026-12-11, live 14:05: a song on "YouTube
+    # MUSIC is never maximized (2026-12-11, a live turn: a song on "YouTube
     # Music" took over the left monitor): cfg["music"] keeps the window as
     # Chrome placed it; it is still recorded and vision still pinned.
     if hw is not None and not cfg.get("music"):
@@ -35399,7 +35399,7 @@ _STREAMING_SERVICES = {
             "of one large player. Answer strictly yes or no."
         ),
     },
-    # YouTube MUSIC (2026-12-11). Live 14:05 "play back in black by ac dc on
+    # YouTube MUSIC (2026-12-11). A live turn "play back in black by ac dc on
     # youtube music" had no path here: the brain chose youtube_play, which
     # opened www.youtube.com, pressed F and maximized the window on the left
     # monitor. A song is resolved the same way (the first organic videoId,
@@ -35876,7 +35876,7 @@ def _streaming_apply_play_strategy(
         ui_double_click(row_coords[0], row_coords[1])
         return True, f"double-clicked highlighted track row at {row_coords}"
     if strategy == "track_row_or_play":
-        # A FRESH resolved track page (2026-10-15, live 21:21: vision never
+        # A FRESH resolved track page (2026-10-15, a live turn: vision never
         # found the highlighted row, the plan held only that and "recheck",
         # so nothing ever pressed play - "couldn't confirm it after 4
         # attempts"). The row first (the specific song); else the page's big
@@ -36017,7 +36017,7 @@ def _streaming_confirm_playback(cfg: dict, verify_q: str) -> tuple[bool, str]:
     snippet = snippet[0][:120] if snippet else "no answer"
     if not is_playing:
         return False, f"vision: {snippet}"
-    # v3.0.38 (live 2026-12-13 22:50): a vision YES ALONE is never proof -
+    # v3.0.38 (a live turn): a vision YES ALONE is never proof -
     # vision said "YES playing" while Chrome made no sound. The media
     # session must show a browser session PLAYING (this title when known).
     ok, why = _streaming_smtc_corroborates(cfg)
@@ -39088,7 +39088,7 @@ def _streaming_go_fullscreen(cfg: dict, service_label: str) -> None:
         return
     if _hands_off.refused("_streaming_go_fullscreen"):
         return
-    # Music never goes fullscreen (2026-12-11, live 14:05: F was pressed on
+    # Music never goes fullscreen (2026-12-11, a live turn: F was pressed on
     # a song): YouTube Music, and a music video played on plain YouTube
     # (cfg["music"], set by _streaming_auto_play from the resolved title).
     # By service too (2026-12-12 LIVE music test: Apple Music got 'f' after
@@ -39937,7 +39937,7 @@ def _previous_process_end_ts() -> float:
 
     2026-10-02 review repair: the restart quiet was measured from the last
     session-summary checkpoint, which can be hours older than the process
-    that just stopped. Live 19:44:30 the greeting fired 80 s after a restart
+    that just stopped. A live turn the greeting fired 80 s after a restart
     because the newest summary was from 17:29:03."""
     try:
         logs = globals().get("LOGS_DIR")
@@ -40174,14 +40174,14 @@ def _resume_command_phrase(cmd) -> str:
 
 # No auto-greeting this soon after the last session (2026-10-01): a quick
 # restart is deliberate (a tray restart, an upgrade) and the owner is already
-# mid-task; live 21:49:25 "when we left off you were working on jarvis plays
+# mid-task; a live turn "when we left off you were working on jarvis plays
 # skrillex..." came 6 minutes after one, with the music already playing.
 SESSION_RESUME_QUIET_S = 15 * 60
 
 
 # A session summary written ABOUT the conversation ("The user provides a
 # series of fragmented commands ...", "The assistant explained ...") is a
-# narrator's note, not what he was working on; live 19:44:30 it was read out
+# narrator's note, not what he was working on; a live turn it was read out
 # as "you were working on The user provides ..." (2026-10-02 review repair).
 _RESUME_THIRD_PERSON_RE = re.compile(
     r"^\s*(?:the\s+|this\s+|in\s+this\s+|during\s+(?:the|this)\s+)?"
@@ -40465,7 +40465,7 @@ def _check_and_arm_shutdown_prompt(text: str) -> bool:
 
 
 # One-word answers to the overnight question that are a "no" said or heard
-# badly (live 2026-10-17 21:38: "Jarvis, no" was transcribed "Jarvis Jarvis
+# badly (a live turn: "Jarvis, no" was transcribed "Jarvis Jarvis
 # now"; the prompt read "now" as unrelated, said "Shutdown cancelled." and
 # handed it to the brain, which re-ran an earlier web search). To THIS
 # question each one means a full shutdown either way - a misheard no, or
@@ -40516,7 +40516,7 @@ def _handle_shutdown_prompt(text: str) -> bool:
         return False
     # Words only, wake word dropped (2026-10-01): this was strip().lower(), so
     # Whisper's punctuated "No." / "Yes." matched no phrase and the shutdown
-    # was cancelled as "unrelated" (live 2026-09-30 08:25) — and in wake-word
+    # was cancelled as "unrelated" (a live turn) — and in wake-word
     # mode every spoken answer arrives as "jarvis, no.". Now 'No.' -> 'no',
     # 'Jarvis, no.' -> 'no', 'No, thanks.' -> 'no thanks'.
     tl = _yes_no.normalize(text)
@@ -41977,7 +41977,7 @@ def _undo_history_snapshot() -> list:
 def maybe_undo_last_change(utterance: str) -> "str | None":
     """UNDO_LAST_CHANGE_ROUTE (2026-12-11): "put it back" / "change it back"
     / "undo that" right after a simple change runs its inverse with no brain
-    call (core.stop_undo.plan_undo; live 14:00:26 "actually put it back"
+    call (core.stop_undo.plan_undo; a live turn "actually put it back"
     after "turn the volume down a little" ran the FILE-move undo twice).
     Returns the line to speak, or None to fall through: not an undo, nothing
     simple to undo, an inverse action not registered, or a file undo (that
@@ -42898,7 +42898,7 @@ def _collect_skill_prompt_examples(mod, name: str) -> None:
 # below) or at run time with skill_utils["register_self_voiced"](name). The
 # set is DISJOINT from the two speak sets above: an overlap is refused.
 #
-# ... but only when it DID its own talking (2026-10-05). Live 00:49-00:53 on
+# ... but only when it DID its own talking (2026-10-05). A live turn on
 # v2.0.180, five owner turns asked for a device chat; the brain replied
 # "Right away, sir. [ACTION: <chat>, ...]", the skill refused before a word
 # ("... not started: <reason>.") and JARVIS said NOTHING - the prose was
@@ -43192,7 +43192,7 @@ def register_utterance_route(fn, name: str = "") -> bool:
 
 
 # ── A named close goes to close_window (2026-10-05) ─────────────────────────
-# Live 00:24:21-00:25:43 "close out File Explorer", "close file explorer" (x2)
+# A live turn:43 "close out File Explorer", "close file explorer" (x2)
 # and "close Google Chrome" were each answered [ACTION: close_last_opened],
 # which closes only what JARVIS itself opened - so each one failed, "I have no
 # record of opening a window ...". The cause was the prompt: those turns name
@@ -43206,7 +43206,7 @@ def register_utterance_route(fn, name: str = "") -> bool:
 #     brain - only while the REAL close_window is registered (a skill's
 #     override resolves its own names);
 #   * "you forgot X" / "X is still open" within BULK_CLOSE_FOLLOWUP_S of a
-#     bulk close (live 00:25:27: the brain added X to the names to KEEP) is
+#     bulk close (a live turn: the brain added X to the names to KEEP) is
 #     close_window X when X is open - never a window that close kept by
 #     name or left open on purpose (core.actions._resolve_after_bulk);
 #   * a close_last_opened the brain still writes for a named close is
@@ -43244,7 +43244,7 @@ def _named_close_route_reply(text: str) -> "str | None":
         if not _names_open_window(name, bulk):
             return None
         print(f"  [route] {label} -> close_window")
-        # The brain's own acknowledgement for a close (live 00:24:12); the
+        # The brain's own acknowledgement for a close (a live turn); the
         # ack-hold drops it if the close fails, and a pushback replaces it.
         return ("[intent:confirmation] Very good, sir. "
                 f"[ACTION: close_window, {name}]")
@@ -43468,7 +43468,7 @@ def _media_resume_route_reply(text: str) -> "str | None":
     """The resume_music token core.dispatcher.media_resume_route claims
     ``text`` with (a whole bare "resume it" / "unpause" / "play it again"
     while media is paused), when MEDIA_RESUME_ROUTE is on (read live) and
-    resume_music is registered; else None. Live 2026-12-11 14:07:16 "ok
+    resume_music is registered; else None. A live turn "ok
     resume it" after "pause the music" ran session_resume. Never raises."""
     try:
         if not globals().get("MEDIA_RESUME_ROUTE", True):
@@ -43520,7 +43520,7 @@ def _utterance_route_reply(text: str) -> "str | None":
 
     BUILT-IN route first (NEW #7, 2026-10-02): a whole "play / plays / put on
     <X> on YouTube" request -> youtube_play (core.dispatcher.
-    youtube_play_route). Live 21:43:17 the model chose the SEARCH action for
+    youtube_play_route). A live turn the model chose the SEARCH action for
     it: the results page opened and nothing played. Not a skill's route, so
     SKILL_ROUTES_ENABLED does not switch it off; PC control off does."""
     if not globals().get("PC_CONTROL_ENABLED", True) or not text:
@@ -43536,7 +43536,7 @@ def _utterance_route_reply(text: str) -> "str | None":
         return _scr_tok
     # BUILT-IN route (v3.0.11, CAMERA_ASK_ROUTE / LOOK_RETRY_ROUTE): "what am I
     # holding?" -> see_user with his words, and "look again" after a look ->
-    # that look again (core.camera_ask). Live 2026-11-05 14:58:03 the brain made
+    # that look again (core.camera_ask). A live turn the brain made
     # the answer up with no action run; 14:58:14 "look again" read the monitors.
     _cam_tok = _camera_ask_route_reply(text)
     if _cam_tok:
@@ -43549,7 +43549,7 @@ def _utterance_route_reply(text: str) -> "str | None":
     if _fu_tok:
         return _fu_tok
     # "Delete / close that website" = the browser tab in FRONT (2026-10-15,
-    # live 22:06: the model clicked at a 'delete' button instead, twice).
+    # a live turn: the model clicked at a 'delete' button instead, twice).
     # Only when the window in front IS a browser; else the model keeps it.
     try:
         from core.dispatcher import close_front_tab_route as _ct_route
@@ -43561,7 +43561,7 @@ def _utterance_route_reply(text: str) -> "str | None":
                 return f"[ACTION: close_window, {_page}]"
     except Exception:
         pass
-    # "Play <X> on YouTube Music" (2026-12-11, live 14:05: it played on
+    # "Play <X> on YouTube Music" (2026-12-11, a live turn: it played on
     # regular YouTube, full screen) -> youtube_music. Before the YouTube
     # route, whose pattern never takes a "music" tail anyway.
     try:
@@ -43593,7 +43593,7 @@ def _utterance_route_reply(text: str) -> "str | None":
     _mres_tok = _media_resume_route_reply(text)
     if _mres_tok:
         return _mres_tok
-    # "Play my song from earlier" (live 2026-10-26 20:08: the brain played a
+    # "Play my song from earlier" (a live turn: the brain played a
     # track literally titled "Earlier"): the last media request, replayed.
     try:
         from core import media_recall as _media_recall
@@ -43605,7 +43605,7 @@ def _utterance_route_reply(text: str) -> "str | None":
         return _mr_tok
     # BUILT-IN route (S2, 2026-10-02): a whole "find / play <title> on
     # <service>" request -> play_streaming / streaming_search with the
-    # VERIFIED links (core/streaming_search.py). Live 16:13:15 the budget
+    # VERIFIED links (core/streaming_search.py). A live turn the budget
     # had dropped the STREAMING SERVICES section and the brain guessed
     # hbomax.com/search?q=..., a 404.
     try:
@@ -43620,7 +43620,7 @@ def _utterance_route_reply(text: str) -> "str | None":
         return _ss_tok
     # BUILT-IN route (2026-10-03): a whole "close / minimize all windows
     # except X" request -> close_all_windows_except / minimize_all_windows_
-    # except (core.dispatcher.window_keep_route). Live 17:22:21 the brain had
+    # except (core.dispatcher.window_keep_route). A live turn the brain had
     # no such action: it listed the windows and minimized six of them, JARVIS's
     # own HUD and Reticle among them. The token runs through
     # parse_and_run_actions, so the "Close N windows?" pushback still asks.
@@ -43634,7 +43634,7 @@ def _utterance_route_reply(text: str) -> "str | None":
         print(f"  [route] all windows except -> {_wk_m.group(1)}")
         return _wk_tok
     # BUILT-IN route (2026-10-09): "turn on / off hand tracking" without the
-    # brain (live 18:02:58 it said it could not do hand tracking). Since
+    # brain (a live turn it said it could not do hand tracking). Since
     # 2026-10-14 it is the MediaPipe tracker (hand_tracking_on / off), NOT the
     # cursor-taking air mouse - see core/dispatcher.hand_tracking_route.
     try:
@@ -44859,7 +44859,7 @@ def _bg_gate_for_turn(text: str, injected: bool) -> "tuple[bool, str]":
 
 
 # ── media gate (core/media_gate.py, 2026-10-01) ───────────────────────────
-# Live 22:28:50: an Instagram reel playing on this PC said "Jarvis, find me a
+# A live turn: an Instagram reel playing on this PC said "Jarvis, find me a
 # restaurant ... build a website", its leading "Jarvis" passed
 # _bg_gate_for_turn (the one-command path), and JARVIS ran it. While another
 # app on the PC is producing sound, a mic turn in a voice that is confidently
@@ -44942,7 +44942,7 @@ def _owner_voice_over_media(audio, sr: int,
     as the media gate judges a voice over PC audio: any enrolled person
     counts, the floor is MEDIA_VOICE_GATE_REJECT_BELOW, and a NOT_OWNER
     capture is scored again on its leading speech ("Jarvis, ..." leads it;
-    on a long one the media behind him dominates the rest — live 22:59:47,
+    on a long one the media behind him dominates the rest — a live turn,
     20.7 s, 0.50). ``how`` is ', leading speech' when that rescued it. The
     one copy: the media gate and the music gate's rescue check share it.
     ``remember``: keep the whole-capture score for the next voice check of
@@ -45070,7 +45070,7 @@ def _followup_media_take_back(voice: str) -> None:
     """FOLLOWUP_MEDIA_NO_EXTEND (3.0.6): a turn the follow-up window admitted
     while the PC played audio, in a voice not confirmed as the owner's, does
     not extend the window (core.media_gate.keeps_followup_extension). Live
-    2026-10-28 17:28: a "Yeah." over the YouTube video he had just started
+    2026-10-28: a "Yeah." over the YouTube video he had just started
     (voice 0.64, unsure) extended it, and the video's own narration 18 s
     later (0.68) was admitted and ran session_memory_recall. A wake-led turn
     has nothing to take back (note_addressed). Numbers only. Never raises."""
@@ -45087,7 +45087,7 @@ def _followup_media_take_back(voice: str) -> None:
 
 
 # ── unsure-voice follow-ups (3.0.7, core/followup_window.py) ──────────────
-# Live 2026-10-28 19:08-19:12, PC audio muted (so the media rule above never
+# A live turn, PC audio muted (so the media rule above never
 # ran): room speech scoring 0.61-0.67 was admitted by the wake-word follow-up
 # window line after line, answered, and each line extended the window. His
 # own commands score as low, so the score cannot refuse a follow-up; it can
@@ -45109,7 +45109,7 @@ def _followup_settle_previous() -> None:
     either confirmed (_followup_unsure_gate forgot it once the turn was
     accepted in a matched voice) or the turn never reached an answer -
     noise, filter, unclear or media drops - and with FOLLOWUP_UNSURE_NO_EXTEND
-    its extension is taken back now (live 19:09:28-19:09:39: four
+    its extension is taken back now (a live turn:39: four
     low-confidence captures each pushed the window 20 s on). Off = the
     3.0.6 forget. Numbers only. Never raises."""
     try:
@@ -47386,7 +47386,7 @@ def _noise_verdict(text: str, conf, injected: bool = False,
     caller drops the turn), "reply" (a genuine short reply — the caller tells
     is_valid_speech to keep it) or "" (is_valid_speech decides, unchanged).
 
-    Live 2026-09-29 19:18:55: with nobody home and wake-word mode off, Whisper
+    A live turn: with nobody home and wake-word mode off, Whisper
     heard room noise (peak 1.49x the VAD threshold) as "Bye." and the loop
     answered it with a full LLM call — "bye" is in WHISPER_ALWAYS_ACCEPT, whose
     single-word shortcut ran before the hallucination check. The rules live in
@@ -49093,7 +49093,7 @@ def _drop_timer_claims(text: str) -> str:
 
 
 # Wake-word mode switched, in the PAST tense or as "wake-word listening"
-# (v3.0.26, live 2026-11-16 02:02:35-40): "turn off <wake-word> mode" got
+# (v3.0.26, a live turn): "turn off <wake-word> mode" got
 # "I've turned off wake-word listening." (withheld by the claim check) and
 # then "I've disabled wake-word listening." (spoken), and nothing ran - the
 # patterns below the table's status row read only "turning off / disabling
@@ -50340,7 +50340,7 @@ def _world_clock_check(reply: str):
 # nothing comes back that could contradict it. A read-out whose result is
 # voiced word for word (SPEAK_RESULT_VERBATIM_ACTIONS: current_model,
 # list_models, system_pulse ...) holds too (2026-10-02): its result IS the
-# answer, and live 20:57:17 the model's guess ("your local Ollama baseline")
+# answer, and a live turn the model's guess ("your local Ollama baseline")
 # was spoken right before the real one ("gemma4").
 _RESULT_HOLD_TAIL_TAGS_RE = re.compile(r"(?:\s*\[[^\]\n]*\])+\s*$")
 
@@ -50362,7 +50362,7 @@ def _result_hold_name(new_results) -> str:
             if info or _failed_or_refused_actions([(n, result, info)]):
                 return n
             # A read-out whose result is voiced word for word is the answer
-            # (2026-10-02 review repair; live 20:57:17 "[ACTION: current_model]
+            # (2026-10-02 review repair; a live turn "[ACTION: current_model]
             # I'm running on your local Ollama baseline" was spoken before the
             # real "gemma4"). Only when something WILL be voiced: an empty
             # read-out leaves the prose as the only answer.
@@ -50374,7 +50374,7 @@ def _result_hold_name(new_results) -> str:
 
 
 # ── Media toggle without a second round (v3.0.10, MEDIA_TOGGLE_NO_FOLLOWUP) ──
-# Live 2026-10-29 18:53:21 "pause movie": pause_music answered "paused
+# A live turn "pause movie": pause_music answered "paused
 # Chrome, sir", the reply's prose was held ([result-hold]) and a follow-up
 # round said "Understood, sir. I've paused Chrome, sir." - first audio at
 # 7.3 s. A pause / resume that plainly worked ("paused <app>, sir",
@@ -50470,7 +50470,7 @@ def _result_hold_cut(reply: str, cleaned: str, cut: int, name: str) -> str:
 
 # ── Head hold (v3 W02, 2026-10-27; SPEECH_PLAN_HEAD_HOLD) ───────────────────
 # Result hold keeps only the prose BEFORE a held token, but that head was
-# never judged. Live 10-26 20:05:48 "I've taken a look at the screen, sir -
+# never judged. A live turn "I've taken a look at the screen, sir -
 # it appears the video hasn't loaded" was voiced before local_describe_screen
 # ran (and was wrong); 20:05:40 "I've no way to check ..." before the check
 # ran; 10-19 19:41:05 "Shall I run the numbers, sir?" while system_pulse ran.
@@ -50580,7 +50580,7 @@ def _head_hold_apply(cleaned: str, results, hold_at, ran_before,
 
 
 # ── One web page per look-up (NEW #6, 2026-10-01) ───────────────────────────
-# Live 2026-10-01 21:00:41: the fifth follow-up round re-ran the IDENTICAL
+# A live turn: the fifth follow-up round re-ran the IDENTICAL
 # web_search of 20:59:13 and a second Google tab opened. The follow-up loop's
 # _loop_actions guard does stop a chain that repeats web_search / open_url,
 # but only AFTER the repeat has run - and once it stops, nothing ever reads
@@ -50615,7 +50615,7 @@ def _once_per_turn_arg(arg) -> str:
 
 
 # ... and no browser agent on top of it (v3.0.9, OFFER_YES_ONE_ACTION): live
-# 2026-10-28 21:12:56 "Yes, go ahead." accepted "Shall I search for it on the
+# 2026-10-28 "Yes, go ahead." accepted "Shall I search for it on the
 # web instead?"; web_search opened Google and the follow-up round then ran
 # browse_for as well - a paid, minute-long browser agent nobody asked for. A
 # yes runs the ONE action the offer named. So once a web_search / open_url
@@ -50744,7 +50744,7 @@ def _screen_read_refusal(name) -> str:
 
 
 # ── Honest close-out (NEW #6, 2026-10-01) ───────────────────────────────────
-# Live 2026-10-01 21:00:50: after five follow-up rounds the loop guard stopped
+# A live turn: after five follow-up rounds the loop guard stopped
 # the chain; the last thing said was "I'm running the numbers now, sir; I'll
 # have those results for you in a moment." and then nothing - 102.9 s, no
 # answer. When a chain of follow-up rounds is stopped with results still
@@ -50774,7 +50774,7 @@ _CUT_PING_PONG = "ping-pong"
 # close-out speaks only when nothing of substance was said this turn.
 _CUT_REPEATED_EFFECT = "repeated action"
 # The chain stopped on its own words: the last follow-up ran nothing and said
-# only progress or promises. Live 10-27 20:40:51 / 20:41:23, 10-28 15:59:05 /
+# only progress or promises. A live turn /
 # 17:27:40: the label was set on any last round that ran no action, so plain
 # spoken answers ("can't find any mention ... on your screens") were filed as
 # promises. With CHAIN_PROMISE_CHECK on (v3.0.6) the label needs the words to
@@ -51025,7 +51025,7 @@ def _drop_stale_offer_asides(text):
 
 
 # ── A yes to JARVIS's own offer (2026-10-02) ──────────────────────────────
-# Live 14:48:08 a turn ended "...Should I attempt to move the existing window
+# A live turn a turn ended "...Should I attempt to move the existing window
 # to the top monitor?"; at 14:48:26 the owner said "Jarvis, yes." and JARVIS
 # answered with a quip and did nothing. The high-risk confirmation queue only
 # holds actions the DISPATCHER deferred, so nothing knew this yes answered an
@@ -51163,7 +51163,7 @@ def _note_once_per_turn_ran(name, arg, result, ran_here) -> None:
 
 
 # ── "Close that and open X instead" (S1, 2026-10-02) ────────────────────────
-# Live 16:12:51: right after JARVIS put a search page on the main monitor the
+# A live turn: right after JARVIS put a search page on the main monitor the
 # owner said "close that and open <the service> instead"; the brain wrote ONE
 # token, the open, and the close was lost. The chain resolver
 # (core.dispatcher) never claims the turn - it has no close/open rules and
@@ -51303,7 +51303,7 @@ _YOUTUBE_QUERY_ACTIONS = frozenset({
 def _youtube_home_alias(name: str, arg: str) -> tuple:
     """(open_url, https://www.youtube.com) for a YouTube search or play whose
     whole query is "YouTube" (core.actions.is_bare_youtube_query). Live
-    2026-11-17 16:12:48: "open YouTube." -> [ACTION: youtube_search_direct,
+    2026-11-17: "open YouTube." -> [ACTION: youtube_search_direct,
     YouTube] played a random Short; he wanted the home page. (name, arg)
     otherwise, and when open_url is not registered. Never raises."""
     try:
@@ -51321,7 +51321,7 @@ def _youtube_home_alias(name: str, arg: str) -> tuple:
 def _youtube_play_alias(name: str, arg: str) -> str:
     """``youtube_play`` for the model's YouTube SEARCH when this turn's own
     words asked to PLAY (core.dispatcher.youtube_search_means_play; live
-    2026-10-15 21:21: "play it on YouTube instead" ran the search action
+    2026-10-15: "play it on YouTube instead" ran the search action
     twice and nothing played). Only while "youtube" is still the built-in
     search and youtube_play is registered. ``name`` otherwise. Never
     raises."""
@@ -51341,7 +51341,7 @@ def _youtube_play_alias(name: str, arg: str) -> str:
 def _youtube_music_alias(name: str, arg: str) -> str:
     """``youtube_music`` for the model's youtube_play when this turn's own
     words name YouTube Music (core.dispatcher.says_youtube_music; live
-    2026-12-11 14:05 "... on youtube music" ran youtube_play: regular
+    2026-12-11 "... on youtube music" ran youtube_play: regular
     YouTube, full screen). ``name`` otherwise. Never raises."""
     try:
         if (name == "youtube_play" and arg and "youtube_music" in ACTIONS):
@@ -51519,7 +51519,7 @@ def _turn_is_bare_ack() -> bool:
         if not user_text or _turn_accepted_offer():
             return False
         # v3.0.26: a decline WITH a reason ("Not right now. That'll take
-        # forever.", live 2026-11-17 00:23:45) declines too - only here, for
+        # forever.", a live turn) declines too - only here, for
         # the claim drop; rule 7 keeps the strict predicates. Without an open
         # offer it counts only when JARVIS's last line was an OFFER question
         # (_turn_prev_reply_offered): that line was a fast-path "Want the
@@ -51641,7 +51641,7 @@ def _self_change_promise_apply(cleaned: str) -> str:
             return cleaned
         directive = _claim_validator.is_behaviour_directive(user_text)
         # "I'll update my visual database" (SELF_CHANGE_RECORDS_CHECK, v3.0.11;
-        # live 2026-11-05 14:58:44): he has none, so he says that, and an
+        # a live turn): he has none, so he says that, and an
         # "My apologies, sir." in front of it stays.
         records = any(_claim_validator.is_records_promise(p) for p in flagged)
         if directive and _self_change_note(user_text):
@@ -51935,7 +51935,7 @@ def _file_undo_fit_refusal(name: str) -> "str | None":
     """ACTION_FIT_FILE_UNDO_ENFORCE (2026-12-11): the failure result for
     undo_last_move when the owner's words this turn name no file / folder /
     move (core.stop_undo.mentions_files) and no file move or file undo ran on
-    the turn before (_action_fit_prior_actions); else None. Live 14:00:26
+    the turn before (_action_fit_prior_actions); else None. A live turn
     "actually put it back" after a volume step ran it twice. None outside an
     owner turn (a proactive dispatch or a confirmed yes), with the flag off,
     or with ACTION_FIT_MODE 'off'. Never raises."""
@@ -51993,7 +51993,7 @@ def _action_topic_context(user_text: str) -> list:
 def _action_topic_refusal(name: str, n_reply_actions: int = 1) -> "str | None":
     """ACTION_TOPIC_GATE (v3.0.10): the result for a read-only status check
     whose subject sir's line never names (core.action_fit.
-    action_topic_missing; live 2026-10-29 18:55:45 "Much more percentage, so
+    action_topic_missing; a live turn "Much more percentage, so
     I've got" -> server_status) - a terminal failure carrying UNCLEAR_CUE,
     so the check does not run, JARVIS asks him to repeat and no follow-up
     round guesses again. None (run it) outside an owner turn, while a prompt
@@ -52081,7 +52081,7 @@ def _apply_action_aliases(reply: str) -> str:
 
 
 # The actions a brain picks for "that video" when it does not know the
-# thing is already on screen (live 00:28:23: youtube_play).
+# thing is already on screen (a live turn: youtube_play).
 _ONSCREEN_REWRITE_ACTIONS = frozenset({"youtube_play", "youtube", "open_url",
                                        "web_search", "search"})
 
@@ -52241,7 +52241,7 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
     # close_window, never close_last_opened (_enforce_named_close).
     reply = _enforce_named_close(reply)
     # "click that MrBeast video" answered with youtube_play / open_url /
-    # web_search while the thing IS on screen (2026-10-05, live 00:28:23):
+    # web_search while the thing IS on screen (2026-10-05, a live turn):
     # that action becomes click_on_screen (_enforce_onscreen_reference).
     reply = _enforce_onscreen_reference(reply)
 
@@ -52469,7 +52469,7 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
             print(f"  [action] {name}: {_again}")
             results.append((name, _again, False))
             return ""
-        # A third screen read in one turn (live 2026-10-27 20:41:30-36:
+        # A third screen read in one turn (a live turn:
         # see_screen, read_screen, read_screen on the same page) - see
         # _screen_read_refusal.
         _reread = _screen_read_refusal(name)
@@ -52815,7 +52815,7 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
             print(f"  [validation] claim check failed: {_cv_err}")
             matched = None
         # A bare acknowledgement or decline (v3.0.9, ACK_CLAIM_NO_FOLLOWUP;
-        # live 2026-10-29 18:53:47 "No, not right now." -> "Very good, sir.
+        # a live turn "No, not right now." -> "Very good, sir.
         # On it." -> a forced follow-up round that re-ran the previous
         # turn's pause_music twice): there is nothing to do, so the claim
         # itself is the slip. It is dropped and the rest spoken ("Very good,
@@ -52888,7 +52888,7 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
                   "open ...' - the open was dropped")
             results.append(("_dropped_step", _open_step, True))
 
-    # Note / remember claims (v3.0.7, live 2026-10-28 19:12): room speech got
+    # Note / remember claims (v3.0.7, a live turn): room speech got
     # "Certainly, sir. I've noted that for your presentation." and no note,
     # memory or list action ran. The check above only reads replies with no
     # token and has no note family, so this one reads every reply in an
@@ -52923,7 +52923,7 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
             cleaned = _nc_kept
 
     # Self-change promises (v3.0.9, SELF_CHANGE_PROMISE_CHECK; live
-    # 2026-10-29 18:56:26 "you need to put a little bit of delay in there"
+    # 2026-10-29 "you need to put a little bit of delay in there"
     # -> "I'll build in a slight pause before the robot speaks.", and
     # 18:56:56 "you need to make him finish talking before you speak." ->
     # "I'll ensure the robot completes its delivery before I chime in.").
@@ -52945,7 +52945,7 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
                   f"{type(_sc_err).__name__}")
 
     # Physical claims with no look (v3.0.11, CAMERA_CLAIM_CHECK; live
-    # 2026-11-05 14:58:04 "You're holding a box of Tic Tacs, sir." and 14:58:33
+    # 2026-11-05 "You're holding a box of Tic Tacs, sir." and 14:58:33
     # "You are holding a smartphone, sir." with no action run). _camera_claim_
     # apply runs the look or says it has not looked. Only what ran BEFORE this
     # reply backs it: prose written ahead of its own look is a guess too.
@@ -52955,7 +52955,7 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
             cleaned, results, _ran_before_reply,
             run_action=lambda _tok: _ACTION_RE.sub(_runner, _tok))
 
-    # Invented readings (live 2026-10-09 17:53): "why can't I hear my
+    # Invented readings (a live turn): "why can't I hear my
     # YouTube video?" -> "I'm afraid the volume is currently set to 20%,
     # sir. [ACTION: system_pulse]". system_pulse never reads the volume; the
     # number was made up and spoken. A sentence stating a volume /
@@ -53003,7 +53003,7 @@ def parse_and_run_actions(reply: str) -> tuple[str, list[tuple[str, str, bool]]]
         results.append(("_ungrounded_reading", warn, True))
         cleaned = _kept
 
-    # Facts read off the screen (live 2026-10-27 20:41:16): after a look at
+    # Facts read off the screen (a live turn): after a look at
     # the screen EARLIER this turn, a sentence stating a release /
     # availability fact, a date, or a number in such a sentence must be in
     # what this turn read or the owner's words - else it is not spoken and
@@ -53107,7 +53107,7 @@ def _followup_overflow_reply(action_results) -> str:
 
 
 # The screen-target family (2026-10-05): one "click / find" attempt under
-# four names. Live 00:29:54-00:30:24 find_on_screen, click, click each failed
+# four names. A live turn:24 find_on_screen, click, click each failed
 # once under its own name, so the repeat-failure cut never saw a repeat.
 _SCREEN_TARGET_FAMILY = frozenset({"click", "click_on_screen", "find_on_screen",
                                    "local_click_target_by_description"})
@@ -53176,7 +53176,7 @@ def _followup_extra(action_results) -> str:
            "else instead.\n" if _screen_target_stuck(action_results) else
            "- If the result shows an error or dead end, try an alternative "
            "approach.\n") +
-        # v3.0.26 (LAUNCH_NOT_FOUND_SUGGEST): live 2026-11-17 17:12:59 this
+        # v3.0.26 (LAUNCH_NOT_FOUND_SUGGEST): a live turn this
         # round offered "Hollow Knight" for a not-found "Hollow Hood".
         _misheard_names.followup_rule(action_results) +
         "- If a result begins with a JARVIS-voice failure line (e.g. "
@@ -53366,7 +53366,7 @@ def get_followup_response(action_results: list[tuple[str, str]]) -> str:
             # prompt no longer holds the facts / topics / projects.
             # A re-sent section that documents none of the actions this round
             # ran ranks INHERITED (2026-11-17): an overflowing round sheds it
-            # before any history (live 16:54:00 dropped 17 history messages
+            # before any history (a live turn dropped 17 history messages
             # and kept two such sections).
             _local_parts = _turn_budget_parts(
                 _last_turn_pc_block[0],
@@ -53891,7 +53891,7 @@ def _bare_stop_shortcut(text) -> bool:
     ("stop", "stop it", "shut up", "quiet", "that's enough" - core.stop_undo.
     is_bare_stop) stops JARVIS's speech, or when nothing was being said
     pauses media that is playing, with no brain call - so the brain cannot
-    pick a robot or motor action for it (live 13:56:14 a bare "stop" ran the
+    pick a robot or motor action for it (a live turn a bare "stop" ran the
     desk robot's stop and latched it). A robot motion action in the last
     _BARE_STOP_ROBOT_WINDOW_S seconds also gets its robot's stop run.
     The owner's words are recorded first (_last_user_text), so a skill that
@@ -54082,7 +54082,7 @@ def _answer_first_is_ack(lead, extra_words=frozenset()) -> bool:
 
 
 # ── No acknowledgement before a failed action (2026-09-30) ─────────────────
-# Live 2026-09-29 21:58: "send the robot exploring for a minute" -> the model
+# A live turn: "send the robot exploring for a minute" -> the model
 # replied "[ACTION: <robot>_explore, 60] Right away, sir.", the action REFUSED,
 # and the owner heard "Right away, sir." and THEN the failure follow-up's "I'm
 # afraid the firmware isn't capable ...". A pure acknowledgement is a promise:
@@ -54138,7 +54138,7 @@ def _is_confident_ack(text) -> bool:
 
 
 # ── Content results (v3.0.8 H1) ───────────────────────────────────────────
-# Live 2026-10-28 19:47 "what's new": the changelog summary said fixes as fixes
+# A live turn "what's new": the changelog summary said fixes as fixes
 # ("X no longer fails", "Y can't happen again"), so its FAILURE_MARKERS words
 # made a SUCCESSFUL read_changelog look failed: the verbatim read-out was
 # skipped, "[ack-hold] ... an action in this reply failed" was logged, and a
@@ -55013,7 +55013,7 @@ def _speak(text: str, volume_scale: float = 1.0, mood: str | None = None):
     # few seconds, raising the chance of a sounddevice race when synthesis
     # threads collide. Enforce a 1-second minimum gap between _speak calls for
     # the first 30 seconds after boot so the burst spreads out. See
-    # jarvis_todo.md 2026-05-29 19:20.
+    # jarvis_todo.md 2026-05-29.
     _now = time.time()
     if _now - _session_start_time < 30.0:
         _gap = _now - last_speech_time
@@ -55033,7 +55033,7 @@ def _speak(text: str, volume_scale: float = 1.0, mood: str | None = None):
     tag_mood, spoken_text = _parse_mood_tag(spoken_text)
     chosen_mood = mood if mood in _VOICE_MOOD_NAMES else (tag_mood if tag_mood in _VOICE_MOOD_NAMES else None)
     # Publish the parsed intent tag for the holographic HUD v2 INTENT row.
-    # Spec: jarvis_todo.md 2026-05-29 09:18 (holographic_hud_v2). Write
+    # Spec: jarvis_todo.md 2026-05-29 (holographic_hud_v2). Write
     # an empty string when no tag was emitted so the panel decays back
     # to "—" rather than showing a stale value from the previous reply.
     try:
@@ -55660,7 +55660,7 @@ def _filler_end_turn(turn) -> None:
 _filler_clips = _pf_mod.ClipCache(render_fn=_filler_render, lock=_SPEAK_LOCK,
                                   key_fn=_filler_voice_key)
 # NEW #8 (2026-10-02): a stage-1 line may start at most this long after it was
-# due. Live 22:04:11 the 0.5 s line slipped to +3.6 s (held off by a capture
+# due. A live turn the 0.5 s line slipped to +3.6 s (held off by a capture
 # for the old 3 s retry window) and the answer then waited ~0.9 s behind it.
 _FILLER_FIRST_LATE_S = 1.0
 _processing_filler = _pf_mod.ProcessingFiller(
@@ -56645,7 +56645,7 @@ def _release_singleton():
     file on shutdown was the OLD behaviour that opened the duplicate-instance
     race: a force-killed process ran this handler, deleted jarvis.lock, then
     hung; a second instance found no file and booted alongside the zombie
-    (observed 2026-05-30 10:58). Now we only drop the lock; a genuinely dead
+    (observed 2026-05-30). Now we only drop the lock; a genuinely dead
     process's lock is released by the kernel, and a hung one keeps holding it.
     """
     global _SINGLETON_HELD_FD
@@ -57340,7 +57340,7 @@ def _startup_preflight() -> None:
     abort boot — except the API-key check, which IS fatal because the
     rest of the session is useless without a working Claude backend.
 
-    See jarvis_todo.md 2026-05-29 23:27 (startup self-heal preflight)
+    See jarvis_todo.md 2026-05-29 (startup self-heal preflight)
     for the original incident: a missing ANTHROPIC_API_KEY caused a
     silent FATAL exit with only a print statement; cublas DLL absence
     caused repeated transcription failures; camera index 1 failing to
@@ -57675,7 +57675,7 @@ def _inject_log_tag() -> str:
 # + kokoro's 30s synth cap + the 15s _PYTTSX3_TIMEOUT_S join + a 2s
 # _safe_close_stream), but a QUEUED BATCH multiplies that ceiling by the item
 # count — and plain honest speech needs no timeout at all to blow past the
-# watchdog: on the 2026-08-21 00:00:51 boot five queued announcements (two
+# watchdog: on the 2026-08-21 boot five queued announcements (two
 # focus reminders, a Teams follow-up, the night-owl notice and a ~85-word
 # evening briefing) drained back-to-back for 69s and the watchdog declared the
 # main loop stalled at 67.2s. Bounding the individual waits harder is the wrong
@@ -57908,7 +57908,7 @@ def _note_spoken_question(msg: str) -> None:
 
 
 # ── The away question answered from the queue (2026-11-17) ─────────────────
-# Live 16:02:13 "did you log anything while I was at school today?": the brain
+# A live turn "did you log anything while I was at work today?": the brain
 # said "I've checked the logs" with no action, then ran agents_status; the
 # real recap waited in the queue until 16:02:41. _away_recap_shortcut drains
 # the queue at once instead (core/owner_presence.is_away_recap_ask).
@@ -57967,7 +57967,7 @@ def _pending_queue_nonempty() -> bool:
 
 def _away_recap_shortcut(text: str) -> bool:
     """AWAY_RECAP_ROUTE (default True, 2026-11-17): "did anything happen while
-    I was away / did you log anything while I was at school" drains the
+    I was away / did you log anything while I was at work" drains the
     speech queue now (_speak_pending(asked=True): the "While you were away"
     recap and every line that waited, through any presence hold - he is here
     and asking), with no brain call. When the drain says nothing: the recap
@@ -58030,7 +58030,7 @@ def _status_line_quiet_reason() -> str:
     status line (core/pending_policy.is_status_line) must not be said now -
     "owner active N s ago" while his last turn (voice or typed) is younger
     than the idle limit, "owner stressed" inside the voice-mood quiet window -
-    or '' (say it). Live 12-11 13:37:40 a pulse rundown came 10 s after a
+    or '' (say it). A live turn a pulse rundown came 10 s after a
     weather answer and 13:39:45 a RAM alert straight after a turn, both inside
     a stressed window. Never raises (fails open: '')."""
     try:
@@ -58235,7 +58235,7 @@ def _speak_pending(only_sources=None, *, asked: bool = False):
             return False
     if (only_sources is None and isinstance(items, list)
             and globals().get("PENDING_GREETING_FIRST", False)):
-        # He hears the greeting, then the recap (live 2026-11-05 10:55).
+        # He hears the greeting, then the recap (a live turn).
         items = _pending_policy_mod.greeting_first(items)
     # Speak each reminder under its own try/except so a single edge-tts
     # failure doesn't crash the main loop or strand the rest of the queue.
@@ -58373,7 +58373,7 @@ def _speak_pending(only_sources=None, *, asked: bool = False):
             item_mood = None
         # The watchdog measures MAIN-LOOP liveness, and this drain IS the main
         # loop doing its intended work — but it used to run for tens of seconds
-        # without a single tick. On the 2026-08-21 00:00:51 boot the five
+        # without a single tick. On the 2026-08-21 boot the five
         # announcements queued during boot drained from 00:02:42 to 00:03:51
         # and the watchdog fired at 67.2s. Tick before EACH utterance so a
         # stale heartbeat means "the loop is stuck", never "JARVIS is talking"
@@ -58945,7 +58945,7 @@ _ALARM_ANSWER_NUMBER_RE = re.compile(
     r"\d|\b(?:noon|midnight|one|two|three|four|five|six|seven|eight|nine|ten"
     r"|eleven|twelve|fifteen|twenty|thirty|forty|fifty|half|quarter)\b")
 _ALARM_ANSWER_WINDOW_S = 120.0
-# The ask around the answer (live 2026-11-16 09:19:13: "Jarvis, go ahead and
+# The ask around the answer (a live turn: "Jarvis, go ahead and
 # set it for one minute from now", right after "What time should it ring,
 # sir?", went to the brain, which set a one-line TIMER instead of the alarm
 # he was testing). Peeled off in this order before the bare-time check; what
@@ -58998,13 +58998,13 @@ def _alarm_when_answer(text: str) -> str:
     """The set_alarm argument when ``text`` is nothing but a time and it
     answers JARVIS's own question about when an alarm should ring, else "".
 
-    Live 2026-11-12 17:03:22 the brain answered "set an alarm for 422" with
+    A live turn the brain answered "set an alarm for 422" with
     a question; the owner's next line would have been a bare time, which
     routes nowhere, which the brain may read as anything, and which the
     speech filter drops as too short ("7 am" is four characters). A bare
     hour answering "what time?" is an hour, said as a digit or a word
     ("7", "seven", "about 7"). The ask around it is peeled off first ("go
-    ahead and set it for one minute from now", live 2026-11-16 09:19:13,
+    ahead and set it for one minute from now", a live turn,
     became a timer). Never raises."""
     try:
         if not _alarm_question_open():
@@ -59034,7 +59034,7 @@ def _alarm_when_answer(text: str) -> str:
 def _run_alarm_set_shortcut(text: str) -> bool:
     """A plain ask for an alarm at a time ("set an alarm for 422", "wake me
     up at 6 30", "alarm in 20 minutes") sets it with no brain call
-    (core/alarm_intent, 2026-11-12). Live 16:21:15 the brain passed "422"
+    (core/alarm_intent, 2026-11-12). A live turn the brain passed "422"
     through; 17:03:22 it asked what 422 meant. False - so the brain answers -
     when the line is not such an ask, the alarm skill is not loaded, or the
     skill's own parser reads no time in it. A bare time that answers
@@ -59543,7 +59543,7 @@ def _run_timer_list_shortcut(text: str) -> bool:
     (2026-10-01; "list_timers can make things up" — the model answered in
     its own words). Recognition is core.fast_paths.is_timer_list_request,
     plus (2026-12-11) a nounless "how much time is left on that" right after
-    a timer turn (is_timer_left_followup): live 13:40 the model invented a
+    a timer turn (is_timer_left_followup): a live turn the model invented a
     time left, then apologised and listed the timers - two answers.
     No timer skill loaded -> False. Never raises."""
     def _recognise(t):
@@ -59617,7 +59617,7 @@ def _run_untimed_reminder_shortcut(text: str) -> bool:
 def _run_teams_unread_shortcut(text: str) -> bool:
     """"any messages I missed" / "any Teams messages" / "did anyone message me"
     / "who messaged me" -> teams_unread's reading, with no LLM (v3.0.11, live
-    2026-11-05 14:43:39: "I've no way to check that, sir" with an invented
+    2026-11-05: "I've no way to check that, sir" with an invented
     count in the same reply). Recognition is whole-line only, and another
     channel named keeps it away ("any email?" stays with the email actions).
     TEAMS_UNREAD_ACTION False or no such action -> False, so the LLM answers.
@@ -59633,7 +59633,7 @@ def _run_teams_unread_shortcut(text: str) -> bool:
 def _run_room_noise_shortcut(text: str) -> bool:
     """"How bad is the background noise?" / "is it noisy in here" ->
     room_noise's READING (one second of the room + whether the PC is playing),
-    with no LLM (2026-10-19; live 10:45 the model invented "roughly 42% of the
+    with no LLM (2026-10-19; a live turn the model invented "roughly 42% of the
     current audio is non-essential interference"). Recognition is
     core.room_noise.is_room_noise_question. Never raises."""
     from core import room_noise as _rn
@@ -59645,7 +59645,7 @@ def _run_room_noise_shortcut(text: str) -> bool:
 def _run_audio_check_shortcut(text: str) -> bool:
     """"why can't I hear my YouTube video" / "is the sound muted" / "there's
     no audio" -> audio_check's READING (volume, mute, output device, the
-    named app's mixer level), with no LLM (2026-10-09). Live 17:53 that
+    named app's mixer level), with no LLM (2026-10-09). A live turn that
     question got "I'm afraid the volume is currently set to 20%, sir." with
     system_pulse - a number nothing read. Recognition is
     core.audio_check.is_audio_trouble_question; the owner's words are the
@@ -61634,7 +61634,7 @@ def _turn_check_after_chain(user_text, chain_texts, chain_results, *,
 
     A turn whose claim the ack-claim drop already removed (sir only
     acknowledged or declined, ACK_CLAIM_NO_FOLLOWUP) is not checked either
-    (v3.0.26): there is nothing to retry - live 2026-11-17 00:23:52 a
+    (v3.0.26): there is nothing to retry - a live turn a
     decline was logged said_no_action, and with the cloud allowed it would
     have been retried on Claude.
 
@@ -61744,7 +61744,7 @@ def _run_llm_dispatch(text: str, *, voice: bool = False) -> str:
 
 
 # ── Flat-decline re-check (v3.0.6 B4; core.prompt_router.decline_recheck) ──
-# Live 2026-10-28 17:26:00 "How's the master sheet looking?" -> "I'm afraid
+# A live turn "How's the master sheet looking?" -> "I'm afraid
 # I've no way to check that, sir." and the turn dead-ended. DECLINE_RECHECK_MODE
 # 'on' (default) adds ONE question to a flat decline of the brain's first
 # reply: the nearest registered action by name, or a note for Claude - nothing
@@ -61799,7 +61799,7 @@ def _camera_ask_after_run(spoken_text, action_results):
     """After the first parse_and_run_actions of a routed camera ask (CAMERA_ASK_
     ROUTE, v3.0.11): the vision model's answer is what gets spoken, with no
     follow-up round for the brain to embroider or to chain a screen look (live
-    2026-11-05 14:58:20). A look that gave no answer says so, and gets no round
+    2026-11-05). A look that gave no answer says so, and gets no round
     either: the brain's follow-up there was the invented can of Coke. Whether it
     answered is its shape (spoken_answer), not its words: "I can't make out what
     you're holding." is an answer. Returns (spoken_text, action_results). Never
@@ -61974,7 +61974,7 @@ def _run_llm_dispatch_body(text: str) -> str:
     _self_voiced_only = _all_self_voiced(action_results)
     # A reply whose every action is self-voiced never voices its prose (it was
     # written for a chat the action voices itself). When one of them said
-    # nothing (2026-10-05, live 00:49-00:53: "Right away, sir." was dropped and
+    # nothing (2026-10-05, a live turn: "Right away, sir." was dropped and
     # then NOTHING followed), its honest line is said instead - the terminal
     # failure _run_self_voiced made, spoken below as a verbatim result - the
     # same line a routed turn (no prose at all) says.
@@ -62169,7 +62169,7 @@ def _run_llm_dispatch_body(text: str) -> str:
         # progress (the 2026-05-30 audit's multi-second voice stall). From
         # 2026-07 this was keyed on (action, result) so a genuinely different
         # approach with the same action could keep trying - but live
-        # 2026-10-02 12:00:18-12:01:04 that let close_window / see_screen /
+        # 2026-10-02 that let close_window / see_screen /
         # close_window / see_screen ... run to the depth cap, every failure
         # with a NEW argument and error ("no window matching 'taskmgr.exe'",
         # "could not close", "no window matching 'Task Manager | left'"), so
@@ -62295,12 +62295,12 @@ def _run_llm_dispatch_body(text: str) -> str:
                       f"({_ack_cut} words): "
                       f"{_ack_hold_reason(current_results)}")
         # v3.0.1: the follow-up reply gets the same persona hygiene as the
-        # first (live 10-27 20:41: a closing "A bold choice" after a screen
+        # first (a live turn: a closing "A bold choice" after a screen
         # read slipped past because only the first reply was checked).
         if f_spoken and globals().get("SPEECH_HYGIENE", True):
             f_spoken = _persona_hygiene_apply(f_spoken, text,
                                               bool(current_results))
-        # Live 2026-11-05 14:58:15, :20 and :23: "Apologies, sir." once per
+        # A live turn, :20 and :23: "Apologies, sir." once per
         # round (CHAIN_LEAD_DEDUPE). Before the quip, so none hangs off nothing;
         # the history below keeps what the model wrote.
         if f_spoken and globals().get("CHAIN_LEAD_DEDUPE", True):
@@ -63091,7 +63091,7 @@ def main():  # pragma: no cover - boot entrypoint + infinite main event loop (si
     # arc-reactor power-up animation on the HUD that scrolls INITIALISING →
     # DIAGNOSTICS → ONLINE, then speaks a single line:
     #   "JARVIS online. All systems nominal. Good <time-of-day>, sir."
-    # See jarvis_todo.md 2026-05-27 10:04, iron_man_boot.
+    # See jarvis_todo.md 2026-05-27, iron_man_boot.
     #
     # Falls back to the older boot_sequence.py (inventory greeting) if
     # iron_man_boot fails to import or run, and finally to a plain greeting.
@@ -63185,7 +63185,7 @@ def main():  # pragma: no cover - boot entrypoint + infinite main event loop (si
     # Suit-up cinematic: on the day's first warm-restart, play the
     # holographic boot sequence (arc-reactor spin-up + diagnostics readout +
     # 'Welcome back, sir. Systems are yours.') instead of the plain
-    # warm-restart greeting below. See jarvis_todo.md 2026-05-27 11:26,
+    # warm-restart greeting below. See jarvis_todo.md 2026-05-27,
     # suit_up_sequence. Once-per-day gated inside the skill.
     _suit_up_fired = ""
     try:
@@ -63490,7 +63490,7 @@ def main():  # pragma: no cover - boot entrypoint + infinite main event loop (si
                           f"utterance ({len(text or '')} chars)")
                     # The room is talking: queued proactive lines wait
                     # ROOM_TALK_HOLD_S (_presence_hold_reason) instead of
-                    # talking over it (live 21:16:10).
+                    # talking over it (a live turn).
                     _note_room_talk(text, conf)
                     # Alexa-mode ambient learning: we won't RESPOND to this gated
                     # (non-wake) utterance, but if ambient-listening is on we still
@@ -63565,7 +63565,7 @@ def main():  # pragma: no cover - boot entrypoint + infinite main event loop (si
                 # ── MEDIA GATE (core/media_gate.py, 2026-10-01) ─────────────────
                 # The PC was playing audio for this capture and the voice is
                 # confidently not the owner's: a reel / video talking, not him
-                # (live 22:28:50, "Jarvis, find me a restaurant ..." ran). Mic
+                # (a live turn, "Jarvis, find me a restaurant ..." ran). Mic
                 # turns only; logs numbers, never the words. _media_voice_gate.
                 if _media_voice_gate(text, _injected_text is not None):
                     _media_gate_drop_cue(text)
@@ -63583,7 +63583,7 @@ def main():  # pragma: no cover - boot entrypoint + infinite main event loop (si
                 # A line the follow-up window admitted in a voice not matched
                 # to an enrolled speaker does not extend the window, and one
                 # that is no command or question to JARVIS is dropped
-                # silently (live 19:08-19:12, room speech at 0.61-0.67).
+                # silently (a live turn, room speech at 0.61-0.67).
                 # Numbers-only log. See _followup_unsure_gate.
                 if _followup_unsure_gate(text, _bg_why,
                                          _injected_text is not None, conf):

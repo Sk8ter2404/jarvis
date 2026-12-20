@@ -45,9 +45,9 @@ class RefusedAddressTests(unittest.TestCase):
     def test_loopback_lan_tailnet_and_link_local_literals(self):
         for url in (
                 "http://127.0.0.1/", "http://127.0.0.1:8080/x", "https://127.1.2.3/",
-                "http://192.168.6" "8.52/", "http://192.168.69.7/", "http://192.168.71.250/",
+                "http://192.0.2.52/", "http://198.51.100.7/", "http://198.51.100.250/",
                 "http://192.168.1.1/", "http://10.0.0.5/", "http://172.16.4.4/",
-                "http://100.86.3" "5.99/", "http://100.64" ".0.1/", "http://100.127" ".255.254/",
+                "http://100.64.0.99/", "http://100.64.0.1/", "http://100.64.0.254/",
                 "http://169.254.169.254/latest/meta-data/", "http://0.0.0.0/",
                 "http://198.18.0.9/", "http://224.0.0.1/", "http://255.255.255.255/"):
             self.assertRefused(url, "private")
@@ -56,8 +56,8 @@ class RefusedAddressTests(unittest.TestCase):
         for url in (
                 "http://[::1]/", "http://[::]/", "http://[fe80::1]/",
                 "http://[fd00::1]/", "http://[fd7a:115c:a1e0::1]/",
-                "http://[::ffff:127.0.0.1]/", "http://[::ffff:192.168.6" "8.52]/",
-                "http://[::ffff:100.86.3" "5.99]/", "http://[64:ff9b::7f00:1]/",
+                "http://[::ffff:127.0.0.1]/", "http://[::ffff:192.0.2.52]/",
+                "http://[::ffff:100.64.0.99]/", "http://[64:ff9b::7f00:1]/",
                 "http://[2002:7f00:1::]/", "http://[::127.0.0.1]/",
                 "http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/"):
             self.assertRefused(url, "private")
@@ -79,14 +79,14 @@ class RefusedAddressTests(unittest.TestCase):
         for url in ("http://localhost/", "http://LOCALHOST:8080/", "http://app.localhost/",
                     "http://router.local/", "http://http://router.local",
                     "http://nas.lan/", "http://x.home/", "http://x.home.arpa/",
-                    "http://db.internal/", "http://pc.ts" ".net/", "http://printer/",
-                    "http://bradendesktop/", "http://foo.test/"):
+                    "http://db.internal/", "http://pc.example.ts.net/", "http://printer/",
+                    "http://workstation.example/", "http://foo.test/"):
             self.assertRefused(url, "name")
 
     def test_numeric_host_tricks(self):
         for url in ("http://2130706433/", "http://0x7f.1/", "http://0x7f000001/",
                     "http://017700000001/", "http://127.1/", "http://3232253988/",
-                    "http://192.168.6" "8/"):
+                    "http://192.0.2/"):
             self.assertRefused(url, "numeric")
 
     def test_unicode_disguises_of_a_private_address(self):
@@ -96,8 +96,8 @@ class RefusedAddressTests(unittest.TestCase):
             self.assertRefused(url, resolver=_dns({}))
 
     def test_credentials_ports_and_odd_forms(self):
-        self.assertRefused("http://user:pw@" "example.com/", "credentials")
-        self.assertRefused("http://example.com@" "evil.com/", "credentials")
+        self.assertRefused("http://user:pw@example.com/", "credentials")
+        self.assertRefused("http://example.com@evil.example/", "credentials")
         self.assertRefused("http://example.com:22/", "port")
         self.assertRefused("http://example.com:6379/", "port")
         self.assertRefused("http://example.com\\@10.0.0.1/", "form")
@@ -107,9 +107,9 @@ class RefusedAddressTests(unittest.TestCase):
         self.assertRefused("http://" + "a" * 3000 + ".com/", "form")
 
     def test_name_resolving_to_the_lan_is_refused(self):
-        r = _dns({"evil.example.com": ["192.168.6" "8.52"]})
+        r = _dns({"evil.example.com": ["192.0.2.52"]})
         self.assertRefused("https://evil.example.com/", "private", r)
-        r = _dns({"ts.example.com": ["100.86.3" "5.99"]})
+        r = _dns({"ts.example.com": ["100.64.0.99"]})
         self.assertRefused("https://ts.example.com/", "private", r)
         r = _dns({"v6.example.com": ["fd7a:115c:a1e0::5"]})
         self.assertRefused("https://v6.example.com/", "private", r)
@@ -139,7 +139,7 @@ class RefusedAddressTests(unittest.TestCase):
     def test_ip_block_reason_direct(self):
         self.assertIsNone(G.ip_block_reason("8.8.8.8"))
         self.assertIsNone(G.ip_block_reason("2606:4700:4700::1111"))
-        for ip in ("127.0.0.1", "192.168.6" "8.52", "100.86.3" "5.99", "10.1.1.1",
+        for ip in ("127.0.0.1", "192.0.2.52", "100.64.0.99", "10.1.1.1",
                    "169.254.1.1", "::1", "fe80::1", "::ffff:10.0.0.1", "garbage"):
             self.assertIsNotNone(G.ip_block_reason(ip), ip)
 
@@ -181,7 +181,7 @@ class RedirectAndPinningTests(unittest.TestCase):
 
     def test_redirect_to_the_lan_is_refused_and_never_connected(self):
         r = _dns({"example.com": [PUBLIC]})
-        op = self._opener({"example.com": (302, {"location": "http://192.168.6" "8.52/admin"},
+        op = self._opener({"example.com": (302, {"location": "http://192.0.2.52/admin"},
                                            b"", False)})
         with self.assertRaises(G.UrlRefused) as cm:
             G.safe_get("https://example.com/", resolver=r, opener=op)
@@ -189,7 +189,7 @@ class RedirectAndPinningTests(unittest.TestCase):
         self.assertEqual([s[0] for s in op.seen], ["example.com"])   # no second connect
 
     def test_redirect_to_loopback_tailnet_and_other_schemes(self):
-        for loc in ("http://127.0.0.1:8080/", "http://localhost/", "http://100.86.3" "5.99/",
+        for loc in ("http://127.0.0.1:8080/", "http://localhost/", "http://100.64.0.99/",
                     "http://[::1]/", "file:///etc/passwd", "http://router.local/",
                     "http://2130706433/"):
             r = _dns({"example.com": [PUBLIC]})
@@ -199,7 +199,7 @@ class RedirectAndPinningTests(unittest.TestCase):
             self.assertEqual(len(op.seen), 1, loc)
 
     def test_redirect_to_a_name_that_resolves_to_the_lan(self):
-        r = _dns({"example.com": [PUBLIC], "sneaky.example.org": ["192.168.69.9"]})
+        r = _dns({"example.com": [PUBLIC], "sneaky.example.org": ["198.51.100.9"]})
         op = self._opener({"example.com": (307, {"location": "https://sneaky.example.org/x"},
                                            b"", False)})
         with self.assertRaises(G.UrlRefused) as cm:
@@ -479,7 +479,7 @@ class RealOpenerTests(unittest.TestCase):
         self.assertEqual(out.body, b"ok")
 
     def test_redirect_response_carries_no_body_read(self):
-        resp = (b"HTTP/1.1 302 Found\r\nLocation: http://192.168.6" b"8.52/\r\n"
+        resp = (b"HTTP/1.1 302 Found\r\nLocation: http://192.0.2.52/\r\n"
                 b"Content-Length: 0\r\n\r\n")
         with self.assertRaises(G.UrlRefused):
             self._get(resp)

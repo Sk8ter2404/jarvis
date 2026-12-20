@@ -1,6 +1,6 @@
 """core/wake_prefix.py: the ONE wake-prefix rule (2026-10-01).
 
-Live 2026-10-01 20:57, wake-word mode on: "What Jarvis what model are you?"
+A live turn, wake-word mode on: "What Jarvis what model are you?"
 was dropped ("[bg-audio] wake-word mode — ignoring non-wake utterance")
 because the gate only took "Jarvis" as the FIRST word. The wake word may now
 be word 1, 2 or 3 behind lead interjections; a mid-sentence mention is still

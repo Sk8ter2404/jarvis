@@ -1,6 +1,6 @@
 """The monolith's window-name lookup goes through core.window_scope (2026-10-03).
 
-Live 17:22 the owner asked JARVIS to close every window but the Claude app.
+A live turn the owner asked JARVIS to close every window but the Claude app.
 The brain answered with minimize_window on one of his folders, the JARVIS
 HUD, the JARVIS Reticle, a media player, "Program Manager" and "Windows Input
 Experience". _find_windows_by_title - the lookup behind close_window,

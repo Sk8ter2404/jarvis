@@ -356,7 +356,7 @@ _DIM_LIGHT = {"name": "Lamp", "brand": "TP-Link", "type": "light",
 
 
 class HonestStressedResponseTests(_RouterInjectingBase):
-    """v3.0.10: live 2026-10-28 22:33:59 and 2026-10-29 18:54:35 a stressed
+    """v3.0.10: a live turn and 2026-10-29 a stressed
     turn sent "dim all lights ..." to on/off plugs (it came back as a status
     read 20-41 s later) and the prompt claimed "dimming is already in
     motion" and forced the "I'll keep it brief" opener."""

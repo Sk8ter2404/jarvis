@@ -3,7 +3,7 @@ own TEXT (2026-10-05).
 
 WHY THIS EXISTS
 ===============
-Live 00:28:01 JARVIS opened YouTube and was asked to look: see_screen sent
+A live turn JARVIS opened YouTube and was asked to look: see_screen sent
 four 1024-px monitor shots to the local model, which answered "the YouTube
 page displays several video thumbnails and categories" - not one title.
 Every title, channel and view count was sitting in Chrome's accessibility

@@ -4334,7 +4334,7 @@ class FollowTheDefaultDeviceTests(_FollowTheDefaultFixtures, _MonolithSec2Base):
         # headset. Both directions are announced (by design) - since
         # 2026-11-17 as ONE sentence per refresh pass (_announce_device_changes):
         # two sentences went through the flap governor one after the other and
-        # the second REPLACED the first while it was held (live 11-16 09:33:38
+        # the second REPLACED the first while it was held (a live turn
         # the mic line was never said). The same device both ways is one plain
         # sentence, exactly the text the old pair collapsed to.
         self._boot()
@@ -4462,7 +4462,7 @@ class FollowTheDefaultWhileStreamsAreLiveTests(_FollowTheDefaultFixtures,
 
     # ── 2026-11-12: a followed move also re-enumerates ───────────────────
     def test_an_adopted_move_re_enumerates_when_no_stream_is_live(self):
-        """Live 10:04:52: the default went headset -> desk mic, the frozen
+        """A live turn: the default went headset -> desk mic, the frozen
         row was adopted and the reopened stream read exact zeros until a
         restart. MME numbers the default first, so a move needs a real
         re-enumeration, not only the frozen row."""
@@ -4494,7 +4494,7 @@ class FollowTheDefaultWhileStreamsAreLiveTests(_FollowTheDefaultFixtures,
         sd._terminate.assert_called_once()
 
     def test_record_speech_opens_the_gate_for_an_owed_re_enumeration(self):
-        """Live 11:10:27 on v3.0.15: the owed re-enumeration never ran,
+        """A live turn on v3.0.15: the owed re-enumeration never ran,
         because deferred speaker-side passes kept re-arming the 4 s gate
         ahead of record_speech's own pass."""
         bc = self.bc

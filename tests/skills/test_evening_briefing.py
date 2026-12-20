@@ -1038,7 +1038,7 @@ class BuildBriefingBranchTests(unittest.TestCase):
 
 
 class EveningLiveReplayTests(unittest.TestCase):
-    """NEW #16 (live 2026-10-01 22:12:23, the evening briefing): "For
+    """NEW #16 (a live turn, the evening briefing): "For
     tomorrow, tomorrow looks like ..." and "I ran '<robot> banter' 11 times
     today -- well above the usual rate, sir." There was no baseline behind
     "the usual rate" (a hard-coded clause after a count check), and all 11

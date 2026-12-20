@@ -79,7 +79,7 @@ def inject_modules(**mods):
 
 def _today_noon() -> float:
     """Noon today, local time. Episodes stamped "now - N s" fall on YESTERDAY in
-    the first N seconds after midnight (a Dell gate run at 2026-10-02 00:00 failed
+    the first N seconds after midnight (a Dell gate run at 2026-10-02 failed
     test_recall_today_keyword_hit that way), so today's fixtures sit at noon."""
     return time.mktime(datetime.now().replace(
         hour=12, minute=0, second=0, microsecond=0).timetuple())

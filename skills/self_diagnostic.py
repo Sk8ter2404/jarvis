@@ -84,7 +84,7 @@ a dict::
 
     {
         "ts": 1716937200.5,
-        "iso": "2026-05-28T14:00:00",
+        "iso": "2026-05-28",
         "duration_ms": 4123,
         "probes": {
             "webcam":    {"ok": True,  "latency_ms": 412, "error": None, ...},
@@ -1082,12 +1082,12 @@ class _CameraLockHold:
 # scan accepted the first index that merely isOpened(), which under MSMF is
 # index 0 — the Kinect — so it stopped one index SHORT of the producer's
 # cameras every time. All 70+ recorded diagnostics from 2026-08-20 through
-# 2026-09-05T20:25 carry details={'index': 0} with wake_attempted=True, and not
+# 2026-09-05 carry details={'index': 0} with wake_attempted=True, and not
 # one of them is followed by a face-track read failure inside the 8-10 s window
 # that every post-migration sweep is (the pre-migration sessions DO contain read
 # failures - they just fall nowhere near a sweep). Making the scan demand a real
 # frame fixed the Kinect problem and walked it straight onto index 1. Every
-# diagnostic from 2026-09-05T22:39 onward recorded {'index': 1, 'backend':
+# diagnostic from 2026-09-05 onward recorded {'index': 1, 'backend':
 # 'msmf'}, and the session logs show a "[face-track] Right webcam (top of right
 # monitor) (index 0) read failure #25" 8-17 s after EVERY one of them — NINE
 # for nine, across three sessions:

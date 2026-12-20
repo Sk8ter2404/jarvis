@@ -1,6 +1,6 @@
 """core/fast_paths.py: "what time is it" answers instantly (2026-10-02 live).
 
-Live 10:27:33: "Jarvis, what time is it?" went through the LLM - "One
+A live turn: "Jarvis, what time is it?" went through the LLM - "One
 moment, sir. [ACTION: get_time]", a second round, ~4 s - while "what day is
 it" and "what time is it in London" were answered with no LLM at all.
 

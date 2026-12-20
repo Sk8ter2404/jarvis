@@ -4,7 +4,7 @@ Face-detect benchmark harness — CPU vs. CUDA Haar cascade.
 
 Background: bobert_companion._detect_face runs a 4-pass Haar cascade chain
 (frontal-strict → frontal-loose → profile → profile-mirrored) on every webcam
-frame the face-tracking thread grabs. jarvis_todo 2026-05-29 13:34 asked whether
+frame the face-tracking thread grabs. jarvis_todo 2026-05-29 asked whether
 porting that to cv2.cuda.CascadeClassifier on the 3090 would be worth the
 opencv-contrib-CUDA build pain. This harness lets you re-evaluate at any time:
 

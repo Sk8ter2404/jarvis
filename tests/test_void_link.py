@@ -151,7 +151,7 @@ class ParseCapturedRepliesTests(unittest.TestCase):
                          (vl.LINK_UNKNOWN, None))
 
     def test_low_battery_link_byte_is_on(self):
-        """MEASURED 2026-10-19 11:14 with the owner wearing and using the
+        """MEASURED 2026-10-19 with the owner wearing and using the
         headset: byte[4] = 0x02 on 15 of 15 samples, battery byte 0x0a (10%).
         As UNKNOWN it held a stale OFF ("the headset is off" while in use)."""
         for raw in ("64000ab102", "64000aa102"):

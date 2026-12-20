@@ -717,7 +717,7 @@ class BridgeContractTests(unittest.TestCase):
 
 
 # ── 2026-11-17: the Kinect pump + per-frame camera tag ────────────────────
-# Live 11-17 16:03-16:11 the Kinect reached the tracker only once per face-loop
+# A live turn the Kinect reached the tracker only once per face-loop
 # pass (~7-10 fps): 38 fist_grab with no release between, 12 repeated
 # pinch_start. FAKES ONLY below: a fake feed, real (short-lived) threads.
 import threading  # noqa: E402

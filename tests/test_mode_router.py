@@ -74,7 +74,7 @@ class ToggleDetectionTests(_ModePreserving):
 
 
 class YesNoStatusTests(unittest.TestCase):
-    """2026-12-11 live 14:02: "are you in conversation mode" was answered
+    """2026-12-11 a live turn: "are you in conversation mode" was answered
     with the wake-word status. A read-back only, never a toggle; the state
     file is a temp path and is never written by a status ask."""
 

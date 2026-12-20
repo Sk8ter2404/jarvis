@@ -835,7 +835,7 @@ _NOT_RE = re.compile(r"\b(minecraft|discord|game|voice|clone|web ?server|mod|"
                      r"modshit|jarvis'?s? server|test server)\b", re.I)
 
 
-# "how long until that data rebuild's done?" (live 19:38) names no server.
+# "how long until that data rebuild's done?" (a live turn) names no server.
 _REBUILD_RE = re.compile(
     r"\b(how long|how far|how much longer|when|is|has|what'?s|whats|progress|status)\b.{0,40}?"
     r"\b(rebuild|parity( check| sync)?|data rebuild|array)\b", re.I)

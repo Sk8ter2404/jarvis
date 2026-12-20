@@ -111,7 +111,7 @@ if __name__ == "__main__":
 
 
 class OwnHelperProcessTests(unittest.TestCase):
-    """Live 2026-10-18 12:30: Chrome was not running, so open_on_monitor's
+    """A live turn: Chrome was not running, so open_on_monitor's
     `chrome.exe --new-window <url>` made the whole browser a child of JARVIS
     and every Chrome window was hidden from clicks as "one of JARVIS's own"."""
 

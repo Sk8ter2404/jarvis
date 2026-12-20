@@ -226,7 +226,7 @@ def ensure_role_dirs(role: str) -> None:
 #     "staging_version": "1.0.6",          # null when no staging is running
 #     "staging_pid":     12345 | null,
 #     "prod_pid":        12340 | null,
-#     "last_promotion_at": "2026-05-28T01:23:45",
+#     "last_promotion_at": "2026-05-28",
 #     "last_rollback_at":  null
 #   }
 

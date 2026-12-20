@@ -434,7 +434,7 @@ class LaunchAppTests(_BaseActTest):
             out = A._act_launch_app("x")
         self.assertIn("could not launch x", out)
 
-    # Live 2026-10-19 07:23: "open Teams on the top monitor" -> "could not
+    # A live turn: "open Teams on the top monitor" -> "could not
     # launch Microsoft Teams: [WinError 2]" with the new (MSIX) Teams
     # installed. A Start-menu app launches by its AppUserModelID.
     _APPS = (("Microsoft Teams", "MSTeams_8wekyb3d8bbwe!MSTeams"),
@@ -704,7 +704,7 @@ class SmtcTransportTests(_BaseActTest):
         self.assertEqual(self.acted, [("play", "Chrome")])
 
     # ── music videos and media JARVIS started (2026-12-11) ─────────────────
-    # Live 14:06 "next song" / "previous song" refused with "doesn't look
+    # A live turn "next song" / "previous song" refused with "doesn't look
     # like music" while the VEVO video JARVIS himself had started played.
     VEVO = {"app": "Chrome", "status": "playing", "current": True,
             "title": "Band - Loud Song (Official 4K Video)",
@@ -796,7 +796,7 @@ class NowPlayingTests(_BaseActTest):
                              "Example Song is paused in Chrome, sir.")
 
     def test_youtube_music_video_title_is_read_clean(self):
-        # 2026-12-11 live 14:08: the raw video title and the VEVO channel
+        # 2026-12-11 a live turn: the raw video title and the VEVO channel
         # were read aloud.
         with mock.patch("core.media_now_playing.get_now_playing", return_value={
                 "app": "Chrome", "title": "AC/DC - Back In Black (Official 4K Video)",

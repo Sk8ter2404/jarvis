@@ -511,7 +511,7 @@ class RepeatLineTests(unittest.TestCase):
         self.assertEqual(ll.line_for("what did you say?", now=121.0), "New line.")
 
     def test_the_window_runs_from_the_first_sentence_and_does_not_slide(self):
-        # Live 2026-11-10 16:31: sentences 10-20 s apart, all in one turn,
+        # A live turn: sentences 10-20 s apart, all in one turn,
         # kept joining because each one moved the window: 40 s of speech.
         ll = repeat_line.LastLine()
         for i, when in enumerate((100.0, 115.0, 128.0, 140.0, 155.0)):
@@ -556,7 +556,7 @@ class RepeatLineTests(unittest.TestCase):
 
 
 class SwornRepeatAskTests(unittest.TestCase):
-    """Live 2026-11-10 16:09:10 "The fuck did you just say?" ran butterbot_banter."""
+    """A live turn "The fuck did you just say?" ran butterbot_banter."""
 
     def test_a_sworn_ask_wants_the_line(self):
         for t in ("The fuck did you just say?", "what the fuck did you just say",

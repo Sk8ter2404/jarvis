@@ -68,7 +68,7 @@ owner's or the reply's words, so it is safe to log.
 LOCAL CORRECTION (v3.0.26)
 ==========================
 With no retry on Claude possible (chat kept local), a said_no_action verdict
-used to be a log line only (live 2026-11-16 02:02:44, after "I've disabled
+used to be a log line only (a live turn, after "I've disabled
 wake-word listening" had been spoken with nothing run). The monolith now runs
 ``check_turn`` a second time on what the owner actually HEARD; when that is
 still said_no_action it speaks ``LOCAL_CORRECTION_LINE``
@@ -119,7 +119,7 @@ ONE_MOMENT_LINE = "One moment, sir."
 # Spoken when a said_no_action claim REACHED the owner (it was voiced, not
 # withheld by the in-turn claim check) and no retry on Claude will follow:
 # the cloud is not allowed, or the model is retired (v3.0.26,
-# TURN_CHECK_LOCAL_CORRECTION; live 2026-11-16 02:02:44 the checker saw a
+# TURN_CHECK_LOCAL_CORRECTION; a live turn the checker saw a
 # false "I've disabled wake-word listening" and could only log it).
 LOCAL_CORRECTION_LINE = "Correction, sir - I haven't actually done that yet."
 

@@ -561,7 +561,7 @@ class WiringTests(_Base):
         self.assertGreaterEqual(cfg.ROOM_TALK_HOLD_S, 30)
         self.assertLessEqual(cfg.ROOM_TALK_HOLD_S, 60)
         self.assertGreaterEqual(cfg.PRESENCE_STALE_STATUS_S, 300)
-        # The live 19:05 empty room: 38.5 min since physical input, 45 min
+        # The a live turn empty room: 38.5 min since physical input, 45 min
         # since his voice - both far outside the windows.
         self.assertLess(cfg.OWNER_PRESENT_INPUT_WINDOW_S, 38 * 60)
         self.assertLess(cfg.OWNER_PRESENT_VOICE_WINDOW_S, 38 * 60)

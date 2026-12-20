@@ -224,7 +224,7 @@ class BanterNormalizeTests(_BanterTestBase):
 
 # ─── repeat_question, a retry is not a tell (v3.0.11) ──────────────────────
 class BanterRetrySuppressTests(_BanterTestBase):
-    """Live 2026-11-05 15:01:08: "That's the 2nd time you've asked me that
+    """A live turn: "That's the 2nd time you've asked me that
     today, sir." right after he retried an answer that had been wrong."""
     Q = "Jarvis, what am I holding?"
 
@@ -1215,7 +1215,7 @@ class BanterSchedulerLoopTests(_BanterTestBase):
                 self.mod._scheduler_loop()
 
     def test_no_joke_while_he_is_marked_stressed(self):
-        # Live 2026-11-10 16:29:52 -> 16:30:26: marked stressed (15 quiet
+        # A live turn: marked stressed (15 quiet
         # minutes), then a tab-count joke 34 s later, mid-correction.
         bc = sys.modules["bobert_companion"]
         bc._memory_lock = threading.Lock()

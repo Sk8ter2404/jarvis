@@ -2,7 +2,7 @@
 real handlers with the monolith faked (CI-light: core.actions._bc is
 patched, nothing real is opened, closed, clicked or captured).
 
-Live 16:12-16:14 (paraphrased; no owner words):
+A live turn (paraphrased; no owner words):
   S1  "close that and open <service> instead" ran only the open;
   S2  the brain opened a guessed hbomax.com/search URL (a 404);
   S3  see_screen got a bare URL, then the owner's "continue", as its question;
@@ -142,7 +142,7 @@ class OpenUrlGuardTests(_Base):
                 mock.patch.object(A.time, "time", _clock()):
             state["n"] = 0
             # A bare APP name still launches; a bare website name ("netflix",
-            # "youtube") opens the site instead (v2.0.183, live 10-05 00:35:57).
+            # "youtube") opens the site instead (v2.0.183, a live turn).
             A._act_open_on_monitor("main | notepad")
         la.assert_called_once_with("notepad")
 
@@ -168,7 +168,7 @@ class LedgerFeedTests(_Base):
                          ("open_on_monitor", 0x200, "window", "middle"))
 
     def test_the_youtube_action_syntax_inside_open_on_monitor_is_a_search(self):
-        # Live 2026-10-15 21:45: "left | youtube, lo-fi hip hop radio" was
+        # A live turn: "left | youtube, lo-fi hip hop radio" was
         # launched as a PROGRAM (WinError 2). The comma form is a search.
         new = _Win("results - YouTube" + SUFFIX, 0x201)
         new.restore = new.moveTo = new.maximize = lambda *a: None

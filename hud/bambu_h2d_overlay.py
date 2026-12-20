@@ -2,7 +2,7 @@
 """
 Bambu H2D print-status overlay widget — corner pin for the top monitor.
 
-Spec: jarvis_todo.md 2026-05-27 11:26 (bambu_h2d_overlay extension to
+Spec: jarvis_todo.md 2026-05-27 (bambu_h2d_overlay extension to
 holographic_overlay).
 
 While a print is active per skills/bambu_monitor.py this widget pins a

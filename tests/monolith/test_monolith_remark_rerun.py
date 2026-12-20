@@ -1,6 +1,6 @@
 """Monolith wiring for the remark-after-a-reading guard (v3.0.2).
 
-THE LIVE INCIDENT (v3.0.0 session log, 2026-10-27 20:28:45). JARVIS had just
+THE LIVE INCIDENT (v3.0.0 session log, 2026-10-27). JARVIS had just
 answered "what version are you running?" with version_info (20:28:32). The
 owner said "Yay, version 3 is done." The brain answered without an action
 ("Splendid news, sir! I'm on version 3.0.0, last updated just now."), the

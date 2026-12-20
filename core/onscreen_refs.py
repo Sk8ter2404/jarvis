@@ -3,7 +3,7 @@
 
 WHY THIS EXISTS
 ===============
-Live 00:28:23 "Jarvis, go ahead and click that Mr. Beast video and then go
+A live turn "Jarvis, go ahead and click that Mr. Beast video and then go
 back into ... wake word mode": "that ... video" is a thing ALREADY ON THE
 SCREEN, yet the brain answered youtube_play (a new search, a new window on
 another monitor). Nothing in the router, the prompt or the dispatcher knew a
@@ -631,7 +631,7 @@ def forget_span(text) -> "dict | None":
 
 
 # ── "open it" with nothing for "it" to be (v3.0.6) ──────────────────────
-# Live 2026-10-28 17:25:16: "Jarvis, can you open it up so I can help you?"
+# A live turn: "Jarvis, can you open it up so I can help you?"
 # -> [ACTION: open_app, PowerShell] -> "launched PowerShell". Nothing he said
 # and nothing JARVIS had just said named PowerShell (the turn before was the
 # server status line); the model filled the bare "it" with an app of its own.
@@ -737,15 +737,15 @@ _CLAUDE_NOTE_DIRECT_RE = re.compile(
     r"(?:note|message)(?:\s+(?:for|to)\s+claude)?|"
     r"(?:note|message)\s+(?:for|to)\s+claude)\b[\s:,]*(?P<rest>.*)$",
     re.IGNORECASE)
-# "...  Pass that over to Claude as well." (live 2026-10-18 12:09: "I want you
+# "...  Pass that over to Claude as well." (a live turn: "I want you
 # to be able to do all this stuff that I'm saying. Pass that over to Claude as
 # well." got "I'll ensure the context is fully integrated" and NOTHING was
 # noted). The note is what came BEFORE the hand-off; the note records the
 # session-log position, so "that" can be read back in context.
-# Live 2026-10-26 20:07: "Jarvis passed it over to Claude. It already knows
+# A live turn: "Jarvis passed it over to Claude. It already knows
 # how." (Whisper's "passed" for "pass", and a sentence after it) ran a
 # web_search instead: the past-tense verbs and a trailing sentence count too.
-# Live 2026-10-28 15:58: "No, just pass over to Clog for me." (Parakeet's
+# A live turn: "No, just pass over to Clog for me." (Parakeet's
 # "Clog" for "Claude", no object pronoun, a "for me" tail) matched nothing:
 # the brain sent [ACTION: browser_task, pass over to Clog] and the browser
 # agent searched DuckDuckGo for "Clog" for ~47 s. The object is optional now,
@@ -844,7 +844,7 @@ def _pass_future_on() -> bool:
         return bool(getattr(_cfg, "PASS_FUTURE_REFERS_BACK", True))
     except Exception:
         return True
-# "Put my hours in for me, or tell Claude to DO IT" (live 2026-10-26 20:06):
+# "Put my hours in for me, or tell Claude to DO IT" (a live turn):
 # the task is the clause before the hand-off.
 _CLAUDE_DO_IT_RE = re.compile(
     r"^(?:do|handle|take\s+care\s+of|deal\s+with|sort\s+out)\s+"
@@ -883,7 +883,7 @@ _DEV_TOPIC_RE = re.compile(
 
 
 # ── Developer to-dos WITHOUT the word "Claude" (v3.0.6) ─────────────────
-# Live 2026-10-28 17:26: "We need to give the robot more voice lines." (said
+# A live turn: "We need to give the robot more voice lines." (said
 # with the owner's robot's name) had no "Claude" in it, so no route claimed
 # it; the brain sent the robot's speak action with "I am ready for more
 # dialogue." and the robot said a line nobody asked for. The same words at 17:57 got note_for_claude from

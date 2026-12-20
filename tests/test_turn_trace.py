@@ -157,7 +157,7 @@ class SchemaTests(_Base):
         self.assertNotIn("shadow", tt.commit(LINE, "ok"))
 
     def test_an_abandoned_collector_keeps_its_shadow_lines(self):
-        # Live 2026-10-28 15:55: the "would skip (command)" line carried into
+        # A live turn: the "would skip (command)" line carried into
         # the 15:55:10 VAD break; that break was dropped as noise (no emit),
         # and the 15:55:17 VAD break wiped it before the 15:55:21 record.
         # bobert_companion._turn_trace_hook calls begin() on EVERY

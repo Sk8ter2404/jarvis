@@ -130,7 +130,7 @@ class RobotSpeakerTests(unittest.TestCase):
                 self.assertEqual(rule, af.RULE_ROBOT_SPEECH, text)
 
     def test_a_rerun_right_after_the_robot_spoke_fits(self):
-        # Live 2026-10-29 18:57:07 "Try it again." (no speech word).
+        # A live turn "Try it again." (no speech word).
         prior = [(SPEAK, LINE)]
         for text in ("Try it again.", "Do it again.", "again",
                      "one more time", "say it again"):

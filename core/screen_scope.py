@@ -3,7 +3,7 @@ spoken "click that X" is about (2026-10-05).
 
 WHY THIS EXISTS
 ===============
-Live 00:28-00:30 the clicks were aimed by guesswork: the whole 7680x2880
+A live turn the clicks were aimed by guesswork: the whole 7680x2880
 desktop shrunk to 1568 px, or "the PRIMARY (middle) monitor" by default
 (core/prompts.py), or the monitor the model typed. The page the owner
 meant was on the MIDDLE monitor while the model kept saying TOP.
@@ -88,7 +88,7 @@ def _g(win, key, default=None):
 # JARVIS's own helper processes are Python (the HUD's Qt subprocesses, the
 # reticle, the settings window, the voice and hand-tracker servers) or live
 # under the project folder. Everything ELSE he starts is the owner's: live
-# 2026-10-18 12:30, Chrome was not running, so open_on_monitor's
+# 2026-10-18, Chrome was not running, so open_on_monitor's
 # `chrome.exe --new-window <url>` made the WHOLE browser a child of JARVIS,
 # and every Chrome window was dropped from screen vision and clicks as "one
 # of JARVIS's own" ("I don't see a window I may look in on the left monitor").

@@ -152,7 +152,7 @@ def identity_reply(text, owner_name) -> Optional[str]:
 
 
 # ── "who are you" (2026-12-11) ─────────────────────────────────────────────
-# JARVIS's own identity. Live 13:57 the model answered "I am JARVIS, sir's
+# JARVIS's own identity. A live turn the model answered "I am JARVIS, sir's
 # own assistant." - the prompt's identity line, read with "sir" as a name.
 # Whole-utterance only: "who are you talking to / calling", "who is this"
 # and "what are you doing" never match. The reply names nobody, so it is
@@ -178,7 +178,7 @@ def is_self_identity_question(text) -> bool:
 
 
 # ── a trailed-off ask (2026-12-11) ─────────────────────────────────────────
-# Live 14:04 "yo can you uh what was i gonna ask" reached the model, which
+# A live turn "yo can you uh what was i gonna ask" reached the model, which
 # declined it as a recall it could not check and offered a note for Claude.
 # The forgot-phrase must END the line (a short fragment may lead it), so
 # "what was I going to ask about the printer" is a real question and never
@@ -648,7 +648,7 @@ def is_self_check_request(text) -> bool:
 # so a whole-utterance listing question never reaches the model — the
 # monolith's _run_timer_list_shortcut runs list_timers and speaks its line.
 # Setting / cancelling a timer never matches.
-# Live 2026-10-28 18:03 "Do I have any timers or reminders running?" and
+# A live turn "Do I have any timers or reminders running?" and
 # 17:55 "How long is left on that timer?" both missed (no "X or Y" pair, no
 # "that") and went through the model (~4.5 s to first word); both now read
 # the store (describe_timers via list_timers).
@@ -726,7 +726,7 @@ def is_reminder_list_request(text) -> bool:
 
 
 # ── "how much time is left on that" right after a timer (2026-12-11) ──────
-# Live 13:40 the bare "on that" missed the grammar above (it needs a timer
+# A live turn the bare "on that" missed the grammar above (it needs a timer
 # noun), so the model invented "four minutes and fifty-two seconds", the
 # reading validator withheld it, and the follow-up apologised and listed the
 # timers: two answers to one question. With no timer noun the question is a
@@ -767,7 +767,7 @@ def is_timer_left_followup(text, history) -> bool:
 
 
 # ── "set a timer for" with no duration (2026-12-11) ────────────────────────
-# Live 13:51 the model answered it with prose plus a stray list_timers ("No
+# A live turn the model answered it with prose plus a stray list_timers ("No
 # timers are running, sir"). The only right answer is the question.
 _TIMER_ASK_RE = re.compile(
     r"^(?:(?:can|could|would|will) you (?:please )?|i (?:want|need) you to "
@@ -828,7 +828,7 @@ def is_alarm_list_request(text) -> bool:
 
 
 # ── "what time is it" (2026-10-02) ─────────────────────────────────────────
-# Live 10:27:33 "Jarvis, what time is it?" went through the LLM ("One moment,
+# A live turn "Jarvis, what time is it?" went through the LLM ("One moment,
 # sir. [ACTION: get_time]", a second round, ~4 s) while "what day is it" and
 # "what time is it in London" never touched it. Not the wake word, the "?" or
 # the routing order (normalize peels the first two; the fast paths run before
@@ -900,7 +900,7 @@ def local_time_answer(text, now) -> Optional[FastAnswer]:
 
 
 # ── "what can you do" (v3.0.6) ─────────────────────────────────────────────
-# Live 2026-10-28 18:02 "What can you do for me?" -> the model's own "I can
+# A live turn "What can you do for me?" -> the model's own "I can
 # manage your schedule, control your smart home, monitor your systems ... I'm
 # also quite proficient at keeping track of your timers and emails" (4.4 s to
 # first word, a list the model made up on the spot and nothing checked). The answer is
@@ -976,7 +976,7 @@ def _loaded_skill(name: str):
 def _microsoft_signed_in() -> bool:
     """A Microsoft sign-in is saved on this PC (the loaded ms_graph skill's
     has_saved_sign_in: its token file or MSAL cache, file checks only).
-    Live 2026-11-17 00:23:25 "what can you do" offered "read your calendar"
+    A live turn "what can you do" offered "read your calendar"
     and "sort and draft your email" because calendar_today and the email
     actions are REGISTERED on every install, with neither a Microsoft nor a
     Gmail sign-in on disk, so every such ask then failed. False on any
@@ -1076,7 +1076,7 @@ def _spoken_list(parts) -> str:
 
 
 # ── the short overview (v3.0.8 H2) ─────────────────────────────────────────
-# Live 2026-10-28 19:47 the overview above was spoken with every backed skill
+# A live turn the overview above was spoken with every backed skill
 # (about 20 items). With CAPABILITIES_SHORT_OVERVIEW on (core/config.py,
 # default True) "what can you do" says the CAPABILITY_SHORT_MAX most useful
 # backed skills (_CAPABILITY_TOP order, topped up from the rest) and ends on
@@ -1278,7 +1278,7 @@ def capability_followup_answer(text, history, available=None):
 
 
 # ── "why is the RAM so high" (v3.0.7) ──────────────────────────────────────
-# Live 2026-10-28 18:53 "Why is the RAM so high?" at 82 % (under the pulse's
+# A live turn "Why is the RAM so high?" at 82 % (under the pulse's
 # 88 % abnormal mark) went through the model to system_pulse, which takes no
 # argument from it, and came back opening with the all-nominal line - the
 # question unanswered at the front. An explicit memory question now gets the LOADED system_pulse
@@ -1325,7 +1325,7 @@ def is_memory_question(text) -> bool:
 
 
 # ── "clear the RAM" (2026-11-17) ───────────────────────────────────────────
-# Live 2026-11-16 12:11:36 "Jarvis, try to clear the ram." -> the model
+# A live turn "Jarvis, try to clear the ram." -> the model
 # invented [ACTION: clear_ram] (no such action; the autocorrector found
 # nothing) and then told him it lacked "the permissions to reach into the
 # system core". The loaded system_pulse skill's free_memory_answer is the

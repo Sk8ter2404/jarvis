@@ -3509,7 +3509,7 @@ class AutoqueueTests(_ProbeTestBase):
 
     def test_collect_vad_stall_no_trip_since_boot_deaf_mic(self):
         # Never tripped AND never audible this session: a dead mic since boot
-        # (the 2026-08-20 04:00 RMS 0.0000 case). It still queues, and the
+        # (the 2026-08-20 RMS 0.0000 case). It still queues, and the
         # note says "since this session started", not "unknown".
         ap = self._stall_ap(trip_age=None, audible_age=None)
         bc = types.SimpleNamespace(_sleep_mode=[False])

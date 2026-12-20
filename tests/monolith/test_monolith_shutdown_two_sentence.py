@@ -1,5 +1,5 @@
 """v3 W08 through the REAL routers: "Jarvis, shut down. No overnight
-protocol." (live 2026-10-19 20:26:04, replay c044) went to the model, which
+protocol." (a live turn, replay c044) went to the model, which
 claimed "I've initiated the shutdown"; the self-terminate hold caught it and
 the owner's later "yes" came after the hold lapsed, so nothing happened.
 

@@ -1,7 +1,7 @@
 """
 Suit-up sequence skill — cinematic morning warm-restart boot.
 
-Spec (jarvis_todo.md 2026-05-27 11:26, suit_up_sequence): play a 6–8 second
+Spec (jarvis_todo.md 2026-05-27, suit_up_sequence): play a 6–8 second
 cinematic boot sequence on the holographic_overlay HUD when JARVIS first
 wakes each morning. Three coordinated pieces:
 

@@ -1,8 +1,8 @@
 """core/learn_prefilter.py (v3 W09): which owner turns can teach JARVIS.
 
-Pure and table-driven. GENERIC sentences only, plus one fixture of real
-owner turns from the session logs (commands and chat, no personal detail,
-tests/_learn_prefilter_turns.json) that pins the skip rate.
+Pure and table-driven. GENERIC sentences only, plus one fixture of invented
+turns (commands, questions and chat, tests/_learn_prefilter_turns.json)
+that pins the skip rate.
 
     python -m unittest tests.test_learn_prefilter
 """
@@ -17,7 +17,7 @@ from core import learn_prefilter as lp
 # Turns that state something about the owner, ask to be remembered, set a
 # preference or correct JARVIS. Every one must reach the extractor.
 KEEP = [
-    "Jarvis, I have gigabit up and down.",     # a real [learned] fact, 10-18
+    "Jarvis, I have gigabit up and down.",
     "remember that my sister's birthday is in March",
     "Jarvis, remember I take my coffee black",
     "please remember the garage code changed",
@@ -47,9 +47,9 @@ KEEP = [
     "And I enjoy cleaning the house on Sundays",
     "I bought a new standing desk last week",
     "from now on call the lamp the reading light",
-    "no, I said Accelo not Excel",
+    "no, I said Example not Excel",
     "that's wrong, it's the left monitor",
-    "Actually it's Brayden with a y",
+    "Actually it's Alex with an x",
     "I meant the other window",
     "Jarvis, turn on air mouse. I work nights so keep it quiet.",
     "we have a gigabit connection at home",
@@ -201,19 +201,17 @@ FIXTURE = os.path.join(os.path.dirname(__file__), "_learn_prefilter_turns.json")
 
 
 class LogFixtureTests(unittest.TestCase):
-    """Owner turns lifted from the 2026-10-02..10-26 session logs (the 24
-    current-era logs plus the archive). The one owner turn in them that
-    produced a [learned] fact line with its text on record ("I have gigabit
-    up and down") is in KEEP above; the other fact lines came from overheard
-    speech whose text is never logged. The rest must mostly be skipped: the
-    point of the pre-filter is that most turns are commands and questions."""
+    """A fixture of invented turns shaped like a day of voice use: mostly
+    commands, questions and thanks, with a minority of statements about the
+    owner. The commands and questions must mostly be skipped: the point of the
+    pre-filter is that most turns are commands and questions."""
 
     @classmethod
     def setUpClass(cls):
         with open(FIXTURE, encoding="utf-8") as fh:
             cls.turns = json.load(fh)
 
-    def test_fixture_is_real_sized(self):
+    def test_fixture_is_big_enough(self):
         self.assertGreaterEqual(len(self.turns), 150)
 
     def test_at_least_half_of_the_rest_is_skipped(self):

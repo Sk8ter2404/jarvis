@@ -138,7 +138,7 @@ class ReplyLevelGateTests(_Base):
         self._p(grounded_click, "freeze_scene", return_value=None)
 
     def test_play_video_on_screen_becomes_a_click(self):
-        # Live 00:28:23 shape with an invented name: the video IS on screen.
+        # A live turn shape with an invented name: the video IS on screen.
         _c, results = self._dispatch(
             "[ACTION: play_video, that MrBeast video]",
             user_text="play that MrBeast video")

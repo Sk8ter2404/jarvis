@@ -1,6 +1,6 @@
 """The 2026-12-11 music / media fixes, monolith side.
 
-Live 14:05 "play <song> on youtube music" opened regular YouTube, pressed F
+A live turn "play <song> on youtube music" opened regular YouTube, pressed F
 and maximized the window on the left monitor; 14:07:16 "ok resume it" right
 after "pause the music" ran session_resume. Pinned here:
 

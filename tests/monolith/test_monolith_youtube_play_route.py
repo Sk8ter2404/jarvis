@@ -1,6 +1,6 @@
 """Monolith wiring for the built-in "play X on YouTube" route (NEW #7, 2026-10-02).
 
-Live 21:43:17 (2026-10-01): "Jarvis plays <artist> essentials on YouTube"
+A live turn (2026-10-01): "Jarvis plays <artist> essentials on YouTube"
 went to the model, which emitted [ACTION: youtube] (the search action): the
 results page opened, nothing played, and JARVIS said "Right away, sir."
 

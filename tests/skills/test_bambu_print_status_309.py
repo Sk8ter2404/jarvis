@@ -1,7 +1,7 @@
 """v3.0.9 lane B: a full printer status on connect and honest print-status
 replies (skills/bambu_monitor.py).
 
-Live 2026-10-28 21:18 "how much longer [on my] print?" ran check_print and
+A live turn "how much longer [on my] print?" ran check_print and
 got "Printing '<name>', sir." - no layer, percent or time - and the brain
 then said it could not see the time remaining. The printer names the time
 left mc_remaining_time and the layer count total_layer_num, and the monitor

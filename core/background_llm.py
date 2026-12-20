@@ -23,7 +23,7 @@ and falls back to the main brain, so no learning is lost.
   never wait on a CPU box, and a new caller defaults to the main brain until
   somebody decides it can wait.
 * The remote host is CPU-only and serves ONE pre-configured model (on the
-  owner's Unraid box: ``gemma4-e4b-cpu6``, gemma4:e4b with num_thread 6 baked
+  a LAN server: ``gemma4-e4b-cpu6``, gemma4:e4b with num_thread 6 baked
   into its Modelfile, context 8192 server-side). The payload therefore carries
   NO ``num_ctx``, ``num_thread``, GPU option or ``keep_alive``: Ollama keys a
   runner on its options, so any per-request difference would reload 6.6 GB on

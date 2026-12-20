@@ -79,7 +79,7 @@ class YouTubePlayRouteTests(unittest.TestCase):
                 self.assertIsNone(_route(text))
 
     def test_a_monitor_at_the_end_plays_then_moves_the_window(self):
-        # Live 2026-10-26 20:05: this went to the model, which opened a
+        # A live turn: this went to the model, which opened a
         # YouTube SEARCH on the left monitor and nothing played.
         move = "[ACTION: move_window_to_monitor, youtube | {}]"
         for text, query, mon in (
@@ -138,7 +138,7 @@ class BasicYouTubeLineTests(unittest.TestCase):
 
 
 class YouTubeMusicRouteTests(unittest.TestCase):
-    """2026-12-11 live 14:05: "play <song> on youtube music" ran youtube_play
+    """2026-12-11 a live turn: "play <song> on youtube music" ran youtube_play
     (regular YouTube, F for full screen). It is youtube_music now; plain
     "on YouTube" is still youtube_play."""
 

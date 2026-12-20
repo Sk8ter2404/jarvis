@@ -1,5 +1,5 @@
 """Facts read off the screen, the screen-read cap and the "out yet" route
-(v3.0.1, live 2026-10-27 20:40-20:41).
+(v3.0.1, a live turn).
 
 Live, three turns in a row:
 

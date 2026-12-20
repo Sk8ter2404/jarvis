@@ -3,7 +3,7 @@
 
 Before v3.0.27 the warning was spoken the moment the listened silence passed
 MIC_SILENT_WARN_SECONDS, even when a fresh stream open would have cured the
-stream (live 11-20 20:57:36: a warning on a mic that was heard again 38 s
+stream (a live turn: a warning on a mic that was heard again 38 s
 later). Now the detector first asks for one reopen and warns only when the
 mic stays silent for MIC_SILENT_REOPEN_GRACE_S of listened time after it.
 

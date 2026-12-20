@@ -1,6 +1,6 @@
 """v3.0.8 H2: "what can you do" is short, and a yes gets the rest.
 
-Live 2026-10-28 19:47 (3.0.6 canary) the fixed overview was right but long:
+A live turn (3.0.6 canary) the fixed overview was right but long:
 every backed skill, about 20 items, spoken in one breath. It now names the
 CAPABILITY_SHORT_MAX most useful backed skills and ends on "Want the full
 list, sir?"; a yes to that, or "what else can you do" right after it, says the
@@ -56,7 +56,7 @@ class ShortCapabilityOverview(_ShortcutBase):
         self.addCleanup(p.stop)
 
     def test_live_with_no_sign_in_neither_calendar_nor_email_is_offered(self):
-        # Live 2026-11-17 00:23:25: no Microsoft or Gmail sign-in on disk,
+        # A live turn: no Microsoft or Gmail sign-in on disk,
         # and the overview offered both. The REAL gates, with the two skills
         # absent from sys.modules (as a box with neither loaded).
         from core import fast_paths as fp

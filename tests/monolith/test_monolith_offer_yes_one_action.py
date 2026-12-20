@@ -1,6 +1,6 @@
 """v3.0.9 lane B2: a yes to a search offer runs ONE action.
 
-Live 2026-10-28 21:12: "Jarvis Open Makers World on main monitor." failed to
+A live turn: "Jarvis Open Makers World on main monitor." failed to
 launch a program, and the follow-up round offered "Shall I search for it on
 the web instead?". At 21:12:56 the owner said "Yes, go ahead."; the brain
 ran web_search (Google opened) and the follow-up round then wrote

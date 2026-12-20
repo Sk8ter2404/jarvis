@@ -60,7 +60,7 @@ class PlaylistConfirmTests(_MusicUiaBase):
                          title=WEB_PLAYER)
 
     def test_live_a_tile_press_that_plays_is_confirmed_by_the_windows_bar(self):
-        # Live 08:59: the bar showed a track with the pause icon, the session
+        # A live turn: the bar showed a track with the pause icon, the session
         # read Chrome 'Some Track' (playing), the tab title stayed "Apple
         # Music - Web Player" - and JARVIS closed it as "not playing".
         pg = self.library()

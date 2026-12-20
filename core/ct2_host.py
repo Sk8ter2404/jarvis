@@ -1,6 +1,6 @@
 """core/ct2_host.py - ONE long-lived thread for every CTranslate2 call on CUDA.
 
-WHY THIS EXISTS (the v2.0.179 crash, 2026-10-04 20:40)
+WHY THIS EXISTS (the v2.0.179 crash, 2026-10-04)
 ------------------------------------------------------
 CTranslate2 (faster-whisper's engine) keeps CUDA state PER HOST THREAD - a
 CUDA stream and cuBLAS / cuDNN handles in C++ ``thread_local`` objects -

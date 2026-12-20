@@ -224,7 +224,7 @@ class AppNameForTitleTests(unittest.TestCase):
 
     def test_same_rule_as_the_log(self):
         f = pattern_memory.app_name_for_title
-        self.assertEqual(f("Claude"), "Claude")          # the live 22:19 window
+        self.assertEqual(f("Claude"), "Claude")          # the a live turn window
         self.assertEqual(f("Inbox - you - Outlook"), "Outlook")
         self.assertEqual(f("Week 6 notes — Google Chrome"), "Chrome")
         self.assertEqual(f("JARVIS HUD"), "")
@@ -290,7 +290,7 @@ class PeerSessionMergeTests(unittest.TestCase):
 
 
 class HabitOfferWordingTests(unittest.TestCase):
-    """Live 2026-10-26 20:04 (a Monday): "It's Monday 7 PM, sir - you
+    """A live turn (a Monday): "It's Monday 7 PM, sir - you
     usually ask me to check the screen around now" -> "Jarvis, it's not 7
     p.m.". The pattern's hour is when the habit usually happens; the offer
     names the habit and never states a clock time."""

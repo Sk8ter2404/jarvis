@@ -1,4 +1,4 @@
-"""Replays of the 2026-10-02 16:12-16:14 streaming turns through the REAL
+"""Replays of the 2026-10-02 streaming turns through the REAL
 dispatch (parse_and_run_actions, the utterance routes, the follow-up loop,
 the verbatim / terminal speech) and the REAL streaming, vision and click
 plumbing - with every model reply canned and every real-world edge faked:
@@ -223,7 +223,7 @@ class StreamingRouteReplayTests(_StreamingBase):
         self.find.assert_not_called()
 
     def test_disney_search_is_finished_on_the_page_when_it_works(self):
-        # Live 2026-10-27 20:41: "Open Disney Plus and check" -> [ACTION:
+        # A live turn: "Open Disney Plus and check" -> [ACTION:
         # disney_plus, Vision Quest] handed the search back to the owner.
         out, opn = self._open(self.bc._streaming_auto_play, "disney_plus",
                               "Vision Quest", ui_search=True)

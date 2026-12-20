@@ -270,7 +270,7 @@ class SummonedRoomQuietTests(_Base):
 class AwayQuestionDrainTests(_Summoned):
     """proactive-06 through the real drain and the real shortcut."""
 
-    ASK = "did you log anything while I was at school today?"
+    ASK = "did you log anything while I was at work today?"
 
     def setUp(self):
         super().setUp()

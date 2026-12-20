@@ -90,7 +90,7 @@ class _Base(MonolithGlobalsTestCase):
 
 class QuickRestartTests(_Base):
     def test_no_auto_greeting_minutes_after_a_restart(self):
-        # Live 21:49:25: 6 minutes after a deliberate restart.
+        # A live turn: 6 minutes after a deliberate restart.
         text, details = self._resume(["Jarvis, do the Zorblat skit"], age=6 * 60)
         self.assertEqual(text, "")
         self.assertTrue(details.get("quick_restart"))
@@ -118,7 +118,7 @@ class QuickRestartTests(_Base):
 
 
 class ProcessEndTests(_Base):
-    """Review repair (2026-10-02). Live 19:44:30 the greeting fired 80 s
+    """Review repair (2026-10-02). A live turn the greeting fired 80 s
     after the previous process ended (19:43:09): the quiet window was
     measured from the last session-summary checkpoint (17:29:03, 2.3 h
     earlier), and with no usable command the greeting read out the summary
@@ -180,7 +180,7 @@ class ProcessEndTests(_Base):
 
 class CommandChoiceTests(_Base):
     def test_hotword_read_back_is_not_work(self):
-        # Live 19:44:30 shape.
+        # A live turn shape.
         text, details = self._resume(
             ["JARVIS, Zorblat, Entry, Token, Flemwick, HBO Max, Quonset, 365, ESA,"])
         self.assertEqual(details["work"], "")
@@ -196,7 +196,7 @@ class CommandChoiceTests(_Base):
             self.assertEqual(details["work"], "")
 
     def test_media_command_is_not_work(self):
-        # Live 21:49:25 shape (Whisper heard "play" as "plays").
+        # A live turn shape (Whisper heard "play" as "plays").
         for cmd in ("Jarvis plays Brindle Essentials on YouTube.",
                     "Jarvis, pause the music", "Jarvis, next song",
                     "Jarvis, turn the volume down", "Jarvis, open HBO Max.",
@@ -207,7 +207,7 @@ class CommandChoiceTests(_Base):
                 self.assertEqual(details["work"], "")
 
     def test_a_question_is_not_work(self):
-        # Live 22:35:41 shape.
+        # A live turn shape.
         for cmd in ("Jarvis, Can you tell me how much it costs to run you?",
                     "Jarvis, what time is it?", "how's my print doing"):
             with self.subTest(cmd=cmd):
@@ -234,7 +234,7 @@ class CommandChoiceTests(_Base):
 
 class CutTests(_Base):
     def test_todo_line_cut_at_the_clause_with_speakable_identifiers(self):
-        # Live 17:33:37 shape.
+        # A live turn shape.
         line = ("- [ ] **2026-10-01 15:00** — Fix open_url/browser window placement — "
                 "new windows sometimes spawn off-screen to the right of the right "
                 "monitor instead of centered on an available display")
@@ -250,7 +250,7 @@ class CutTests(_Base):
                          "make see screen honour the monitor")
 
     def test_summary_cut_lands_on_a_word_boundary(self):
-        # Live 23:09:43 shape: "...for the time, whic…".
+        # A live turn shape: "...for the time, whic…".
         summary = ("Reviewed the history of the construction site while checking the "
                    "time, which was provided after a long detour through the logs. More.")
         _text, details = self._resume(summary=summary)

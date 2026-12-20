@@ -206,7 +206,7 @@ class PlayPlaylistTests(unittest.TestCase):
             out = M.play_playlist("road trip")
         self.assertIn("iTunes isn't running", out)
 
-    # Live 2026-10-15 21:20: "shuffle Skrillex" -> play_playlist -> Apple
+    # A live turn: "shuffle Skrillex" -> play_playlist -> Apple
     # Music had no playlist by that name -> nothing played. A name the owner
     # never called a playlist is then played as a music request.
     _NOT_FOUND = ("opened Apple Music Library > Playlists, but couldn't find a "

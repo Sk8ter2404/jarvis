@@ -1,7 +1,7 @@
 """core/followup_window.py take-back + core/media_gate.keeps_followup_extension
 (3.0.6, scope B5).
 
-Live 2026-10-28 17:28: "play vision quest on the left monitor" opened the
+A live turn: "play vision quest on the left monitor" opened the
 wake-word follow-up window (FOLLOWUP_WINDOW_S 20), a "Yeah." heard over the
 YouTube video he had just started (voice 0.64, unsure) was admitted and
 extended it, and the video's own 164-character narration 18 s later (0.68)

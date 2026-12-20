@@ -1,6 +1,6 @@
 """core/media_gate.py — PC audio playing + not the owner's voice = not a command.
 
-THE LIVE FAILURE (2026-10-01 22:28:50): an Instagram reel playing on this PC said
+THE LIVE FAILURE (2026-10-01): an Instagram reel playing on this PC said
 "Jarvis, find me a restaurant in Brickell ... and go and build a website for them
 now", the desk mic heard it, the leading "Jarvis" passed the wake-word gate, and
 JARVIS ran a web search and a see_screen chain on it. The learn gate scored that
@@ -102,7 +102,7 @@ def leading_speech_window(audio, sample_rate, *, seconds: float = 3.0,
     None when the capture is not at least ``min_extra_s`` longer than that
     (scoring it again would score the same audio), silent, or unreadable.
     "Jarvis, ..." is at the start of a capture; on a long one the media behind
-    him dominates the rest (live 22:59:47: a 20.7 s capture scored 0.50).
+    him dominates the rest (a live turn: a 20.7 s capture scored 0.50).
     Never raises."""
     try:
         import numpy as np

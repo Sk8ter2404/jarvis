@@ -1,6 +1,6 @@
 """core/input_backoff.py — the pacing half of the R10 mic-outage fix.
 
-Live 2026-09-29 18:38:33: with no input device, record_speech failed ~200
+A live turn: with no input device, record_speech failed ~200
 times a second (5,859 failures, 11,718 tracebacks, a 20.7 MB log) because
 nothing slowed its retries down. InputOpenBackoff is that missing pacing:
 0.5 -> 1 -> 2 -> 5 s between attempts, reset by a successful open, plus the

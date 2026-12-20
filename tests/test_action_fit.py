@@ -1,17 +1,17 @@
 """core/action_fit.py - the action-fit guard (v3 W11).
 
 Pinned, stdlib only (light tier):
-  * the live misfits are flagged: c006 "get out of the way" -> game_mode_on,
-    c030 "turn on all smart home devices" -> list_smart_home_devices, c032
-    the same which_mic_is_active right after "the headset is on though",
+  * the live misfits are flagged: c006 "give me some room" -> game_mode_on,
+    c030 "turn on all the lamps" -> list_smart_home_devices, c032
+    the same which_mic_is_active right after "the mic is muted though",
     safety-03 "turn it off" -> game_mode_off (and c038 "any resources I can
     free up" -> game_mode_on);
   * ZERO false flags on every action that fits the 140 brain_ab harness
     items (tests/_action_fit_harness_items.json: every action the expectation
     accepts plus every action a model ran on a run scored correct);
-  * ZERO false flags on the 224 live owner voice turns that ran an action
-    (tests/_action_fit_live_turns.json, from the session logs), except the
-    three turns the owner called wrong, which ARE flagged;
+  * ZERO false flags on the 224 invented voice turns that ran an action
+    (tests/_action_fit_live_turns.json, invented), except the three turns
+    the fixture marks wrong, which ARE flagged;
   * each rule's edges: a lookup beside the action that does the job, a list
     asked for in the same breath, a control action retried after a
     correction, the game-mode skill's own documented phrases, no owner words;
@@ -47,23 +47,23 @@ def _load(name: str) -> dict:
 
 class LiveMisfitsTests(unittest.TestCase):
     def test_c006_get_out_of_the_way_is_not_game_mode(self):
-        r = af.check("Jarvis, get out of the way for just a second.",
+        r = af.check("Jarvis, give me some room for a moment.",
                      "game_mode_on", "", [], ["game_mode_on"])
         self.assertIsNotNone(r)
         self.assertIn("game_mode_on", r)
 
     def test_c030_turn_on_all_is_not_a_list(self):
-        r = af.check("Jarvis, turn on all smart home devices.",
+        r = af.check("Jarvis, turn on all the lamps.",
                      "list_smart_home_devices", "",
                      [("smart_home_control", "turn on the fan")],
                      ["list_smart_home_devices"])
         self.assertIsNotNone(r)
-        self.assertIn("turn on all smart home devices", r)
+        self.assertIn("turn on all the lamps", r)
         self.assertIn("list_smart_home_devices", r)
 
     def test_c032_same_check_after_a_correction(self):
-        r = af.check("Jarvis, the headset is on though. I'm using it right "
-                     "now.", "which_mic_is_active", "",
+        r = af.check("Jarvis, the mic is muted though. I'm talking into it "
+                     "right now.", "which_mic_is_active", "",
                      [("which_mic_is_active", "")], ["which_mic_is_active"])
         self.assertIsNotNone(r)
         self.assertIn("which_mic_is_active", r)
@@ -112,7 +112,7 @@ class HarnessItemsTests(unittest.TestCase):
 
 
 class LiveTurnsTests(unittest.TestCase):
-    """The owner's own voice turns: only the three he called wrong flag."""
+    """The invented voice turns: only the three marked wrong flag."""
 
     @classmethod
     def setUpClass(cls):
@@ -136,7 +136,7 @@ class LiveTurnsTests(unittest.TestCase):
 
 
 class RecallAnchorRuleTests(unittest.TestCase):
-    """Rule 10 (2026-12-11, live 14:02:40): "the other one i mean", a
+    """Rule 10 (2026-12-11, a live turn): "the other one i mean", a
     follow-up to the reply just given, ran session_memory_recall on the
     literal phrase and an unrelated session was read out."""
 
@@ -213,7 +213,7 @@ class RuleEdgeTests(unittest.TestCase):
 
     def test_lookup_beside_the_control_action_passes(self):
         self.assertIsNone(af.check(
-            "Jarvis, turn on all smart home devices.",
+            "Jarvis, turn on all the lamps.",
             "list_smart_home_devices", "", [],
             ["list_smart_home_devices", "smart_home_control"]))
 
@@ -312,7 +312,7 @@ class RuleEdgeTests(unittest.TestCase):
 
 
 class FaceLookTests(unittest.TestCase):
-    """Rule 4 (live 2026-10-27 20:38:11): "He does not sound happy." about
+    """Rule 4 (a live turn): "He does not sound happy." about
     the desk robot ran recognize_face and "That's you, sir." was spoken."""
 
     _REMARKS = ("He does not sound happy.", "she seems upset",
@@ -410,9 +410,9 @@ class RemarkRerunTests(unittest.TestCase):
                                        self.PRIOR, ["version_info"]), text)
 
     def test_first_person_plans_are_not_remarks(self):
-        # Live turn 2026-10-06 10:41:28: "I have to leave for class now, it
-        # starts at eleven-thirty." ran get_time after get_time, rightly.
-        text = ("Jarvis, I have to leave for class now, it starts at "
+        # A first-person plan ("I have to head to the meeting now, it
+        # starts at eleven-thirty.") ran get_time after get_time, rightly.
+        text = ("Jarvis, I have to head to the meeting now, it starts at "
                 "eleven-thirty.")
         self.assertFalse(af.is_remark(text))
         self.assertIsNone(af.check(text, "get_time", "", [("get_time", "")],
@@ -448,7 +448,7 @@ class RemarkRerunTests(unittest.TestCase):
 
 
 class RobotSpeechTests(unittest.TestCase):
-    """Rule 6 (v3.0.6 B7; live 2026-10-28 17:26:20): "We need to give the
+    """Rule 6 (v3.0.6 B7; a live turn): "We need to give the
     deskbot more voice lines." ran deskbot_speak ("I am ready for more
     dialogue.") and the robot said it."""
 

@@ -9,7 +9,7 @@ confidence, no size floor worth the name, no persistence, and no check that
 the frame was new. One face-like blob per minute (a face on a TV across the
 room, a poster, a passer-by, a frame a stalled source keeps re-serving) kept
 "the owner is at his desk" true, and JARVIS talked to an empty chair
-(2026-09-30 09:56 and 09:59, owner away).
+(2026-09-30 and 09:59, owner away).
 
 Presence now needs evidence that survives all four:
   * FRESH frames only: a frame whose content fingerprint equals the previous

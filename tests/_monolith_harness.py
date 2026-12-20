@@ -909,7 +909,7 @@ def shift_monotonic(testcase, seconds: float = 30 * 86400.0) -> None:
     ago" (monotonic() - N) stays positive on a freshly booted machine.
 
     monotonic() counts from boot. After an overnight Windows Update restart
-    (Dell gate 2026-10-02 03:36, ~26 min of uptime) "8 hours ago" came out
+    (Dell gate 2026-10-02, ~26 min of uptime) "8 hours ago" came out
     negative, and the code under test rightly read it as "never" - six tests
     failed for the machine's uptime, not for a bug."""
     import time as _time

@@ -1,6 +1,6 @@
 """skills/alarm.py - a wake-up alarm that rings until someone answers it.
 
-Live 2026-11-12 11:32-11:34 four asks for "an actual alarm that will wake me
+A live turn four asks for "an actual alarm that will wake me
 up" each became set_timer: one spoken line, then silence.
 
 Nothing real is reached: the tone, the volume, the input tick, the speaker
@@ -143,7 +143,7 @@ class ParseTests(_AlarmCase):
             self.assertEqual(self.mod._parse_when("at 11"), 1800)
 
     def test_a_clock_time_as_speech_to_text_writes_it(self):
-        # Live 2026-11-12 16:21:15: "alarm for 4:22" arrived as "422" and was
+        # A live turn: "alarm for 4:22" arrived as "422" and was
         # set 422 minutes ahead (11:23 PM) instead of one minute ahead.
         now = datetime(2026, 11, 12, 16, 21).timestamp()        # 4:21 PM
         p = self.mod._parse_when
@@ -161,7 +161,7 @@ class ParseTests(_AlarmCase):
             self.assertEqual(p("4 20"), 12 * 3600 - 60)
 
     def test_the_half_of_the_day_in_words(self):
-        # Live 2026-11-12 16:22:30: "5.30 in the morning".
+        # A live turn: "5.30 in the morning".
         now = datetime(2026, 11, 12, 16, 21).timestamp()        # 4:21 PM
         p = self.mod._parse_when
         H = 3600

@@ -1954,7 +1954,7 @@ class VersionAndUptimeTests(TrayTestBase):
 
     # -- Last updated = the release's git date, not the stale CHANGELOG ------
     # The pipeline's CHANGELOG header is the only thing the old line read, and
-    # no git release writes it: About said "Last upgrade: 2026-05-30 07:03"
+    # no git release writes it: About said "Last upgrade: 2026-05-30"
     # on 2.0.159 (2026-10-02).
     def _git_release(self, version, when):
         import shutil

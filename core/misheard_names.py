@@ -2,7 +2,7 @@
 JARVIS's own features and the installed apps BEFORE any follow-up round
 (v3.0.26, 2026-11-17).
 
-Live 11-17 17:12:41 "Jarvis open hollow hood." (his "holo HUD", misheard) ran
+A live turn "Jarvis open hollow hood." (his "holo HUD", misheard) ran
 [ACTION: launch_app, Hollow Hood]: "could not launch Hollow Hood: not found as
 an app on this PC". The follow-up round offered a web search; the next try
 (17:12:54 "open hollow hud") got "I'll assume you meant Hollow Knight; shall I

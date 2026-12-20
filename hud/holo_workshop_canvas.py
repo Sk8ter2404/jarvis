@@ -6,7 +6,7 @@ existing fullscreen jarvis_holo.py overlay: this one is small, focused,
 and meant to give JARVIS a constant visual "presence" during thinking
 and speaking states without consuming the whole screen.
 
-Spec: jarvis_todo.md 2026-05-27 10:38 (holo_workshop_canvas).
+Spec: jarvis_todo.md 2026-05-27 (holo_workshop_canvas).
 
 Rendered elements:
   • Rotating "blade" ring — six thin curved blades that orbit the core

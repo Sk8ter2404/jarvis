@@ -173,7 +173,7 @@ class RepeatTests(_Base):
 
 # ── A3 + A4: should_be_proactive ───────────────────────────────────────────
 class _GateBase(_Base):
-    """Every otherwise-firing condition of the live 09:56 / 09:59 remarks:
+    """Every otherwise-firing condition of the a live turn remarks:
     enabled, long silence, a fresh last_face_seen, the dice at 0."""
 
     T0 = 500_000.0

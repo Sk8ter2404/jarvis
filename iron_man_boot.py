@@ -2,7 +2,7 @@
 """
 Iron Man-style JARVIS boot sequence.
 
-Spec (jarvis_todo.md 2026-05-27 10:04, iron_man_boot): replace the previous
+Spec (jarvis_todo.md 2026-05-27, iron_man_boot): replace the previous
 silent skill-registration startup with something that feels like the suit
 powering on. Three coordinated pieces:
 

@@ -1,7 +1,7 @@
 """core/world_clock.py: "what time is it in <place>" and the reply guard
 (v2.0.148).
 
-Live evidence this pins (v2.0.140, Tue 2026-09-29 22:17 US Central):
+Live evidence this pins (v2.0.140, Tue 2026-09-29 US Central):
 "what time is it in London" ran get_time (the LOCAL clock) and the LLM said
 "It is 10:17 PM in London, sir." London was at 4:17 AM on Wednesday.
 

@@ -1688,7 +1688,7 @@ class StreamingPlayAndVerifyTests(MonolithGlobalsTestCase):
         fs.assert_called_once()
 
     def test_a_vision_yes_alone_never_skips_the_play(self):
-        # v3.0.38 (live 2026-12-13 22:50): vision said "YES playing" while
+        # v3.0.38 (a live turn): vision said "YES playing" while
         # Chrome made no sound - the pre-check must not skip the play on it.
         cfg = {"verify_first": True, "verify_question": "playing?",
                "fullscreen_key": None, "play_strategies": ["play_button"],
@@ -3003,7 +3003,7 @@ class OffscreenCaptureFlowTests(MonolithGlobalsTestCase):
         return png, reason, w32
 
     def test_window_replaced_while_loading_captures_the_parked_replacement(self):
-        # Live 2026-10-01 22:30: the HWND found at spawn was gone after the
+        # A live turn: the HWND found at spawn was gone after the
         # page-load wait -> GetWindowRect raised 1400 'Invalid window handle'
         # and check_credits failed. The replacement window that Chrome parked
         # off-screen (it honours --window-position) must be captured and
@@ -3910,7 +3910,7 @@ class StreamingConfirmPlaybackTests(MonolithGlobalsTestCase):
         vis.assert_called_once()
 
     def test_a_vision_yes_alone_is_never_playback(self):
-        # v3.0.38 (live 2026-12-13 22:50): vision "YES playing", Chrome
+        # v3.0.38 (a live turn): vision "YES playing", Chrome
         # silent - the media session decides.
         cfg = {"title_confirm": True}
         with mock.patch.object(self.bc, "_apple_music_title_now_playing",
@@ -4658,7 +4658,7 @@ class EnsureOllamaRunningTests(MonolithGlobalsTestCase):
 @requires_monolith
 class OllamaRuntimeSelfHealTests(MonolithGlobalsTestCase):
     """_ollama_selfheal_async — MID-SESSION restart of a dead Ollama (live
-    outage 2026-07-10 09:13: llama-server wedged during a model swap and the
+    outage 2026-07-10: llama-server wedged during a model swap and the
     local brain stayed dead until reboot). 2026-07-10."""
 
     def setUp(self):

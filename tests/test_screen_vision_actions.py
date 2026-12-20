@@ -159,7 +159,7 @@ class SeeScreenTextFirstTests(_Base):
         self.addCleanup(p.stop)
 
     def test_a_reading_question_is_answered_from_the_page_text(self):
-        # Live 00:28:01: four monitor shots -> "several video thumbnails and
+        # A live turn: four monitor shots -> "several video thumbnails and
         # categories", not one title.
         self.said("what videos are on my screen")
         out = A._act_see_screen("what videos are on screen?")

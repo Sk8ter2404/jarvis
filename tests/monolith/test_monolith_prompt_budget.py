@@ -538,7 +538,7 @@ class ReviewTruncationDetectionTests(_Base):
 
 
 class OneSectionBeforeHistoryTurnTests(_Base):
-    """2026-11-17 (brain-03), through the real _call_llm. Live 16:11:01: a
+    """2026-11-17 (brain-03), through the real _call_llm. A live turn: a
     turn ~1,208 tokens over budget dropped 6 history messages and then
     TASK QUEUE anyway (~2.4k tokens, enough on its own), and the history
     trim was kept for good ("kept the history trim: 6 oldest message(s) left
@@ -615,7 +615,7 @@ class OneSectionBeforeHistoryTurnTests(_Base):
 
 
 class FollowupUnusedSectionTests(_Base):
-    """2026-11-17 (brain-03): live 16:54:00 a follow-up round dropped 17
+    """2026-11-17 (brain-03): a live turn a follow-up round dropped 17
     history messages and kept SYSTEM HEALTH and TASK QUEUE, which documented
     nothing the round had run. A re-sent section that documents none of the
     round's actions now ranks INHERITED."""

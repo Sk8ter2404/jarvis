@@ -1539,7 +1539,7 @@ class SeeScreenTests(unittest.TestCase):
         q_used = bc.ask_vision_multi.call_args[0][0]
         self.assertIn("Describe in detail", q_used)
 
-    # Live 2026-10-01 20:45: "read this page for me and see if there's any
+    # A live turn: "read this page for me and see if there's any
     # issues" → [ACTION: screenshot] then [ACTION: see_screen, <the saved file
     # name>]; vision answered "you haven't provided the image file ..." and the
     # chain re-captured until its depth cap.
@@ -2464,7 +2464,7 @@ class SessionMemoryRecallTests(unittest.TestCase):
 class RecallScreenTests(unittest.TestCase):
     """2026-10-05: recall_screen answers from the screen timeline (TEXT,
     with times) and never re-asks the vision model who / what something
-    was (live 00:29:49 that invented "the Kai Cenat video"). Only a VISUAL
+    was (a live turn that invented "the Kai Cenat video"). Only a VISUAL
     follow-up re-examines the last cached look, labelled as such."""
 
     def setUp(self):
@@ -2697,7 +2697,7 @@ class ReadChangelogTests(unittest.TestCase):
 
 
 class WhatsNewVersionFirstTests(unittest.TestCase):
-    """Live 2026-10-28 17:58 "Jarvis, what's new with you?": no version, the
+    """A live turn "Jarvis, what's new with you?": no version, the
     v3.0.4 fixes told as features ("I have updated the system to include
     morning greetings and printer status updates, sir"), first_play 8253 ms
     because the summariser ran before anything was said."""

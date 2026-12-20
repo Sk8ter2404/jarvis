@@ -11,7 +11,7 @@ under 50 ms and 405 at 300-400 ms, and the owner's turns since 10-02 show
 on the same speaker (10-02/10-04 YouTube, 10-05 00:23 Media Player: 43 / 42 /
 28 ms while it played, 352 ms right after it stopped).
 
-The owner-approved SILENT check, 2026-10-05 00:35 (zeros only, his
+The owner-approved SILENT check, 2026-10-05 (zeros only, his
 "Speakers (Realtek USB2.0 Audio)", MME index 6, nothing else playing):
   * sd.play() with nothing else open: 10/10 opens 320-346 ms (median 321),
     and 4/4 again afterwards (320-340);

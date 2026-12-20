@@ -1,6 +1,6 @@
 """v3 W01 speak-contract ratchet: an action that returns an answer is voiced.
 
-2026-10-18 12:06:45: smart_home_discover ran its scan and the reply still said
+2026-10-18: smart_home_discover ran its scan and the reply still said
 "I'll need to run a scan" - the action sat in no speak set, so its result was
 logged and dropped. This pins the set of registered actions that are in no
 speak set (NEVER_VOICED, today's list); a NEW one fails the test.

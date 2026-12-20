@@ -80,7 +80,7 @@ class MacRule(unittest.TestCase):
 class NetworkRules(unittest.TestCase):
     def test_tailscale_cgnat_range(self):
         self.assertIn("tailscale-address", _hard("ssh " + TS_ADDR))
-        self.assertIn("tailscale-address", _hard("ssh " + ".".join(["100", "64", "0", "1"])))
+        self.assertIn("tailscale-address", _hard("ssh " + ".".join(["100", "64", "1", "1"])))
         self.assertIn("tailscale-address", _hard("ssh " + ".".join(["100", "127", "255", "254"])))
 
     def test_other_100_x_addresses_pass(self):
@@ -90,6 +90,14 @@ class NetworkRules(unittest.TestCase):
 
     def test_magicdns_name(self):
         self.assertIn("tailscale-host", _hard("box.tail1234.ts" + ".net"))
+
+    def test_documentation_range_and_example_host_pass(self):
+        # 100.64.0.0/24 and an "example" MagicDNS label are the test fixtures'
+        # placeholders; the rest of the CGNAT range stays HARD.
+        for ip in (".".join(["100", "64", "0", "99"]), ".".join(["100", "64", "0", "254"])):
+            with self.subTest(ip=ip):
+                self.assertNotIn("tailscale-address", _hard("host " + ip))
+        self.assertNotIn("tailscale-host", _hard("pc.example.ts" + ".net"))
 
 
 class PhoneRule(unittest.TestCase):
@@ -314,6 +322,122 @@ class CommitMsgHook(unittest.TestCase):
 
     def test_missing_argument_exits_2(self):
         self.assertEqual(cnp.main(["--commit-msg"]), 2)
+
+
+Q = chr(34)
+
+
+def _adjacent(*pieces, sep=" "):
+    """Source text for one run of adjacent string literals."""
+    return "u = " + sep.join(Q + p + Q for p in pieces) + chr(10)
+
+
+class JoinedLiteralPass(unittest.TestCase):
+    """Python joins adjacent string literals at compile time, so a value split
+    across them is invisible to a per-line rule."""
+
+    def test_split_address_is_found_only_by_the_joined_pass(self):
+        src = _adjacent("100.101.4", "7.9")
+        self.assertEqual(_hard(src), [])
+        hits = cnp._joined_literal_hits("a.py", src, cnp.HARD)
+        self.assertEqual([h[:2] for h in hits], [("joined-literal:tailscale-address", 1)])
+
+    def test_split_across_lines_inside_parentheses(self):
+        src = "u = (" + chr(10) + "    " + Q + "100.101.4" + Q + "  # note" + chr(10) \
+              + "    " + Q + "7.9" + Q + ")" + chr(10)
+        hits = cnp._joined_literal_hits("a.py", src, cnp.HARD)
+        self.assertEqual([h[0] for h in hits], ["joined-literal:tailscale-address"])
+        self.assertEqual(hits[0][1], 2)
+
+    def test_whole_literals_and_harmless_splits_are_not_double_reported(self):
+        self.assertEqual(cnp._joined_literal_hits("a.py", _adjacent("hello ", "world"), cnp.HARD), [])
+        whole = "u = " + Q + TS_ADDR + Q + chr(10)
+        self.assertEqual(cnp._joined_literal_hits("a.py", whole, cnp.HARD), [])
+        both = _adjacent(TS_ADDR, " and more")
+        self.assertEqual(cnp._joined_literal_hits("a.py", both, cnp.HARD), [])
+
+    def test_only_python_files_and_unparsable_text_never_raise(self):
+        src = _adjacent("100.101.4", "7.9")
+        self.assertEqual(cnp._joined_literal_hits("a.txt", src, cnp.HARD), [])
+        self.assertEqual(cnp._joined_literal_hits("a.py", Q + " " + Q + " (", cnp.HARD), [])
+
+    def test_scan_file_reports_it_as_a_hard_finding(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "t.py")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(_adjacent("100.101.4", "7.9"))
+            labels = [h[0] for h in cnp._scan_file(path, cnp.HARD)]
+        self.assertIn("joined-literal:tailscale-address", labels)
+
+
+class SpeechFixtureRule(unittest.TestCase):
+    def _hits(self, name, header):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, name)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write('{"about": ' + Q + header + Q + ', "turns": []}')
+            return [h[0] for h in cnp._scan_file(path, cnp.HARD)]
+
+    def test_a_header_that_says_live_voice_turns_is_hard(self):
+        for header in ("Live owner voice turns that ran an action",
+                       "copied from the session logs",
+                       "Real utterances extracted from the transcripts logs"):
+            with self.subTest(header=header):
+                self.assertIn("owner-speech-fixture", self._hits("t.json", header))
+
+    def test_an_invented_header_passes(self):
+        self.assertEqual(self._hits("t.json", "Invented turns written for these tests"), [])
+
+    def test_only_data_files_are_checked(self):
+        self.assertNotIn("owner-speech-fixture", self._hits("t.py", "Live owner voice turns"))
+
+    def test_the_tracked_tree_has_no_speech_fixture(self):
+        bad = []
+        for path in cnp._tracked_files() or []:
+            try:
+                with open(path, "rb") as fh:
+                    raw = fh.read(2000)
+            except OSError:
+                continue
+            if cnp._speech_fixture_hits(path, raw):
+                bad.append(os.path.relpath(path, cnp._PROJECT_ROOT))
+        self.assertEqual(bad, [])
+
+
+class NoreplyIdentity(unittest.TestCase):
+    GH = "dev" + AT + "github.com"
+
+    def test_noreply_and_placeholder_identities_pass(self):
+        for ident in ("Dev <1+dev" + AT + "users.noreply.github.com> 1 +0000",
+                      "Claude <noreply" + AT + "anthropic.com>",
+                      "T <t" + AT + "corp.example>", "T <t" + AT + "x.example.com>"):
+            with self.subTest(ident=ident):
+                self.assertEqual(cnp._identity_hits(ident), [])
+
+    def test_any_other_address_is_flagged_even_if_the_email_rule_allows_it(self):
+        ident = "Dev <" + self.GH + "> 1700000000 +0000"
+        self.assertEqual(_hard(ident), [])                      # not an email-address hit
+        self.assertEqual(cnp._identity_hits(ident), [("non-noreply-identity", 1)])
+        self.assertEqual(cnp._identity_hits("Dev <" + REAL_EMAIL + ">"),
+                         [("non-noreply-identity", 1)])
+
+    def test_metadata_scan_flags_a_non_noreply_author_but_not_the_message(self):
+        out = _log_record("a" * 40, "Dev <" + self.GH + ">",
+                          "Dev <1+dev" + AT + "users.noreply.github.com>",
+                          "Subject\n\nCo-Authored-By: C <" + self.GH + ">\n")
+        with mock.patch.object(cnp, "_git_out", return_value=out):
+            hits = cnp._commit_metadata_hits(["HEAD"])
+        self.assertEqual(hits, [("aaaaaaa", "author", "non-noreply-identity", 1)])
+
+    def test_commit_msg_hook_blocks_a_non_noreply_identity(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "COMMIT_EDITMSG")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("Fix\n")
+            ident = "Dev <" + self.GH + "> 1700000000 +0000\n"
+            with mock.patch.object(cnp, "_git_out", return_value=ident), \
+                 mock.patch("builtins.print"):
+                self.assertEqual(cnp.main(["--commit-msg", path]), 1)
 
 
 class TreeStaysClean(unittest.TestCase):

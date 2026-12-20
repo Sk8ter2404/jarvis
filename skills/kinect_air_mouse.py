@@ -464,7 +464,7 @@ AIR_MOUSE_ARM_ENGAGE_DEBOUNCE_SEC = 0.15  # ARMED: short engage hold (relaxed ga
 # edges in the log history, `forward >= 0.20 AND straightness >= 0.85` blocks
 # 78.4 % of them; the 105 survivors are a tight, obviously-deliberate cluster
 # (forward 0.27–0.58 m, straightness 0.87–1.00) that includes every confirmed
-# owner-driven engagement, e.g. the 2026-09-04 19:50:28 acquisition
+# owner-driven engagement, e.g. the 2026-09-04 acquisition
 # (lift +0.22, reach 0.58, straight 0.98) — nearly 3× the forward bar.
 # RAISE either bar if a resting posture still takes the cursor; LOWER them if a
 # genuine reach fails to (0.0 disables that half of the conjunct entirely).
@@ -1503,7 +1503,7 @@ class AirMouseController:
         # for one frame so the old hand's button goes UP where it was).
         self._last_cursor: Optional[tuple] = None
         # WHY the cursor was last let go while engaged ("" until it happens) —
-        # logged on the telemetry line, because the 2026-10-04 13:28:36 release
+        # logged on the telemetry line, because the 2026-10-04 release
         # (lift +0.42, no yield) could not be explained from the log.
         self._release_reason = ""
 

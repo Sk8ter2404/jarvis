@@ -216,7 +216,7 @@ _HOURS_Q_RES = tuple(re.compile(p) for p in (
 ))
 
 
-# "my hours are in" (v3.0.36; owner 2026-12-11 16:52: "All my hours are
+# "my hours are in" (v3.0.36; owner 2026-12-11: "All my hours are
 # in." - JARVIS still called the period due). A statement, whole utterance.
 _HOURS_IN_RES = tuple(re.compile(p) for p in (
     rf"^(?:all )?(?:of )?(?:my|the) {_H} (?:are|is|were|have been|got) "

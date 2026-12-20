@@ -185,7 +185,7 @@ def _music_play_failed(alt: str) -> bool:
 def _not_a_playlist_then_music(arg: str, name_q: str, fb: str | None) -> str | None:
     """When the Apple Music fallback found NO playlist by that name and the
     owner never said "playlist", the name was an artist / song: play it as a
-    music request (live 2026-10-15 21:20: "shuffle Skrillex" -> no playlist
+    music request (a live turn: "shuffle Skrillex" -> no playlist
     named 'Skrillex' -> a Google search, and nothing played). None when that
     does not apply or play_music is unreachable.
 

@@ -1,6 +1,6 @@
 """transcribe(): a hotword echo gets one plain re-decode before the turn is dropped.
 
-THE LIVE FAILURE (2026-10-01 22:06:03-12, and ~20 more drops from 21:50 to 22:02):
+THE LIVE FAILURE (2026-10-01, and ~20 more drops from 21:50 to 22:02):
 about 1.8 s of the owner's real speech, boosted x10 by auto-gain, came back from the
 first decode (hotwords=STT_HOTWORDS) as the hint list read back. v2.0.158's guard
 returned '' for the whole utterance and never decoded it again, so the turn was

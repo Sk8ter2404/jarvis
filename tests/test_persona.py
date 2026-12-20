@@ -155,7 +155,7 @@ class DeliverWhatWasAskedRuleTests(unittest.TestCase):
 
 
 class NoEmptyPromiseExampleTests(unittest.TestCase):
-    """v3.0.6. Live 2026-10-28 15:57:47: "I'll note that for posterity, sir."
+    """v3.0.6. A live turn: "I'll note that for posterity, sir."
     was spoken as a lead-in before a web_search and nothing was noted. The
     line was handed to the model as a stock example in five places of the
     base prompt, the signature pool and the MCU phrasebook (a stale

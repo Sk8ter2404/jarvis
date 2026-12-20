@@ -1,4 +1,4 @@
-"""W05 (v3): open_on_monitor 'secondary' / 'the other one' (live 10-19 19:45).
+"""W05 (v3): open_on_monitor 'secondary' / 'the other one' (a live turn).
 
     python -m unittest tests.test_monitor_resolve_aliases
 """

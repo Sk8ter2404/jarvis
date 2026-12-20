@@ -3,7 +3,7 @@
 JARVIS Stark-style status ring (holographic_overlay/hud_v2.py) — a
 transparent, always-on-top PyQt6 reactor disc pinned to the top monitor.
 
-Spec: jarvis_todo.md 2026-05-30 05:23 (overnight). Replaces the bare debug
+Spec: jarvis_todo.md 2026-05-30 (overnight). Replaces the bare debug
 HUD with a proper Stark-style status ring. Draws every 500 ms:
 
   • Outer arc-reactor ring split into three quadrant arcs

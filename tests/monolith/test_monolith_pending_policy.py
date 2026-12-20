@@ -111,7 +111,7 @@ class LiveMorningTests(_Base):
         self.assertEqual(self.spoke, [])
 
     def test_a_clap_ack_that_waited_out_room_talk_is_dropped(self):
-        # Live 11:05:19 -> 11:06:55. Held, then expired, never queued behind.
+        # A live turn. Held, then expired, never queued behind.
         self._write([self._e(ACK, "clap", 2)])
         with mock.patch.object(self.bc, "_presence_hold_reason",
                                return_value="room talk"):
@@ -131,7 +131,7 @@ class LiveMorningTests(_Base):
         self.assertEqual(self.spoke, [MIC])
 
     def test_stale_ram_is_not_in_the_recap_but_other_status_is(self):
-        # Live 12:55:14 and 14:44:19.
+        # A live turn.
         self._write([self._e(RAM, "system_monitor", 15 * 60),
                      self._e(DISK, "system_monitor", 15 * 60)])
         _, log = self._drain()
@@ -298,7 +298,7 @@ class ClapMediaRecentTests(_Base):
         self.assertTrue(self.bc._clap_media_recent())
 
     def test_a_gap_within_the_linger_still_counts(self):
-        # Live 11:04:54 "music ended", clap at 11:05:19.
+        # A live turn "music ended", clap at 11:05:19.
         self.state.update(at=time.monotonic(), playing=False,
                           playing_at=time.monotonic() - 25.0)
         self.assertTrue(self.bc._clap_media_recent())

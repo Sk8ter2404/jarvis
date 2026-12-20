@@ -9,7 +9,7 @@ Actions:
                   sentence ending with "Anything further?". An abnormal
                   reading leads instead of "All systems nominal", and high
                   (or asked-about) memory names the biggest memory users
-                  (_on_demand_report, live 2026-10-28 15:59:28). Asked
+                  (_on_demand_report, a live turn). Asked
                   about memory, it opens with the memory reading itself,
                   never "All systems nominal" (v3.0.7,
                   SYSTEM_PULSE_MEMORY_ANSWER).
@@ -96,7 +96,7 @@ GPU_RESAMPLE_GAP_S        = 5.0
 GPU_PROC_BUSY_SM_PCT      = 10
 # Image names (nvidia-smi pmon truncates to 15 chars, lower-cased, prefix
 # match) of the LOCAL MODEL SERVER: the shared Ollama runner. Live
-# 2026-10-01 19:36:35 its llama-server.exe pinned the 3090 at 99 % for
+# 2026-10-01 its llama-server.exe pinned the 3090 at 99 % for
 # another client of the shared server, and the pulse called that abnormal.
 LOCAL_MODEL_SERVER_IMAGES = ("llama-server", "llama_server", "ollama")
 
@@ -702,7 +702,7 @@ def _format_hud_strip(pulse: dict) -> str:
 # ─── abnormality detection ───────────────────────────────────────────────
 
 # Abnormal items that are not readings of this PC. Said alone: live on
-# 2026-10-28 10:27 the print failure came out as "I'm afraid the Bambu print
+# 2026-10-28 the print failure came out as "I'm afraid the Bambu print
 # has failed, sir. CPU 38 percent at 67 degrees, memory 94 percent, GPU running
 # at 8 percent, 12 windows open. Anthropic credit balance: $7.10."
 _NEWS_LEADS = frozenset({"bambu_fail", "credits"})
@@ -746,7 +746,7 @@ def _abnormal_reasons(pulse: dict) -> list[tuple[str, str]]:
 
 
 # ─── the asked-for pulse, and who is using the memory (2026-10-28) ───────
-# Live 2026-10-28 15:59:11 system_monitor said "Sir, memory usage is at 92
+# A live turn system_monitor said "Sir, memory usage is at 92
 # percent. Things may start swapping shortly." At 15:59:28 "Jarvis, why is the
 # ram so high?" -> [ACTION: system_pulse] -> "All systems nominal, sir. CPU 38
 # percent at 60 degrees, memory 92 percent, GPU running at 8 percent, 12
@@ -1375,7 +1375,7 @@ def _on_demand_report(pulse: dict, said: str = "", *, procs=None,
                      [r for r in reasons
                       if r[0] not in _NEWS_LEADS and r[0] != "ram"])
         if asked_memory and _memory_answer_enabled():
-            # v3.0.7 (live 2026-10-28 18:53 "Why is the RAM so high?" at 82 %,
+            # v3.0.7 (a live turn "Why is the RAM so high?" at 82 %,
             # under RAM_ABNORMAL_PCT): the reply opened with the all-nominal
             # line and any users came last, behind every other reading. He
             # asked about the memory: its number leads, the users follow it.
@@ -1399,7 +1399,7 @@ def _on_demand_report(pulse: dict, said: str = "", *, procs=None,
                 lead_key, lead = (pc or reasons)[0]
         gpu_mine = False
         if gpu_hit and _gpu_explained():
-            # Live 2026-10-28 17:54:26 "how's the computer doing?" -> "All
+            # A live turn "how's the computer doing?" -> "All
             # systems nominal, sir. ... GPU working hard at 97 percent" (over
             # GPU_UTIL_ABNORMAL_PCT, said as fine and never explained). Ours
             # (the local model ran within OWN_INFERENCE_GRACE_S - it just
@@ -1507,7 +1507,7 @@ def memory_answer(said: str = "", *, pulse=None, procs=None,
     """The spoken answer to an explicit memory question (v3.0.7; the
     core/fast_paths.py memory grammar calls it before the LLM).
 
-    Live 2026-10-28 18:53 "Why is the RAM so high?" at 82 %, under
+    A live turn "Why is the RAM so high?" at 82 %, under
     RAM_ABNORMAL_PCT, went through the model to system_pulse, which opened
     with the all-nominal line, said JARVIS's own inference load on the GPU
     as unexplained hard work, and left any memory users to the very end.
@@ -1570,7 +1570,7 @@ def free_memory_answer(said: str = "", *, pulse=None, procs=None,
     """The answer to "clear the RAM" / "free up some memory" (the
     free_memory action and the core/fast_paths.py grammar).
 
-    Live 2026-11-16 12:11:36 "Jarvis, try to clear the ram." ran the
+    A live turn "Jarvis, try to clear the ram." ran the
     invented [ACTION: clear_ram] ("[router-miss] clear_ram unknown"), and
     the reply was "I don't have the permissions to reach into the system
     core like that" - false: there was no handler at all. The honest answer:
@@ -1698,7 +1698,7 @@ def _drop_self_inflicted_gpu(pulse: dict, reasons: list, *,
 
 
 # ─── is a pinned GPU news? (2026-10-02) ─────────────────────────────────
-# Live 2026-10-01 19:36:35: "GPU pinned at 100 percent" from ONE nvidia-smi
+# A live turn: "GPU pinned at 100 percent" from ONE nvidia-smi
 # sample, while the load was the shared local model server (llama-server on
 # the 3090, serving another client) - not JARVIS's own traffic, which is all
 # _drop_self_inflicted_gpu knows about. A gpu reason now survives only when
@@ -2221,7 +2221,7 @@ def register(actions):
             # main voice thread), else a live gather (_current_pulse).
             pulse = _current_pulse()
             # Not _format_report(pulse): that opened "All systems nominal"
-            # at 92 % memory (live 2026-10-28 15:59:28, see _on_demand_report).
+            # at 92 % memory (a live turn, see _on_demand_report).
             said = f"{_turn_words()} {arg if isinstance(arg, str) else ''}"
             # v3.0.36: a drive / uptime / temperature question gets that
             # answer, not the whole readout.
@@ -2237,7 +2237,7 @@ def register(actions):
     actions["status_report"] = system_pulse
 
     def free_memory(arg: str = "") -> str:
-        # "Clear the RAM" (live 2026-11-16 12:11:36): read-only - the
+        # "Clear the RAM" (a live turn): read-only - the
         # reading, the biggest users, and an offer he answers by name.
         return free_memory_answer(
             f"{_turn_words()} {arg if isinstance(arg, str) else ''}")

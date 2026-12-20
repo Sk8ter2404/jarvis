@@ -1,6 +1,6 @@
 """Spoken note / remember / list / save claims (v3.0.7, "noted-claim").
 
-THE LIVE TURN (2026-10-28 19:12, 3.0.5): a remark not meant for JARVIS was
+THE LIVE TURN (2026-10-28, 3.0.5): a remark not meant for JARVIS was
 heard inside the follow-up window and answered "Certainly, sir. I've noted
 that for your presentation." No note, memory or list action ran - the claim
 was false. core.claim_validator had no note / remember family, its reactive

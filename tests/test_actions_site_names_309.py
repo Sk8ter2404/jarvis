@@ -1,6 +1,6 @@
 """v3.0.9 lane B1: a site said by name opens as a site (core/actions.py).
 
-Live 2026-10-28 21:12 "Jarvis Open Makers World on main monitor." ran
+A live turn "Jarvis Open Makers World on main monitor." ran
 [ACTION: open_on_monitor, main | Makers World]; nothing knew the name was a
 website, so it was launched as a program ("could not launch Makers World:
 [WinError 2]") and JARVIS offered a web search instead.

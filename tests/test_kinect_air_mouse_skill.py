@@ -4205,16 +4205,16 @@ class SeatedFalseEngageRegressionTests(_Base):
     still must."""
 
     # ── postures lifted verbatim from logs/session_*.log telemetry ────────────
-    # 2026-08-20 10:26:44 — engaged=True while the owner sat watching TV:
+    # 2026-08-20 — engaged=True while the owner sat watching TV:
     #   lift=+0.10 reach=-0.00 straight=0.54   (hand parked high, elbow folded)
     COUCH_BENT = dict(lift=0.10, forward=-0.001, straight=0.54)
-    # 2026-08-20 10:30:03 — engaged=True: a STRETCH. The arm is straight but goes
+    # 2026-08-20 — engaged=True: a STRETCH. The arm is straight but goes
     #   straight UP, not forward:  lift=+0.35 reach=0.02 straight=0.98
     STRETCH = dict(lift=0.35, forward=0.02, straight=0.98)
-    # 2026-08-20 11:54:10 — engaged=True with the hand BEHIND the torso plane:
+    # 2026-08-20 — engaged=True with the hand BEHIND the torso plane:
     #   lift=+0.34 reach=-0.33 straight=0.97
     ARM_BEHIND = dict(lift=0.34, forward=-0.33, straight=0.97)
-    # 2026-09-04 19:50:28 — the CONFIRMED owner-driven acquisition (he was
+    # 2026-09-04 — the CONFIRMED owner-driven acquisition (he was
     #   deliberately taking the cursor):  lift=+0.22 reach=0.58 straight=0.98
     REAL_REACH = dict(lift=0.22, forward=0.58, straight=0.98)
 
@@ -4297,7 +4297,7 @@ class SeatedFalseEngageRegressionTests(_Base):
 
     def test_NEGATIVE_CONTROL_deliberate_reach_still_engages(self):
         """THE OTHER HALF OF THE REQUIREMENT. The same harness, posed with the
-        CONFIRMED owner-driven acquisition (2026-09-04 19:50:28): reaching out with
+        CONFIRMED owner-driven acquisition (2026-09-04): reaching out with
         an extended arm MUST still take the cursor. Without this, every test above
         could be satisfied by simply breaking the feature."""
         mod = self._load()

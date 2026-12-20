@@ -620,7 +620,7 @@ def _phrase_for(pattern: dict) -> str:
     ratio  = pattern.get("ratio", 0.0)
 
     # The pattern's hour is when the habit USUALLY happens, not the time now:
-    # live 2026-10-26 20:04 (a Monday) "It's Monday 7 PM, sir - you usually
+    # a live turn (a Monday) "It's Monday 7 PM, sir - you usually
     # ask me to check the screen around now" -> "Jarvis, it's not 7 p.m.".
     # The offer names the habit ("around this time on Mondays"), never a
     # clock time; the bucket ("on Monday evenings") when no hour is known.

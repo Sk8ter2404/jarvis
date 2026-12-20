@@ -3,7 +3,7 @@ were given and what they answered (2026-10-05).
 
 WHY THIS EXISTS
 ===============
-Live 00:28-00:31: five vision calls, six brain rounds, zero clicks landed,
+A live turn: five vision calls, six brain rounds, zero clicks landed,
 and afterwards nobody could say what the model had actually been SHOWN -
 the four 1024-px monitor shots, the crop, the question, the raw answer.
 At 00:32:48 the owner asked for exactly that ("so Claude can see what you

@@ -166,7 +166,7 @@ class RepeatAndBudgetTests(unittest.TestCase):
 
 
 class EffectRepeatTests(unittest.TestCase):
-    """v3.0.38 live retest (2026-12-14 02:00:06-29): one "skip this song"
+    """v3.0.38 live retest (2026-12-14): one "skip this song"
     ran next_song NINE times - each result named a new song, and the x3
     repeat was shadow only. An action that changes something (skip, play,
     volume) repeated with the same argument is flagged on its SECOND call;

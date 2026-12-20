@@ -339,11 +339,11 @@ def _remove_sentences(text: str, drop) -> tuple:
 
 def strip_unearned_bold_choice(reply: str, user_text: str) -> str:
     """``reply`` without a "A bold choice, ..." sentence the owner's words do
-    not earn (live 10-16 11:09, 10-19 20:28, 10-20 09:34: the line answered a
+    not earn (a live turn: the line answered a
     question, a number, a "yes"). v3.0.1: ANYWHERE in the reply, not just
-    first (live 10-27 20:41: "... sir. A bold choice, if I may say so."
+    first (a live turn: "... sir. A bold choice, if I may say so."
     closed a screen read), and the "I'll note that for posterity." that
-    rides on it goes too (live 10-27 20:38: the opener was dropped, the tail
+    rides on it goes too (a live turn: the opener was dropped, the tail
     stayed and was voiced twice). Leading [tags] are kept. A reply that is
     ONLY the opener becomes "" - the caller decides whether saying nothing
     is right (it is when an action ran). Never raises."""

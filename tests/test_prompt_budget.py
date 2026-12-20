@@ -87,7 +87,7 @@ class EstimatorCalibrationTests(unittest.TestCase):
                 self.assertLessEqual(est, real * 1.30)
 
     def test_the_two_live_overflows_are_over_budget(self):
-        # 2026-10-01 16:55 and 17:32: sys_chars 49,482 (+ directive) and
+        # 2026-10-01 and 17:32: sys_chars 49,482 (+ directive) and
         # 12,861 / 13,686 chars of turn context, no history counted at all.
         budget = pb.budget_for(16384, 500)
         for ctx in (12861, 13686):
@@ -491,7 +491,7 @@ class ReviewObservedWindowTests(unittest.TestCase):
 
 
 class OneSectionBeforeHistoryTests(unittest.TestCase):
-    """2026-11-17 (brain-03). Live 16:11:01: a turn ~1,208 tokens over the
+    """2026-11-17 (brain-03). A live turn: a turn ~1,208 tokens over the
     16,056 budget dropped phrase rotation, long-term memory and learned
     hints, then 6 history messages, and only THEN the 9,053-character TASK
     QUEUE section (~2.4k tokens) - which alone covered the overflow - and the

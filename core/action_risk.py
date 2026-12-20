@@ -578,7 +578,7 @@ def shutdown_declining_overnight(text, *, alone_ok: bool = False) -> bool:
 
 
 # The second sentence of "Shut down. No overnight protocol." (live
-# 2026-10-19 20:26:04, W08): nothing but the overnight protocol, with or
+# 2026-10-19, W08): nothing but the overnight protocol, with or
 # without a no / with / without in front. Words only (_clean_words).
 _OVERNIGHT_CLAUSE_RE = re.compile(
     r"^" + _WAKE + r"(?:(?:and|but|so|just|please|um|uh)\s+)*"

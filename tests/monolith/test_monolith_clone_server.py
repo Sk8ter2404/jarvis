@@ -646,7 +646,7 @@ class SpeakContractTests(_SpeakBase):
 #  Live budgeting (2026-10-04): the 10:36 briefing, replayed through _speak
 # ════════════════════════════════════════════════════════════════════════════
 class LiveBudgetReplayTests(_SpeakBase):
-    """2026-10-04 10:36-10:37 as the clone server logged it
+    """2026-10-04 as the clone server logged it
     (tests/_clone_voice_fake): a 7-sentence briefing whose line 7 missed its
     fixed per-line budget (Kokoro mid-reply, miss 1), then two one-line
     replies that each missed their first-line budget (misses 2 and 3: the

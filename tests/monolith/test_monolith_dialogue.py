@@ -1476,7 +1476,7 @@ class SkillUtilsKeysTests(_Base):
 # ── a background mic buffer yields to a starting dialogue ────────────────
 @requires_monolith
 class BackgroundBufferYieldsTests(_Base):
-    """Live 2026-10-01 13:48: "Jarvis, talk to <the robot>" ended "0 lines,
+    """A live turn: "Jarvis, talk to <the robot>" ended "0 lines,
     error" with "[dialogue] mic capture still live; line not spoken". The
     standby lyric loop's 3 s get_mic_buffer (Path B) had started just before
     the dialogue; _speak_line waits only ~1 s for the mic, so the FIRST line

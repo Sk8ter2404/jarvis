@@ -1097,7 +1097,7 @@ class CancelTests(_Base):
 
 
 # ════════════════════════════════════════════════════════════════════════════
-#  The live pattern of 2026-10-04 10:36, replayed (client + player)
+#  The live pattern of 2026-10-04, replayed (client + player)
 # ════════════════════════════════════════════════════════════════════════════
 class LiveReplayTests(_Base):
     """The replies that changed voice mid-reply and latched the clone off on
@@ -1600,7 +1600,7 @@ if __name__ == "__main__":
 
 
 class SelfHealTests(unittest.TestCase):
-    """2026-10-19 11:59: a graphics-driver reset left the server answering
+    """2026-10-19: a graphics-driver reset left the server answering
     /health 200 while EVERY render failed 500 {"error": "RuntimeError: CUDA
     error: unknown error"}; JARVIS spoke Kokoro until it was restarted by hand.
     No server or thread is real here."""

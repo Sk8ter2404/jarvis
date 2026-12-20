@@ -1,7 +1,7 @@
 """Security review NET-2 (2026-10-27): agents_status through the REAL loader
 and dispatcher.
 
-Agent Office text (session names, activity, needs_braden lines) is written by
+Agent Office text (session names, activity, needs_owner lines) is written by
 Claude agents that may have read hostile pages, and any loopback process can
 write the board. The skill's describe() already builds the finished
 sentences, so the result is spoken word for word: agents_status sits in

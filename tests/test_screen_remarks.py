@@ -691,7 +691,7 @@ class SwitchesTests(unittest.TestCase):
 
 
 class TitlePrecheckTests(Harness):
-    """v3.0.11: a hashtag title reaches no brain. Live 2026-11-05 12:06, 12:12,
+    """v3.0.11: a hashtag title reaches no brain. A live turn,
     12:20: a full brain call each, then the drop."""
     TAGGED = ("Grandpa was just trying to take her to school. #roadside #help "
               "- YouTube - Google Chrome")
@@ -765,7 +765,7 @@ class IntentTagTests(Harness):
 
 
 class DoomedCallTests(Harness):
-    """SCREEN_REMARK_SKIP_DOOMED_CALL: live 2026-11-05 12:18:34, a title with no
+    """SCREEN_REMARK_SKIP_DOOMED_CALL: a live turn, a title with no
     hashtag took a brain call and was dropped for the persona's leading tag."""
     TITLE = "Was the dealership being honest about this truck?"
 

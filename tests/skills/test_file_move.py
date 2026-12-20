@@ -770,7 +770,7 @@ class RegistrationTests(unittest.TestCase):
                           "take the invoice from downloads to the desktop",
                           "undo that move", "put the file back"])
         # 2026-12-11: never a generic give-back phrase ("put it back" ran the
-        # file undo after a volume step live 14:00:26; "move it back" let the
+        # file undo after a volume step a live turn; "move it back" let the
         # brain undo on "give it back!" after a lights change, scorecard
         # nfj-08) - only FILE words, and short.
         for generic in ("'put it back'", "'move it back'", "give"):

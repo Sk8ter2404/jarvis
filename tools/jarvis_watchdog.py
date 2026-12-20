@@ -18,7 +18,7 @@ Semantics (see also the atexit handshake in bobert_companion.main):
     tree (see _upgrade_in_progress). Written by upgrade_jarvis.py before its
     first mutating step and carrying its own absolute deadlines.
   • No flag + no process = crash / driver swap / external kill (live case
-    2026-07-10 11:32: an iCUE reinstall swapped the audio stack under
+    2026-07-10: an iCUE reinstall swapped the audio stack under
     JARVIS's WASAPI streams and the process vanished traceless) → boot.
 
 H-7 (2026-08-20) — why the two upgrade gates exist. "Dead + no clean-shutdown

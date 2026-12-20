@@ -1,6 +1,6 @@
 """v3.0.9 C: a transport word is not a song (PLAY_MUSIC_TRANSPORT_WORDS).
 
-Live 2026-10-29 19:12 "Jarvis Resume movie." while a movie sat paused in
+A live turn "Jarvis Resume movie." while a movie sat paused in
 Chrome: the brain wrote [ACTION: play_music, resume], play_music searched
 Apple Music for "resume", opened a song called "Resume", spent 45 s failing
 to confirm it, and the movie stayed paused.

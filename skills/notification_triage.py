@@ -1121,7 +1121,7 @@ def _format_for_speech(app: str, title: str, body: str) -> str:
     return f"Sir, notification: {payload}"
 
 
-# NOTIFY_PLAIN_SERVER_SUMMARY (core/config, 2026-12-11): live 12-11 14:04:37 a
+# NOTIFY_PLAIN_SERVER_SUMMARY (core/config, 2026-12-11): a live turn a
 # server's job-output mail toast was read aloud with its job number,
 # "Terminated", "bash" and a script path. The standard at/cron job-mail wording
 # becomes one plain sentence; any other toast that reads like shell output

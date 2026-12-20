@@ -1,5 +1,5 @@
 """core.media_recall - "play my song from earlier" replays the last media
-request (live 2026-10-26 20:08: the brain played a song literally titled
+request (a live turn: the brain played a song literally titled
 "Earlier" instead of Famous Last Words, asked for three minutes before).
 
     python -m unittest tests.test_media_recall

@@ -850,7 +850,7 @@ class TranscribeTests(MonolithGlobalsTestCase):
                 mock.patch.object(self.bc, "STT_REPLACEMENTS", {}, create=True))
 
     def test_hotword_echo_is_dropped_not_a_turn(self):
-        # Live 2026-10-01 17:32: room noise came back as the hotwords list, starting
+        # A live turn: room noise came back as the hotwords list, starting
         # with the wake word, and became a turn. It must come back as no speech.
         fake_stt = mock.Mock()
         info = mock.Mock(no_speech_prob=0.1)

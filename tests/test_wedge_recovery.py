@@ -1,6 +1,6 @@
 """Brain-wedge recovery and memory-pressure shedding (D7, 2026-12-10).
 
-THE INCIDENT (2026-11-16 23:59-00:12, tagged log lines only). The local brain
+THE INCIDENT (2026-11-16, tagged log lines only). The local brain
 wedged with RAM above 90 %: four turns each waited the flat 50 s read
 timeout, the TEXT WEDGE reap at 00:04 did not cure it, two more turns timed
 out ("a reap ran recently - not thrashing"), then "BOTH local and cloud

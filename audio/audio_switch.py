@@ -38,7 +38,7 @@ on/off — without plugging/unplugging the dongle.
     microphone beats a proven-dead one. Only a machine with no other Active
     recording endpoint at all leaves him where he is, and that says so too.
 
-WHY THE RECORDING HALF EXISTS — measured 2026-09-05 00:48-00:52 on this
+WHY THE RECORDING HALF EXISTS — measured 2026-09-05 on this
 machine. The owner powered the headset off. The playback half worked: the
 output moved to his speakers. The INPUT did not move at all, because nothing in
 this repo had ever written the default CAPTURE endpoint — so Windows went on
@@ -338,7 +338,7 @@ def set_default_capture(device_id: str) -> bool:
     286 ms full enumeration; nothing is added to the common no-write poll.
 
     NOT CHANGED HERE, deliberately: `set_default_render`. The render direction
-    was OBSERVED moving on this machine 2026-09-05 00:48-00:52 (the output went
+    was OBSERVED moving on this machine 2026-09-05 (the output went
     to the speakers while the input stayed put), which is exactly the evidence
     the capture direction lacks, and a one-defect change should not quietly
     alter the half that is working. It is structurally the same gap and
@@ -1466,7 +1466,7 @@ class AudioAutoSwitch:
     # ══════════════════════════════════════════════════════════════════════
     # THE INPUT HALF — make the microphone follow the headset's power
     # ══════════════════════════════════════════════════════════════════════
-    # WHAT WENT WRONG (measured 2026-09-05 00:48-00:52). The owner powered the
+    # WHAT WENT WRONG (measured 2026-09-05). The owner powered the
     # headset off. The OUTPUT moved correctly to his speakers. The INPUT did
     # not move at all, because nothing in this repo had ever written the
     # default CAPTURE endpoint - so Windows kept pointing the microphone at the
@@ -2353,7 +2353,7 @@ class AudioAutoSwitch:
         # own enumeration, to be the microphone of a headset this code has just
         # MEASURED powered off. That device is not unproven - it is the one
         # thing in the room that has been proven dead: peak RMS 0.0000, twice,
-        # thirty seconds apart, 2026-09-05 00:50:40. Holding it is not caution,
+        # thirty seconds apart, 2026-09-05. Holding it is not caution,
         # it is the outage this whole feature was written to end.
         #
         # So the ladder gets one more rung: any other ACTIVE recording

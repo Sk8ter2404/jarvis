@@ -54,7 +54,7 @@ FAILURE_MARKERS: tuple[str, ...] = (
 
 
 # ── Terminal failures (2026-10-02) ──────────────────────────────────────────
-# A failure no retry can fix, already phrased for the owner: live 12:00:40,
+# A failure no retry can fix, already phrased for the owner: a live turn,
 # close_window on Task Manager (an elevated window; Windows' UIPI refuses a
 # normal-integrity WM_CLOSE) answered "could not close", and the follow-up
 # loop went round close_window / see_screen with new arguments until the depth

@@ -1,7 +1,7 @@
 """core/music_gate.py — stop transcribing music, keep hearing the owner
 (2026-10-04). Pure policy + the per-minute counter; stdlib only.
 
-THE LIVE NUMBERS (2026-10-04 13:49-15:40 session, wake-word mode, music on
+THE LIVE NUMBERS (2026-10-04 session, wake-word mode, music on
 the speakers): every capture ran to the 30 s cap, Parakeet decoded it, Whisper
 re-decoded it as a "no-wake" rescue (427 rescues of 536 Parakeet decodes; 1,381
 rescues 10-02..10-04 made 3 owner turns), and the ambient listener ran Whisper

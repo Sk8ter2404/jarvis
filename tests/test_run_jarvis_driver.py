@@ -1,6 +1,6 @@
 """run-jarvis driver (.claude/skills/run-jarvis/driver.py) liveness + tray channel.
 
-2026-09-29 14:57, mid test-sweep: an idle JARVIS only writes its session log
+2026-09-29, mid test-sweep: an idle JARVIS only writes its session log
 ('Listening…') about every 20 s, the driver's is_running() demanded a write within
 15 s, decided JARVIS was down and ran _boot_jarvis.ps1 -- whose first step KILLS the
 running instance. A healthy JARVIS was restarted by its own test harness.

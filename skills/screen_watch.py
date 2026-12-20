@@ -286,7 +286,7 @@ def _poll_once() -> None:
 
         stare_duration = now - _stare_started_at[0]
 
-    # v3.0.10 (SCREEN_WATCH_RESET_ON_AWAY). Live 2026-10-29 07:23:24 the nudge
+    # v3.0.10 (SCREEN_WATCH_RESET_ON_AWAY). A live turn the nudge
     # said "You've been on this for a while" 81 s after he walked in: the
     # stare timer had run through his absence (65 min on one window, no input
     # for 80). While JARVIS sleeps or he is seen away the timer restarts on

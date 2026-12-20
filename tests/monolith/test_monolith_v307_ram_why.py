@@ -2,7 +2,7 @@
 uses (bobert_companion._run_voice_shortcuts), with the LLM booby-trapped and
 the real skills/system_pulse.py loaded as skill_system_pulse.
 
-Live 2026-10-28 18:53 (v3.0.5) "Why is the RAM so high?" at 82 % memory went
+A live turn (v3.0.5) "Why is the RAM so high?" at 82 % memory went
 through the model to system_pulse (which gets no argument from it) and came
 back opening with the all-nominal line - the number buried, the question
 unanswered at the front, and JARVIS's own inference load on the GPU left

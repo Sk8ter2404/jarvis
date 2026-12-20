@@ -345,7 +345,7 @@ class WhoamiTests(FaceIdSkillBase):
 
 
 # ─── whoami runs only when the owner asked for a face look ─────────────────
-# Live 2026-10-27 20:38:11: after several desk-robot turns, "He does not
+# A live turn: after several desk-robot turns, "He does not
 # sound happy." (about the robot) ran recognize_face and "That's you, sir."
 # was spoken. A turn whose words ask nobody's name or face returns "" and
 # never touches the camera; a face ask and a call with no owner words look.

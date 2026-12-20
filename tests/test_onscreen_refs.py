@@ -1,7 +1,7 @@
 """core/onscreen_refs.py + the screen routes (core.dispatcher.screen_route)
 + the router gate (core.prompt_router) - 2026-10-05.
 
-The live utterances (session 2026-10-05 00:21-00:33) are PARAPHRASED here,
+The live utterances (session 2026-10-05) are PARAPHRASED here,
 keeping the shape that broke:
   * a compound "go ahead and click that Mr. Beast video and then go back
     into ... wake word mode" (the brain answered youtube_play);
@@ -173,7 +173,7 @@ class RecallAndWatchTests(unittest.TestCase):
 
 
 class ClaudeNoteTests(unittest.TestCase):
-    # 2026-10-18 12:09 live: "...Pass that over to Claude as well." was
+    # 2026-10-18 live: "...Pass that over to Claude as well." was
     # answered with an empty promise and nothing was noted.
     def test_pass_that_to_claude_notes_what_came_before(self):
         note = O.claude_note("Jarvis, I want you to be able to do all this "
@@ -201,7 +201,7 @@ class ClaudeNoteTests(unittest.TestCase):
         self.assertTrue(n2 and "watch" in n2, n2)
 
     def test_the_hours_hand_off_is_a_note(self):
-        # Live 2026-10-26 20:06-20:07: "I can't do that, sir", then a
+        # A live turn: "I can't do that, sir", then a
         # web_search for "how to log hours for work" - nothing was noted.
         self.assertEqual(O.claude_note("Jarvis, go ahead and put my hours in "
                                        "for me, or tell Claude to do it."),
@@ -242,7 +242,7 @@ class ClaudeNoteTests(unittest.TestCase):
                 self.assertFalse(pred(t), t)
 
 
-# Live 2026-10-28 15:58 (session_2026-10-28_12-55-29.log): JARVIS had just
+# A live turn (session_2026-10-28_12-55-29.log): JARVIS had just
 # asked "shall I read them to you?" about a manual search; Parakeet heard
 # "Claude" as "Clog" and the brain sent [ACTION: browser_task, pass over to
 # Clog] - ~47 s of DuckDuckGo-ing "Clog", then "'Clog' is a bit too vague".
@@ -460,7 +460,7 @@ class RouterGateTests(unittest.TestCase):
             self.assertLess(n, 16000, t)
 
 
-# Live 2026-10-28 17:26 (session_2026-10-28_17-21-18.log): no "Claude" in the
+# A live turn (session_2026-10-28_17-21-18.log): no "Claude" in the
 # words, so no route claimed them; the brain sent [ACTION: deskbot_speak, I
 # am ready for more dialogue.] and the robot spoke. At 17:57 the same words
 # (typed) got note_for_claude from the brain. The live words used the owner's
@@ -695,7 +695,7 @@ class StrictRobotWordTests(unittest.TestCase):
             self.assertTrue(O.dev_todo_note(LIVE_DEV_TODO))
 
 
-# Live 2026-10-28 17:25:16 (session_2026-10-28_17-21-18.log): the turn before
+# A live turn (session_2026-10-28_17-21-18.log): the turn before
 # was "how's the server?" -> the server-status line; then this, and the brain
 # sent [ACTION: open_app, PowerShell] -> "launched PowerShell".
 LIVE_OPEN_IT = "Jarvis, can you open it up so I can help you?"

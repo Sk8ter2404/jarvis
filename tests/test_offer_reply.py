@@ -1,6 +1,6 @@
 """core/offer_reply.py - a yes to JARVIS's own offer (2026-10-02 live).
 
-Live 14:48:08 a turn ended on JARVIS offering to move an app's window to
+A live turn a turn ended on JARVIS offering to move an app's window to
 another monitor; at 14:48:26 the owner answered with a bare yes (wake word
 first) and JARVIS answered with a quip and ran nothing. These pin the pure
 half of the fix: which replies end on an offer a yes can carry out, the one

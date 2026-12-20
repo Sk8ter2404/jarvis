@@ -1209,7 +1209,7 @@ class VadStateTests(_ResetSingletonMixin, unittest.TestCase):
         return t
 
     def test_a_gap_nobody_listened_through_is_not_silence(self):
-        """Live 11-17 16:02:53: 'silent for 40 seconds' 12 s into listening,
+        """A live turn: 'silent for 40 seconds' 12 s into listening,
         after a 28 s turn and a 12 s recap on the mic he had just used."""
         ap.note_raw_rms(0.01, ts=1000.0)          # heard him
         t = self._listen(1000.0, 1.0)              # 1 s of listening

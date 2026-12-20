@@ -100,7 +100,7 @@ CATCHUP_WINDOW_MINUTES = 120
 DRY_OBS_MIN_COUNT = 3
 
 # The "I ran X N times today -- well above my usual" remark (2026-10-02). Live
-# 2026-10-01 22:12:23: "I ran '<robot> banter' 11 times today -- well above
+# 2026-10-01: "I ran '<robot> banter' 11 times today -- well above
 # the usual rate, sir." There was no baseline at all (the clause was hard-coded
 # after a count check), and every one of the 11 was the owner's own "Jarvis,
 # talk to <the robot>". Now:

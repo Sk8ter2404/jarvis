@@ -399,7 +399,7 @@ class LoneSwearTests(unittest.TestCase):
 
 
 class WeakCueTests(unittest.TestCase):
-    """TONE_WEAK_CUE_MAX_WORDS (2026-12-11): live 12-11 13:57:05 "[emotion]
+    """TONE_WEAK_CUE_MAX_WORDS (2026-12-11): a live turn "[emotion]
     frustrated (phrase=again)" on a calm 30-word line, and 13:33:45 "[emotion]
     stressed (phrase=wait)" on a plain correction. One weak word is not a
     mood on its own. Synthetic text."""

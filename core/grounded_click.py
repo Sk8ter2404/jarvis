@@ -3,7 +3,7 @@ act, VERIFY, report - in code, once (2026-10-05).
 
 WHY THIS EXISTS
 ===============
-Live 00:28:23-00:30:26 (session_2026-10-05_00-21-55): "click that Mr. Beast
+A live turn:26 (session_2026-10-05_00-21-55): "click that Mr. Beast
 video" became a YouTube SEARCH that played a different video in a new
 window on the TOP monitor while the page he meant was on the MIDDLE one;
 "that's not the right video" / "the one that was on screen at the time"

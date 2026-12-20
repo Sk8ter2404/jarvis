@@ -1,6 +1,6 @@
 """Audio-device announcement governor: flap detection + damping (2026-09-29).
 
-THE INCIDENT THIS EXISTS FOR (live log, 2026-09-29 15:20-15:29, owner away).
+THE INCIDENT THIS EXISTS FOR (a live turn, owner away).
 The owner's USB desk microphone's Windows audio ENDPOINT kept disappearing and
 reappearing (Active <-> NotPresent every ~20-40 s) while its USB device stayed
 connected. His wireless headset was powered OFF but its dongle kept its

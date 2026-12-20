@@ -68,7 +68,7 @@ _REPETITION_PHRASES = (
     "you didn't", "you didnt", "that's not", "thats not",
     "no no", "no that's", "no thats",
 )
-# A bare 'again' (TONE_WEAK_CUE_MAX_WORDS, 2026-12-11; live 12-11 13:57:05 a
+# A bare 'again' (TONE_WEAK_CUE_MAX_WORDS, 2026-12-11; a live turn a
 # calm 30-word typed line saying "running again" came out frustrated, then 15
 # minutes of proactive suppression). Push-back on a short line ("do it
 # again") or next to another cue (weak_cue_counts); inside a long sentence
@@ -293,7 +293,7 @@ def is_repeat_request(text) -> bool:
         return False
 
 
-# A plain retry (v3.0.11, TONE_PLAIN_RETRY_EXEMPT; live 2026-11-05 14:58:14
+# A plain retry (v3.0.11, TONE_PLAIN_RETRY_EXEMPT; a live turn
 # "Jarvis, look again." came out 'frustrated', then voice-mood stressed, then
 # 15 minutes of proactive suppression and a stressed voice, on the one word
 # "again"). The WHOLE line is a retry with nothing but courtesy around it, so a
@@ -401,7 +401,7 @@ def quoted_words_ignored() -> bool:
     return _config_flag("VOICE_MOOD_QUOTED_WORDS_IGNORED", False)
 
 
-# A request to SAY something (live 2026-10-29 18:54:35 and 18:55:16 "Jarvis,
+# A request to SAY something (a live turn "Jarvis,
 # say <a swear>."): the words are the line to be said, not how he feels, so
 # a swear word or "!" inside it is no stress. The WHOLE line has to open with
 # the ask, courtesy and "Jarvis" allowed before it: "say <X>", "can you say
@@ -538,7 +538,7 @@ def detect_tone(user_text: str, prev_user_text: str | None = None,
     # carry exclamation marks but excitement pairs them with positive markers
     # and no swearing / clipped-imperative pattern.
     # Swear + urgency. With VOICE_MOOD_SWEAR_ALONE_STRESSED False (v3.0.10;
-    # live 2026-10-29 18:55:35 "I just want to say it, sir ... <swear>" came
+    # a live turn "I just want to say it, sir ... <swear>" came
     # out frustrated -> mood stressed -> 15-min mute) the filler words "just",
     # "now", "finally", "already" do not count with a swear ("holy <swear> it
     # finally works" is joy): it needs a real urgency word or a clipped
@@ -556,7 +556,7 @@ def detect_tone(user_text: str, prev_user_text: str | None = None,
         return "excited"
 
     # One swear word with nothing else (VOICE_MOOD_SWEAR_ALONE_STRESSED False,
-    # v3.0.10; live 2026-10-29 18:53:36 a jokey line) is no stress: it needs
+    # v3.0.10; a live turn a jokey line) is no stress: it needs
     # an exclamation mark too. Swear + urgency / clipped is 'frustrated' above.
     swear_stress = has_swear and (excl_count >= 1 or swear_alone_stressed())
     if swear_stress or excl_count >= 2 or (is_clipped and excl_count >= 1):

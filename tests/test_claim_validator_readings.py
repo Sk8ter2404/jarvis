@@ -1,6 +1,6 @@
 """core.claim_validator.find_ungrounded_reading / drop_ungrounded_readings.
 
-Live 2026-10-09 17:53: "Jarvis, why can't I hear my YouTube video?" was
+A live turn: "Jarvis, why can't I hear my YouTube video?" was
 answered "I'm afraid the volume is currently set to 20%, sir. [ACTION:
 system_pulse]" - system_pulse reports CPU / GPU / memory / windows, nothing
 read the volume, and the invented number was spoken. A volume / brightness /

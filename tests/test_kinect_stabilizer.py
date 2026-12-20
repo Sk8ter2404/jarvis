@@ -232,7 +232,7 @@ class GripFilterTests(unittest.TestCase):
         self.assertNotIn("closed", self._run(states))
 
     def test_a_late_timestamp_cannot_turn_a_3_frame_flicker_into_a_click(self):
-        # The pump starved (CPU pinned at 90% on 2026-10-04 13:38): the third
+        # The pump starved (CPU pinned at 90% on 2026-10-04): the third
         # closed frame of a flicker is parsed 40 ms late. Its span now passes
         # the time dwell - the 4-frame minimum still refuses the press.
         g = ks.GripFilter()

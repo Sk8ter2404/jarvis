@@ -2,7 +2,7 @@
 
 WHY THIS EXISTS (2026-10-03)
 ============================
-Live 17:22 the owner asked JARVIS to close every window but the Claude app.
+A live turn the owner asked JARVIS to close every window but the Claude app.
 There was no action for that, so the brain ran list_windows and improvised six
 minimize_window actions: one of the owner's folders, the JARVIS HUD, the JARVIS
 Reticle overlay, a media player, "Program Manager" (the shell's desktop) and

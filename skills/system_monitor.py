@@ -640,7 +640,7 @@ def _network_rates(window_seconds: float = 1.0) -> tuple[float, float]:
 
 
 def _ram_users_sentence(ram_pct: float, arg: str = "") -> str:
-    """Live 2026-10-28 15:59:28: "Jarvis, why is the ram so high?" at 92 %.
+    """A live turn: "Jarvis, why is the ram so high?" at 92 %.
     The SYSTEM HEALTH turn block teaches check_system, whose report named
     only the CPU offender. At RAM_ALERT_PCT or over, or when his words (or
     the action argument) ask about ram/memory, name the biggest memory users
@@ -664,7 +664,7 @@ def _memory_question_lead(ram_pct: float, arg: str = "") -> str:
     and SYSTEM_PULSE_MEMORY_ANSWER is on, the opener is the memory reading
     itself - the LOADED system_pulse skill's _memory_lead ("Memory at 82
     percent, sir.") - instead of "Systems nominal" / "holding up" (live
-    2026-10-28 18:53 the pulse answered "why is the RAM so high?" at 82 %
+    2026-10-28 the pulse answered "why is the RAM so high?" at 82 %
     with its all-nominal line; this sibling opens "nominal" under 75 %).
     "" otherwise (pulse not loaded, setting off, not asked).
     Never raises."""

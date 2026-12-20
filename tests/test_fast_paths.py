@@ -726,7 +726,7 @@ class TimerListRequestTests(unittest.TestCase):
         self.assertIsNone(fp.match("what timers do I have"))
 
     def test_live_20261028_timer_questions(self):
-        # Live 17:55:44 / 18:03:33: both went through the model.
+        # A live turn: both went through the model.
         for q in ("How long is left on that timer?",
                   "Do I have any timers or reminders running?",
                   "any reminders or timers", "what timers and reminders do I have",
@@ -741,7 +741,7 @@ class TimerListRequestTests(unittest.TestCase):
 
 
 class TimerLeftFollowupTests(unittest.TestCase):
-    """Live 2026-12-11 13:40: "how much time is left on that" (no timer
+    """A live turn: "how much time is left on that" (no timer
     noun) went to the model, which invented a time left; the follow-up then
     apologised and listed the timers. Right after a timer turn it is a timer
     question; after anything else it is not."""
@@ -785,7 +785,7 @@ class TimerLeftFollowupTests(unittest.TestCase):
 
 
 class TimerAskWithoutDurationTests(unittest.TestCase):
-    """Live 2026-12-11 13:51: "set a timer for" (no duration) got a stray
+    """A live turn: "set a timer for" (no duration) got a stray
     list_timers and "No timers are running, sir". Ask how long instead."""
 
     def test_asks_how_long(self):
@@ -838,7 +838,7 @@ class AlarmListRequestTests(unittest.TestCase):
 
 
 class CapabilityQuestionTests(unittest.TestCase):
-    """Live 2026-10-28 18:02 "What can you do for me?" got the model's own
+    """A live turn "What can you do for me?" got the model's own
     improvised list; it is now a fixed overview of the real skills."""
 
     def test_capability_questions(self):
@@ -924,7 +924,7 @@ class CapabilityQuestionTests(unittest.TestCase):
 
 
 class CapabilitySignInTests(unittest.TestCase):
-    """Live 2026-11-17 00:23:25 "what can you do" offered "read your
+    """A live turn "what can you do" offered "read your
     calendar" and "sort and draft your email": both skills REGISTER on every
     install, and neither a Microsoft nor a Gmail sign-in was on disk, so
     every such ask then failed. Each phrase now also needs its sign-in
@@ -1011,7 +1011,7 @@ class CapabilitySignInTests(unittest.TestCase):
 class MemoryQuestionTests(unittest.TestCase):
     """v3.0.7: an explicit question about this PC's RAM is answered by the
     loaded system_pulse skill's memory_answer before the LLM (live
-    2026-10-28 18:53 "Why is the RAM so high?" at 82 % came back "All
+    2026-10-28 "Why is the RAM so high?" at 82 % came back "All
     systems nominal"). The skill is faked here; the real one is driven in
     tests/monolith/test_monolith_v307_ram_why.py."""
 
@@ -1076,7 +1076,7 @@ class MemoryQuestionTests(unittest.TestCase):
 
 
 class FreeMemoryRequestTests(unittest.TestCase):
-    """2026-11-17: "clear the RAM" (live 2026-11-16 12:11:36 the model
+    """2026-11-17: "clear the RAM" (a live turn the model
     invented [ACTION: clear_ram] and then blamed missing permissions) is
     answered by the loaded system_pulse skill's free_memory_answer. The skill
     is faked here; the real one is driven in
@@ -1180,7 +1180,7 @@ class ShortCapabilityOverviewTests(unittest.TestCase):
 
 
 class SelfIdentityTests(unittest.TestCase):
-    """2026-12-11 live 13:57: "who are you" -> "I am JARVIS, sir's own
+    """2026-12-11 a live turn: "who are you" -> "I am JARVIS, sir's own
     assistant." Now a fixed, natural answer that names nobody."""
 
     def test_asks_get_the_self_intro(self):
@@ -1207,7 +1207,7 @@ class SelfIdentityTests(unittest.TestCase):
 
 
 class TrailOffTests(unittest.TestCase):
-    """2026-12-11 live 14:04: "yo can you uh what was i gonna ask" got the
+    """2026-12-11 a live turn: "yo can you uh what was i gonna ask" got the
     no-way-to-check decline plus a note-for-Claude offer."""
 
     def test_trailed_off_lines(self):

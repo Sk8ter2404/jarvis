@@ -344,7 +344,7 @@ class GateTests(_Base):
         self.assertEqual(self.setup_calls, [])
 
     def test_media_a_moment_ago_ignores(self):
-        """Live 2026-11-05 11:05:19: 25 s after the room music "ended", in a
+        """A live turn: 25 s after the room music "ended", in a
         gap of what was playing (CLAP_MEDIA_WIDE)."""
         bc = self.bc()
         bc._clap_media_recent = lambda: True

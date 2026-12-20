@@ -218,7 +218,7 @@ def _count(n: int) -> str:
 
 # When there is no list of his own, a general "what am I working on" may name
 # up to this many of the projects JARVIS picked up from past conversations,
-# said plainly as unconfirmed (live 2026-11-16 23:58:01: "I don't have a
+# said plainly as unconfirmed (a live turn: "I don't have a
 # project list yet" while 12 learned projects sat in memory). Never for a
 # question that names a project, and never a label the hygiene filter calls
 # garbled (core/topic_hygiene: the 2026-09-29 TV-audio "projects").

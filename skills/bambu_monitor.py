@@ -444,7 +444,7 @@ def _stale_prefix(last_update: float) -> str:
 
 
 # ── v3.0.9 lane B: a full status on connect, honest status replies ────────
-# Live 2026-10-28 21:18 "how much longer [on my] print?" -> check_print said
+# A live turn "how much longer [on my] print?" -> check_print said
 # "Printing '<name>', sir." with no layer, percent or time, and the brain
 # then said it could not see the time remaining. Two causes, both fixed
 # behind core.config flags (read live):

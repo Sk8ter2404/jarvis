@@ -599,7 +599,7 @@ class CameraFollowTests(unittest.TestCase):
 
 @unittest.skipIf(cv2 is None, "needs numpy + cv2")
 class LowLightTests(unittest.TestCase):
-    """2026-11-17, live 11-17 16:03 dusk on the Kinect: no light level was ever
+    """2026-11-17, a live turn dusk on the Kinect: no light level was ever
     logged. Below a mean luma of ~80 the detector gets a lifted picture."""
 
     def setUp(self):

@@ -1,6 +1,6 @@
 """core.action_fit.action_topic_missing (v3.0.10, ACTION_TOPIC_GATE).
 
-Live 2026-10-29 18:55:45 the misheard short line "Much more percentage, so
+A live turn the misheard short line "Much more percentage, so
 I've got" got [ACTION: server_status] and a 10 s server read-out. A read-only
 server / printer check runs only when his line, or the turns just before it,
 name its subject. Pure; stdlib unittest only.

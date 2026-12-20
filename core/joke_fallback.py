@@ -72,7 +72,7 @@ def is_joke_request(user_text: str) -> bool:
     return bool(t) and bool(_JOKE_REQUEST_RE.match(t))
 
 
-# A follow-on inside a joke thread (2026-12-11): live 13:47:58 "ok one more
+# A follow-on inside a joke thread (2026-12-11): a live turn "ok one more
 # but make it about computers", right after a joke, got "There are no jokes
 # about computers that I'd recommend" and nothing caught it - the line names
 # no joke. It counts only when the PREVIOUS owner line was a joke request, so
@@ -123,7 +123,7 @@ _REFUSAL_RE = re.compile(
     r"(?:offline|down|empty|exhausted|depleted|drained|jammed|fried|"
     r"on\s+strike|out\s+of\s+order|failed|failing|broken|dry)\b|"
     r"no\s+jokes?\s+(?:today|tonight|at\s+the\s+moment|right\s+now)|"
-    # Live 13:47:58 "There are no jokes about computers that I'd recommend".
+    # A live turn "There are no jokes about computers that I'd recommend".
     r"(?:there\s+are|i\s+(?:have|know))\s+no\s+(?:good\s+)?jokes?\b|"
     r"no\s+jokes?\s+about\b[^.!?]*\b(?:i'?d|i\s+would|worth)\s+"
     r"(?:recommend|tell|share)|"

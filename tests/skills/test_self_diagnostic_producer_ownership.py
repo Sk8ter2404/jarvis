@@ -26,12 +26,12 @@ Two things made it reachable, and both look like fixes:
     treated "I hold the lock" as "the cameras are mine".
   * require_frame. Before it, the scan stopped at MSMF index 0 — the Kinect —
     which opens and never delivers, so it never REACHED a producer-held
-    camera. All 70+ diagnostics from 2026-08-20 to 2026-09-05T20:25 recorded
+    camera. All 70+ diagnostics from 2026-08-20 to 2026-09-05 recorded
     index 0, and not one is followed by a face-track read failure inside the
     8-17 s window that every post-migration sweep is (those sessions do
     contain read failures; they just fall nowhere near a sweep). Making the
     scan demand a real frame walked it straight onto index 1: every record
-    from 2026-09-05T22:39 on says {'index': 1, 'backend': 'msmf'}, and the
+    from 2026-09-05 on says {'index': 1, 'backend': 'msmf'}, and the
     logs show a "[face-track] Right webcam … read failure #25" 8-17 s after
     EVERY one — NINE for nine across three sessions. Once (04:32:56) the scan
     landed on index 2 instead and it was the LEFT webcam that failed, so no
@@ -211,7 +211,7 @@ class ProducerOwnershipTests(unittest.TestCase):
 
         Before this fix the scan walked 0 (Kinect, refused) then 1 and took
         it — which is exactly what data/self_diagnostic.json recorded, every
-        30 minutes, from 2026-09-05T22:39 onward."""
+        30 minutes, from 2026-09-05 onward."""
         self._install(_FakeBC(held=(0, 2), frame_ages={0: 300.0, 2: 300.0}))
         res, opened = self._run_probe()
         self.assertNotIn(1, opened,

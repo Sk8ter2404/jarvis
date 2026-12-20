@@ -626,7 +626,7 @@ class CameraLimitTests(unittest.TestCase):
 
 
 class TrackStabilityTests(unittest.TestCase):
-    """2026-11-17, live 11-17 16:03-16:11 on the Kinect at dusk: 38 fist_grab
+    """2026-11-17, a live turn on the Kinect at dusk: 38 fist_grab
     with no release between, 9 releases on the other side than the grab."""
 
     def test_a_label_flip_in_place_keeps_the_track_and_the_grab(self):

@@ -343,7 +343,7 @@ class WeatherBriefingTests(unittest.TestCase):
         self.assertEqual(out, "Currently 69 degrees and clear, sir.")
 
     def test_action_says_sir_once_live_20261028(self):
-        # Live 2026-10-28 17:53: "Currently 78 degrees and clear, sir. Sir, the
+        # A live turn: "Currently 78 degrees and clear, sir. Sir, the
         # temperature drops about 10 degrees by 7 PM — you may want a jacket."
         mod, actions = load_skill_isolated("weather_briefing")
         with mock.patch.object(mod, "_current_conditions_line",

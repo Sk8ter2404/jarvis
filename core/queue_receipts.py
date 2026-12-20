@@ -7,7 +7,7 @@ expired while he was away - core/owner_presence.plan_return_drain).
 
 * A skill may register a receipt for its queued source (register). The
   presence-triggered morning briefing (skills/daily_briefing/arrival_v2)
-  learns whether he HEARD it. Live 11-17 06:35:30 it was queued as his face
+  learns whether he HEARD it. A live turn it was queued as his face
   appeared, held behind his video and room talk while he got ready, then
   "owner away" for hours, and dropped at 16:02:41 ("waited 34031 s") - while
   the day had counted as briefed from the moment it was queued.

@@ -251,7 +251,7 @@ def register(actions: dict) -> None:
 
 
 # ── "which account are my smart devices on?" (2026-10-19) ──────────────
-# Live 10-18 21:57 the owner asked which login his Tuya devices use; the model
+# A live turn the owner asked which login his Tuya devices use; the model
 # said it had "no way to check". The JARVIS Tuya project's app link answers it:
 # the linked user's uid (data/tuya_wizard/tuya-raw.json) and Tuya's own
 # /v1.0/users/{uid}/infos (the project's keys, data/tuya_wizard/tinytuya.json,

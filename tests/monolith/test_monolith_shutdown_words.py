@@ -1,4 +1,4 @@
-"""The owner's four shutdown tries (live 2026-10-06 22:28-22:30), through the
+"""The owner's four shutdown tries (a live turn), through the
 REAL routers in the main loop's order.
 
   1. "Jarvis shut down."        armed the overnight prompt.

@@ -959,7 +959,7 @@ def _drop_repeat_sir(earlier: str, later: str) -> str:
     """The second sentence of a joined answer, minus its own "sir" when the
     first sentence already said it.
 
-    Live 2026-10-28 17:53: "Currently 78 degrees and clear, sir. Sir, the
+    A live turn: "Currently 78 degrees and clear, sir. Sir, the
     temperature drops about 10 degrees by 7 PM — you may want a jacket." The
     alert strings keep their "Sir, ..." because the proactive alert speaks
     them ALONE; only the join drops the repeat. Pure; never raises."""

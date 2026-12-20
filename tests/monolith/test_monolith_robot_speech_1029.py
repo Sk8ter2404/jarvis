@@ -129,7 +129,7 @@ class RobotSpeechEnforceTests(_FitBase):
         self.assertIn(f"[action-fit] would block {SPEAK}", self.log)
 
     def test_try_it_again_after_the_robot_spoke_runs(self):
-        # Live 2026-10-29 18:57:07 "Try it again." (review 2026-10-29).
+        # A live turn "Try it again." (review 2026-10-29).
         self._turn(f"Certainly, sir. [ACTION: {SPEAK}, {LINE}]",
                    "Try it again.", prior=[(SPEAK, LINE)])
         self.speak.assert_called_once_with(LINE)

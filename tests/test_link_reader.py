@@ -546,7 +546,7 @@ class WebTests(_Env):
 
     def test_guard_refusals_are_spoken_plainly(self):
         self.get = mock.Mock(side_effect=G.UrlRefused("non-public", "private"))
-        self.assertEqual(read("http://192.168.6" "8.52/"), L.L_PRIVATE)
+        self.assertEqual(read("http://192.0.2.52/"), L.L_PRIVATE)
         self.get = mock.Mock(side_effect=G.FetchError("timed out", "timeout"))
         self.assertIn("took too long", read("https://example.com/slow"))
         self.get = mock.Mock(side_effect=G.UrlRefused("the name did not resolve", "dns"))
@@ -556,8 +556,8 @@ class WebTests(_Env):
         # No stub for safe_get: the real guard meets a LAN address, and
         # nothing reaches a socket.
         with mock.patch.object(G, "safe_get", _REAL_SAFE_GET):
-            for url in ("http://127.0.0.1:8788/", "http://192.168.6" "8.52/",
-                        "http://100.86.3" "5.99/", "http://router.local/"):
+            for url in ("http://127.0.0.1:8788/", "http://192.0.2.52/",
+                        "http://100.64.0.99/", "http://router.local/"):
                 out = read(url)
                 self.assertTrue(out.startswith(("I won't open", "I only read web links")),
                                 (url, out))

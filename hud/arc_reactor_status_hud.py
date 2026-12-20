@@ -2,7 +2,7 @@
 """
 JARVIS arc-reactor status HUD — system_pulse data as a circular ring (PyQt6).
 
-Spec: jarvis_todo.md 2026-05-29 16:35 (overnight — arc-reactor-style HUD
+Spec: jarvis_todo.md 2026-05-29 (overnight — arc-reactor-style HUD
 widget). Replaces the generic `status_panel_strip` text strip with
 something visually JARVIS-authentic: an arc-reactor disc whose outer
 ring is split into four quadrant arcs (CPU / RAM / GPU util / network

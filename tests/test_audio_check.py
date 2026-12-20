@@ -1,6 +1,6 @@
 """core.audio_check: "why can't I hear my video?" answered from a READING.
 
-Live 2026-10-09 17:53 the question got an invented "the volume is currently
+A live turn the question got an invented "the volume is currently
 set to 20%". These pin the recogniser and the answer builder: every number
 in the answer comes from the AudioState it was given, an unreadable field is
 never guessed, and a command is not a question. Pure (no pycaw), light CI.

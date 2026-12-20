@@ -2,7 +2,7 @@
 
 WHY THIS EXISTS (2026-10-05)
 ============================
-Live 00:25:02 the speech model (Parakeet) heard "close everything except for
+A live turn the speech model (Parakeet) heard "close everything except for
 Claude" as "... except for Claw". close_all_windows_except found no "Claw"
 window and, correctly, closed nothing - "everything except <nothing>" is
 everything - but the answer stopped there: "I don't see a Claw window to

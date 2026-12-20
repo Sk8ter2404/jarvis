@@ -1,6 +1,6 @@
 """Monolith wiring for audio-device flap damping + stable capture (2026-09-29).
 
-THE LIVE INCIDENT (2026-09-29 15:20-15:29, owner away). The owner's USB desk
+THE LIVE INCIDENT (2026-09-29, owner away). The owner's USB desk
 mic's Windows ENDPOINT went Active <-> NotPresent every ~20-40 s while its USB
 device stayed connected; his wireless headset was powered off but its dongle
 kept its endpoints Active. Windows bounced the default recording device
@@ -519,7 +519,7 @@ class RepickHysteresisTests(_Base):
 
 
 class OwnerConfirmedSwitchTests(_Base):
-    """2026-11-17 (overhaul actions-09). Live 11-17 17:12:22 use_desk_mic
+    """2026-11-17 (overhaul actions-09). A live turn use_desk_mic
     said "Listening on ... now, sir."; the refresh pass followed the move
     and "Switched to the ..., sir." was spoken again at 17:13:10. A switch he
     ordered by voice and was told about is not announced a second time; any
@@ -619,7 +619,7 @@ class PreferredInputHotplugTests(_Base):
 
 
 class OnePassOneSentenceTests(_Base):
-    """2026-11-17 (overhaul speech-mic-announce). Live 11-16 09:33:38 the
+    """2026-11-17 (overhaul speech-mic-announce). A live turn the
     mic line was held by the one-per-gap rule and then REPLACED by the
     speaker line from the same pass, so where he is heard was never said."""
 

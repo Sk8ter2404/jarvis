@@ -2360,7 +2360,7 @@ class NotificationTriageImportGuardTests(unittest.TestCase):
 
 
 # ─────────────────────────────────────────────────────────────────────────
-# NOTIFY_PLAIN_SERVER_SUMMARY (2026-12-11): live 12-11 14:04:37 a server's
+# NOTIFY_PLAIN_SERVER_SUMMARY (2026-12-11): a live turn a server's
 # job-output mail toast was read aloud with its job number, "Terminated",
 # "bash" and a script path. Synthetic text.
 # ─────────────────────────────────────────────────────────────────────────

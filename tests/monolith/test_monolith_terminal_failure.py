@@ -1,6 +1,6 @@
 """A TERMINAL failure is spoken once and ends the chain (2026-10-02 live).
 
-Live 12:00:18-12:01:04: close_window on Task Manager (an elevated window a
+A live turn:04: close_window on Task Manager (an elevated window a
 normal-integrity JARVIS cannot close) failed, and every failure started
 another follow-up round - see_screen, close_window, see_screen ... - with
 different arguments each time until the depth cap. The owner never heard

@@ -33,7 +33,7 @@ import re
 # checked against the registration scan of v2.0.231 (tools/registration_scan).
 ALIASES: dict[str, str] = {
     # The screen: "read the results" means look at the live screen.
-    # (Live 10-19 19:44:48: read_screen -> "Did you mean recall_screen or
+    # (a live turn: read_screen -> "Did you mean recall_screen or
     # read_thread?")
     "read_screen": "see_screen",
     "read_the_screen": "see_screen",
@@ -63,7 +63,7 @@ ALIASES: dict[str, str] = {
     "check_cpu": "system_pulse",
     "system_info": "system_pulse",
     "check_system_health": "system_pulse",
-    # "Clear the RAM" (live 2026-11-16 12:11:36: [ACTION: clear_ram] was
+    # "Clear the RAM" (a live turn: [ACTION: clear_ram] was
     # unknown, the autocorrector found nothing at 0.74, and the reply claimed
     # he lacked "the permissions"). free_memory is read-only: the reading,
     # the biggest users, an offer to close one by name. Not "clear_memory":

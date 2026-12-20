@@ -2,7 +2,7 @@
 """
 JARVIS workshop HUD — persistent top-right corner widget (PyQt6).
 
-Spec: jarvis_todo.md 2026-05-29 11:26 (holographic_hud_v2 workshop_hud
+Spec: jarvis_todo.md 2026-05-29 (holographic_hud_v2 workshop_hud
 replacement). Reimplements the previous tkinter workshop HUD with PyQt6
 + QGraphicsView so the small corner widget gets the same MCU-aesthetic
 cyan-glow treatment as the fullscreen holographic_hud_v2 overlay.

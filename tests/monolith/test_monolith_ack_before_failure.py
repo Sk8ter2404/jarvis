@@ -1,6 +1,6 @@
 """No "Right away, sir." before a refusal (2026-09-30).
 
-THE LIVE TURN (2026-09-29 21:58): "send the robot exploring for a minute" ->
+THE LIVE TURN (2026-09-29): "send the robot exploring for a minute" ->
 the model replied "[ACTION: <robot>_explore, 60] Right away, sir.", the action
 REFUSED, and the owner heard "Right away, sir." and then the failure
 follow-up's "I'm afraid the ... firmware isn't capable ...".

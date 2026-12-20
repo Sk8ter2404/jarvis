@@ -2,7 +2,7 @@
 
 WHY THIS MODULE EXISTS
 ======================
-Live 2026-09-29 18:38:33: a USB hub reset removed the desk mic's endpoint, and
+A live turn: a USB hub reset removed the desk mic's endpoint, and
 after PortAudio re-enumerated there was NO input device at all. Every
 record_speech() call then failed at once — first on the cached index
 (-9999 'A device ID has been used that is out of range'), then on its retry

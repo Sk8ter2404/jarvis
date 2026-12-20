@@ -1,6 +1,6 @@
 """Monolith wiring: "what time is it" is answered with no LLM (2026-10-02).
 
-Live 10:27:33 "Jarvis, what time is it?" went through the LLM ("One moment,
+A live turn "Jarvis, what time is it?" went through the LLM ("One moment,
 sir. [ACTION: get_time]", a second round, ~4 s). The fast paths had no
 grammar for the LOCAL time (core/fast_paths.local_time_answer adds it; see
 tests/test_fast_paths_local_time.py for the grammar). These drive the REAL

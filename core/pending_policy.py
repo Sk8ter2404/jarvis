@@ -32,28 +32,28 @@ _HOUR = 3600.0
 
 # class: (how old the line may be in seconds, may it be folded into a recap)
 QUEUE_RULES = {
-    # "You rang, sir?" answers a clap. Live 11-05 11:06:55 and 11:26:48 it came
+    # "You rang, sir?" answers a clap. A live turn it came
     # 96 s and 67 s late, after room talk had held the queue.
     "clap_ack":   (10.0, False),
     # "Switched to the Blue Snowball" is news for a moment, and read as a
     # fragment of a recap it says nothing.
     "mic_change": (300.0, False),
     # "Sir, <the desk mic> has been completely silent for 30 seconds" is
-    # true only while it lasts. Live 11-17 16:02:41 five queued copies were
+    # true only while it lasts. A live turn five queued copies were
     # folded into a recap read out right after a turn he spoke on that very mic.
     # Never a recap fragment; past the silent-mic re-warn limit (bobert_
     # companion.MIC_SILENT_REWARN_SECONDS, 900 s - tests pin the two) a fault
     # that is still there has already been reported again by a fresher line.
     "mic_silent": (900.0, False),
     # A RAM figure a few minutes old is not true any more; a line that is still
-    # true comes round again on the alert's own cool-down. Live 11-05 12:55:14
+    # true comes round again on the alert's own cool-down. A live turn
     # and 14:44:19 a recap read out figures that had waited.
     "ram":        (180.0, False),
     # A briefing or digest is about the day it was built on: its "today", its
     # forecast and its headlines. Past this it is not read out, and it is never
     # cut to a fragment.
     "briefing":   (6 * _HOUR, False),
-    # 2026-11-17 (live 11-16 23:50:09, the recap he came back to at night):
+    # 2026-11-17 (a live turn, the recap he came back to at night):
     # "the temperature drops about 10 degrees by 6 PM" read at 11:50 PM. A
     # weather line is about the next few hours.
     "weather":    (2 * _HOUR, True),

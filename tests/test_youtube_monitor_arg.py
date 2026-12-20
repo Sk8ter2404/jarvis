@@ -1,6 +1,6 @@
 """youtube_play's monitor argument (v3.0.6 B6; core/actions.py).
 
-Live 2026-10-28 17:28:11 (session_2026-10-28_17-21-18.log): "Jarvis play
+A live turn (session_2026-10-28_17-21-18.log): "Jarvis play
 vision quest on the left monitor." -> [ACTION: youtube_play, vision quest |
 monitor:left] -> "opened YouTube search for 'vision quest | monitor:left'"
 and the player pinned to the MIDDLE monitor. The monitor never goes into the

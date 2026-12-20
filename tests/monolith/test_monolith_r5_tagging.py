@@ -9,7 +9,7 @@ nudger, the session checkpoint and the LTM reflector. The R5 inventory found
 four background callers still untagged -- the notification classifier's local
 fallback (listener thread), Chappie's daemon passes, the hourly credits check
 (a vision read) and the scheduled evening briefing's headline summaries (live
-2026-10-01 22:12: three of them reached the model while the owner's mic was
+2026-10-01: three of them reached the model while the owner's mic was
 recording) -- plus a bounded path (_ollama_chat_bounded) that sent no runner
 options at all. The review added the morning chain's two picks that run the
 same headline summaries (and a Teams screenshot read) from the chain thread

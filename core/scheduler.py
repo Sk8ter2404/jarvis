@@ -1159,8 +1159,8 @@ def parse_when(token: str) -> datetime | None:
     """Best-effort parse of a one-shot run timestamp.
 
     Accepts:
-      * ISO 8601: '2026-06-01T08:00:00'
-      * Date + time: '2026-06-01 08:00'
+      * ISO 8601: '2026-06-01'
+      * Date + time: '2026-06-01'
       * 'tomorrow 8am'
       * 'in 30 minutes' / 'in 2 hours'
     """

@@ -194,7 +194,7 @@ _STATUS_QUERY_SHORT = re.compile(
     r"^(?:current\s+mode|mode\s+status|which\s+mode)\??$",
     re.IGNORECASE,
 )
-# Yes/no status (2026-12-11): live 14:02 "are you in conversation mode" was
+# Yes/no status (2026-12-11): a live turn "are you in conversation mode" was
 # missed here and the model read back the WAKE-WORD status instead. Only the
 # conversation modes are named, so "is wake word / guest / game mode on"
 # never match. Group 1 = the named mode, None for a generic ask.

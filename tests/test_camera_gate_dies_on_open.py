@@ -146,7 +146,7 @@ class _Bridge:
 
 
 class LiveReplayTests(unittest.TestCase):
-    """The 2026-09-29 19:39-19:59 sequence, step by step."""
+    """The 2026-09-29 sequence, step by step."""
 
     def setUp(self):
         self.clk = _Clock(0.0)
@@ -173,7 +173,7 @@ class LiveReplayTests(unittest.TestCase):
         g.note_frame(KINECT)
         clk.at("19:40:16.447")                 # live: gone from USB 19:40:12
         b.stale_reset()
-        # The ladder's 30 s rung is what let the live 19:40:41 reopen through.
+        # The ladder's 30 s rung is what let the a live turn reopen through.
         clk.at("19:40:41.3")
         self.assertEqual(g.begin(KINECT, BRIDGE).reason, "backoff")
         clk.at("19:40:41.5")

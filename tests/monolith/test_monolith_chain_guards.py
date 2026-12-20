@@ -1,6 +1,6 @@
 """Chain guards for a multi-round action turn (NEW #6, 2026-10-01).
 
-THE LIVE TURN (2026-10-01 20:59:08 - 21:00:50, "look for better or faster
+THE LIVE TURN (2026-10-01, "look for better or faster
 models that fit the hardware"): web_search ran at 20:59:13, then four rounds
 of see_screen. At 21:00:36 the continuation enforcer reported "missing:
 web_search (search the web)" - the reply said "the search results suggest
@@ -309,7 +309,7 @@ class CloseOutTests(_ChainBase):
         return printed, cuts[0]
 
     def test_an_answer_ending_is_not_labelled_a_promise(self):
-        # Live 10-27 20:40:51 / 10-28 17:27:40: a plain spoken answer after a
+        # A live turn: a plain spoken answer after a
         # screen read was filed as "ended on a promise" (the label asked only
         # "did the last round run no action?").
         printed, cut = self._cut_of(_R_205910, [
@@ -403,7 +403,7 @@ class CloseOutTests(_ChainBase):
                 self.assertFalse(self.bc._chain_ended_on_promise(t))
 
     def test_an_offer_after_an_action_is_not_a_promise(self):
-        # Live 10-28 15:57:59: "... I've opened the search results ... shall
+        # A live turn: "... I've opened the search results ... shall
         # I read them to you?" - an offer is substance, not a dropped promise.
         printed, cut = self._cut_of(_R_205910, [
             "I've opened the results; shall I read them to you?",

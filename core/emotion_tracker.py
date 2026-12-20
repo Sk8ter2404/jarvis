@@ -86,7 +86,7 @@ _FRUSTRATION_PHRASES: tuple[str, ...] = (
 )
 # A bare 'again' (TONE_WEAK_CUE_MAX_WORDS, 2026-12-11): frustration only on a
 # short line or next to another cue (core.tone_detector.weak_cue_counts, the
-# same rule the tone detector applies). Live 12-11 13:57:05 "[emotion]
+# same rule the tone detector applies). A live turn "[emotion]
 # frustrated (phrase=again)" on a calm 30-word line.
 _WEAK_FRUSTRATION_PHRASES: tuple[str, ...] = ("again",)
 
@@ -378,7 +378,7 @@ def classify_emotion(
     # prosody and the time of day still count. Same rule as
     # core.tone_detector.is_repeat_request, which it shares.
     repeat_request = is_repeat_request(clean)
-    # "Jarvis, say <X>" (v3.0.10, live 2026-10-29 18:54:35 and 18:55:16): the
+    # "Jarvis, say <X>" (v3.0.10, a live turn): the
     # words are the line to say, not his mood - the same as a repeat request.
     # None of the quoted words count, excitement and tiredness included (the
     # same as core.tone_detector.detect_tone): only the clock fallback at the
@@ -397,7 +397,7 @@ def classify_emotion(
         frust_phrase = swear_phrase = stress_phrase = None
         clipped = False
         excl_count = 0
-    # "Look again" (TONE_PLAIN_RETRY_EXEMPT, v3.0.11; live 2026-11-05 14:58:14
+    # "Look again" (TONE_PLAIN_RETRY_EXEMPT, v3.0.11; a live turn
     # "[emotion] frustrated (phrase='again')"): a plain retry's words carry no
     # emotion. "!!" and the same retry twice running still do.
     elif plain_retry_carries_no_mood(clean, prev_user_text, excl_count):
@@ -421,7 +421,7 @@ def classify_emotion(
     # Sentence-length: clipped (≤3 words) with at least one exclamation.
     # Prosody: sudden volume spike or notably fast cadence.
     # A lone swear word (v3.0.10, VOICE_MOOD_SWEAR_ALONE_STRESSED False; live
-    # 2026-10-29 18:53:36 a jokey line, logged "phrase=<swear> excl=0
+    # 2026-10-29 a jokey line, logged "phrase=<swear> excl=0
     # clipped=False") is not stress: no intensifier, no '!', not clipped, no
     # loud spike or fast cadence. Any of those with it still is.
     stress_gate = stress_phrase

@@ -1,7 +1,7 @@
 """core.dispatcher.window_keep_route - "close all windows except X" without
 the brain (2026-10-03).
 
-Live 17:22 a request to close every window but the Claude app reached the
+A live turn a request to close every window but the Claude app reached the
 model, which had no action for it: it ran list_windows and minimize_window six
 times (JARVIS's own HUD and Reticle among them) and closed nothing. The
 monolith's built-in utterance route asks window_keep_route, so a whole

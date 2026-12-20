@@ -1,7 +1,7 @@
 """move_file / undo_last_move - move ONE of the owner's files between his
 folders, with a dry run and a spoken yes (v3 W15, 2026-10-27).
 
-Live 10-16/17 11:12:05: "take my resume to documents" fell back to a run_shell
+A spoken "take my invoice to documents" fell back to a run_shell
 move and failed. This is the real action.
 
   move_file       arg "<what> to <where>" (also "<what> from <folder> to

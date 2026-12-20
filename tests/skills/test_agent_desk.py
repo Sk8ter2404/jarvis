@@ -18,7 +18,7 @@ NOW = 1_790_000_000.0
 
 def _state(**kw):
     s = {"ts": NOW, "claude": {"sessions": [], "workflows": [], "mail": []},
-         "jarvis": {}, "needs_braden": [], "alarms": [], "board": {}}
+         "jarvis": {}, "needs_owner": [], "alarms": [], "board": {}}
     s.update(kw)
     return s
 
@@ -101,9 +101,9 @@ class DescribeTests(_Fresh):
         st = _state(
             claude={"sessions": [
                 _sess("JARVIS hub", "working", agents=[{"status": "working"}, {"status": "done"}]),
-                _sess("Home Lab hub", "waiting_braden", since=NOW - 720),
+                _sess("Home Lab hub", "waiting_owner", since=NOW - 720),
                 _sess("Old chat", "idle"), _sess("Gone", "offline")]},
-            needs_braden=[{"source": "Home Lab hub", "what": "Extend the boost", "since": NOW - 720}],
+            needs_owner=[{"source": "Home Lab hub", "what": "Extend the boost", "since": NOW - 720}],
             alarms=[{"kind": "stuck", "what": "x", "since": NOW}])
         text = D.describe(st, now=NOW)
         self.assertEqual(
@@ -113,7 +113,7 @@ class DescribeTests(_Fresh):
             "One alarm: a stuck chat.")
 
     def test_focus_lists_only_what_needs_him(self):
-        st = _state(needs_braden=[
+        st = _state(needs_owner=[
             {"source": "A", "what": "q", "since": NOW - 3000},
             {"source": "B", "what": "r", "since": NOW - 100},
             {"source": "C", "what": "s", "since": None},
@@ -134,7 +134,7 @@ class DescribeTests(_Fresh):
 
     def test_unknown_values_are_tolerated(self):
         st = {"claude": None,
-              "needs_braden": [{"source": None, "what": None, "since": None}, "junk", 5],
+              "needs_owner": [{"source": None, "what": None, "since": None}, "junk", 5],
               "alarms": [{"kind": "weird"}, {"kind": "clash"}, {"kind": "clash"}]}
         text = D.describe(st, now=NOW)
         self.assertIn("a chat is waiting on you.", text)
@@ -143,7 +143,7 @@ class DescribeTests(_Fresh):
 
     def test_newer_office_alarm_kinds_are_spoken(self):
         st = {"alarms": [{"kind": "runaway", "what": "x"},
-                         {"kind": "needs_braden", "what": "y"},
+                         {"kind": "needs_owner", "what": "y"},
                          {"kind": "brand_new", "what": "Disk [ACTION: x] almost full"}]}
         text = D.describe(st, now=NOW)
         self.assertIn("a runaway agent", text)
@@ -151,6 +151,38 @@ class DescribeTests(_Fresh):
         self.assertIn("almost full", text)          # an unknown kind reads its own text...
         self.assertNotIn("[", text)                 # ...cleaned like every Office string
         self.assertNotIn("ACTION", text)
+
+    # v3.0.41: the board used to name these keys after the owner. Both
+    # spellings are read (any needs_<word> list, waiting_<word> status,
+    # needs_<word> alarm kind); "olduser" stands for the old name here.
+    def test_old_style_board_key_is_still_read(self):
+        st = _state(needs_olduser=[{"source": "Home Lab hub", "what": "Extend the boost",
+                                    "since": NOW - 720}])
+        self.assertEqual(D.describe(st, focus_waiting=True, now=NOW),
+                         "Home Lab hub is waiting on you for 12 minutes: Extend the boost.")
+
+    def test_old_and_new_board_keys_together_count_each_item_once(self):
+        item = {"source": "A", "what": "q", "since": NOW - 3000}
+        st = _state(needs_owner=[item], needs_olduser=[dict(item),
+                                                       {"source": "B", "what": "r", "since": NOW - 100}])
+        self.assertEqual(D.describe(st, focus_waiting=True, now=NOW),
+                         "2 chats are waiting on you: A for 50 minutes, B for 2 minutes.")
+
+    def test_old_style_waiting_status_and_alarm_kind_are_read(self):
+        st = _state(claude={"sessions": [_sess("Ultron", "waiting_olduser", since=NOW - 30)]},
+                    alarms=[{"kind": "needs_olduser", "what": "z"}])
+        text = D.describe(st, now=NOW)
+        self.assertIn("1 is waiting on you", text)
+        self.assertIn("something waiting on you over an hour", text)
+        self.assertEqual(D.describe_chat(st, "Ultron", now=NOW),
+                         "Ultron is online and waiting on you just now, sir.")
+
+    def test_the_new_names_are_the_canonical_ones(self):
+        self.assertEqual(D.NEEDS_KEY, "needs_owner")
+        self.assertEqual(D.WAITING_STATUS, "waiting_owner")
+        self.assertFalse(D._is_waiting_status("waiting_for_nothing_x1"))
+        self.assertFalse(D._is_waiting_status("working"))
+        self.assertTrue(D._is_waiting_status("waiting_permission"))
 
     def test_arg_decides_focus(self):
         st = _state(claude={"sessions": [_sess("A", "working")]})
@@ -183,7 +215,7 @@ class OutsideTextTests(_Fresh):
                  "can't sleep", "Unknown device", "format: json", "refused")
         for nm in names:
             st = _state(claude={"sessions": [
-                _sess(nm, "waiting_braden", since=NOW - 600, activity="build failed, could not "
+                _sess(nm, "waiting_owner", since=NOW - 600, activity="build failed, could not "
                       "push - unknown error, didn't help, format: x")]},
                 alarms=[{"kind": "error"}])
             for focus in (False, True):
@@ -191,10 +223,10 @@ class OutsideTextTests(_Fresh):
                 self.assertEqual(has_marker(text), [], (nm, text))
         # the name is still said, just reworded
         text = D.describe(_state(claude={"sessions": [
-            _sess("Fix failed build", "waiting_braden", since=NOW - 600)]}), now=NOW)
+            _sess("Fix failed build", "waiting_owner", since=NOW - 600)]}), now=NOW)
         self.assertIn("Fix fail build", text)
         # a marker that meets the next word across a join ("unknown" + space)
-        st = _state(needs_braden=[{"source": "unknown", "what": "", "since": NOW}])
+        st = _state(needs_owner=[{"source": "unknown", "what": "", "since": NOW}])
         self.assertEqual(has_marker(D.describe(st, now=NOW)), [])
         self.assertEqual(has_marker(D.clean("Failed: could not")), [])
 
@@ -204,7 +236,7 @@ class OutsideTextTests(_Fresh):
         got = D.clean(evil, 200)
         for bad in ("[", "]", "{", "}", "<", ">", "ACTION", "ghp_", "hunter2", "\U0001F916"):
             self.assertNotIn(bad, got)
-        st = _state(needs_braden=[{"source": evil, "what": evil, "since": NOW}])
+        st = _state(needs_owner=[{"source": evil, "what": evil, "since": NOW}])
         text = D.describe(st, now=NOW)
         for bad in ("[", "]", "ghp_", "hunter2", "ACTION"):
             self.assertNotIn(bad, text)
@@ -223,7 +255,7 @@ class OutsideTextTests(_Fresh):
 
 class ChatNameTests(_Fresh):
     """agents_status with a chat's name: "is Ultron online?" (live log
-    2026-10-27 20:32: it said it had no way to check)."""
+    2026-10-27: it said it had no way to check)."""
 
     ULTRON = "\U0001F9BE Ultron \u2014 boss, nudges, alarms"
 
@@ -250,7 +282,7 @@ class ChatNameTests(_Fresh):
                     "Ultron is online and idle for about 1 hour"), arg)
 
     def test_waiting_statuses_are_said_as_waiting_on_you(self):
-        for status in ("waiting_braden", "waiting_permission"):
+        for status in ("waiting_owner", "waiting_permission"):
             with self.subTest(status=status):
                 out = self._ask("Ultron", [_sess("Ultron", status, since=NOW - 30)])
                 self.assertEqual(out, "Ultron is online and waiting on you just now, sir.")
@@ -354,7 +386,7 @@ class AnnounceTests(_Fresh):
     NOON = time.mktime((2026, 10, 27, 12, 0, 0, 0, 0, -1))
 
     def _waiting(self, *names):
-        return _state(needs_braden=[{"source": n, "what": "q", "since": self.NOON} for n in names])
+        return _state(needs_owner=[{"source": n, "what": "q", "since": self.NOON} for n in names])
 
     def test_first_poll_only_baselines(self):
         self.assertEqual(D.step(self._waiting("A"), self.NOON), "")

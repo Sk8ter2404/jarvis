@@ -3,7 +3,7 @@
 Pinned, stdlib + AST only (light tier):
   * every alias SOURCE is not a registered action: not in the registration
     scan of the tracked tree (tools/registration_scan, the harness's scanner)
-    and not one of the live-only names (the call / VIP / Bonnaroo actions
+    and not one of the live-only names (the call / VIP / personal-event actions
     exist only in the live install; _runner also only consults the table when
     the live ACTIONS has no such name, so an untracked skill always wins);
   * every alias TARGET is registered;
@@ -42,7 +42,7 @@ from core import action_risk  # noqa: E402
 # Registered only in the live install (05_action_vocabulary.md section 2:
 # seen in the live "added actions" lines, not in the tracked tree). A source
 # may not shadow them.
-_LIVE_ONLY_PREFIXES = ("vip_", "bonnaroo_")
+_LIVE_ONLY_PREFIXES = ("vip_", "personal_")
 _LIVE_ONLY_NAMES = frozenset({"answer_call", "decline_call",
                               "send_vip_reply", "scrap_vip_reply"})
 

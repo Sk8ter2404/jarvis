@@ -30,7 +30,7 @@ the action fits, else a short reason. Seven rules only:
      repeated after a correction is a retry and is never flagged.
   4. A face look (recognize_face and its aliases) when the owner's words do
      not ask who someone is, to recognise / see / look at someone, or
-     whether anyone is there. Live 2026-10-27 20:38:11, right after several
+     whether anyone is there. A live turn, right after several
      desk-robot turns, "He does not sound happy." (about the robot) ran
      recognize_face and "That's you, sir." was spoken. The handler
      (skills/face_id.whoami) applies the same test live, whatever the mode.
@@ -55,7 +55,7 @@ the action fits, else a short reason. Seven rules only:
      enough: the owner's words must make the ROBOT the speaker - a robot
      word (core/robot_words) or a third-person form ("make him ...", "have
      it say", "let him ...", "get him to ...", "tell him to ...", "can he
-     say", "he should say"). Live 2026-10-29 18:54:35 and 18:55:16 "Jarvis,
+     say", "he should say"). A live turn "Jarvis,
      say <line>." and 18:55:35 "I just want to say it, sir. Or if it's say
      <line>." (the recogniser's "I just want you to say it") each ran the
      robot's speak action, so the robot said it, not JARVIS. "Say X", "can
@@ -63,13 +63,13 @@ the action fits, else a short reason. Seven rules only:
   7. The same action and argument again (v3.0.9, ACTION_FIT_ACK_REPEAT_
      ENFORCE) when the owner's WHOLE line is a bare acknowledgement or
      decline ("All right.", "No, not right now.", "okay, thanks") and the
-     turn did not accept an open offer. Live 2026-10-29 18:55:26 "All
+     turn did not accept an open offer. A live turn "All
      right." ran the robot's speak action again with the same line. "Yes",
      "sure", "again" and any line with a request in it are never bare.
   8. A look at the monitors (see_screen, recall_screen ...: core.camera_ask.
      SCREEN_LOOK_ACTIONS) when the owner's words, or the question handed to
      it, can only be about the physical world (v3.0.11, ACTION_FIT_CAMERA_ASK_
-     ENFORCE). Live 2026-11-05 14:58:15-23 "Jarvis, look again." after "what
+     ENFORCE). A live turn "Jarvis, look again." after "what
      am I holding?" ran recall_screen, then [ACTION: see_screen, what am I
      holding?] twice: the monitors cannot show what is in his hand. "What is
      this" may be the screen, so it never counts; "what's on my screen" is
@@ -77,7 +77,7 @@ the action fits, else a short reason. Seven rules only:
   9. The owner's robot (or rover) made to move, explore or reset (a
      "<...>bot_move" / "rover_reset" ... action, by name shape) when his
      words name no robot (2026-12-11, ACTION_FIT_ROBOT_MOTION_ENFORCE).
-     Live 13:56:14 a bare "stop", meant to cut JARVIS off, ran the robot's
+     A live turn a bare "stop", meant to cut JARVIS off, ran the robot's
      stop action and latched it (the bare-stop shortcut now keeps a plain
      stop away from the brain). A stop / e-stop / halt action ALWAYS fits
      (a refused emergency stop is worse than a spurious latch), and so does
@@ -87,7 +87,7 @@ the action fits, else a short reason. Seven rules only:
      name a time (yesterday, this morning, earlier, ago, a weekday ...) or a
      recall / recap ask (remember, recap, summarize, talked about, worked
      on, did we, where we left off ...) (2026-12-11, ACTION_FIT_RECALL_
-     ANCHOR_ENFORCE). Live 14:02:40 "the other one i mean", a follow-up to
+     ANCHOR_ENFORCE). A live turn "the other one i mean", a follow-up to
      the reply just given, was recalled literally: the 7-day fallback read
      out an unrelated session. The follow-up round answers from history.
  11. On a question about the owner himself (core.prompt_router.
@@ -184,7 +184,7 @@ _COMMAND_WORD_RE = re.compile(
     r"open|turn|set|play|update|refresh|repeat|confirm|verify|remind|"
     r"again|please|once more)\b", re.I)
 # The owner telling JARVIS about himself or his plans ("I have to leave for
-# class now, it starts at eleven-thirty" -> get_time fits): not a remark
+# the office now, it starts at eleven-thirty" -> get_time fits): not a remark
 # about the reading, so the reading may run.
 _SELF_PLAN_RE = re.compile(
     r"\b(?:i|i'?m|i'?ve|i'?ll|i'?d|we|we'?re|let'?s|gotta|gonna|need|"
@@ -340,7 +340,7 @@ def asks_robot_speech(user_text) -> bool:
 
 
 # v3.0.9 (ACTION_FIT_ROBOT_SPEAK_ENFORCE): a speech word is not enough -
-# "Jarvis, say <line>." asks JARVIS to say it (live 2026-10-29 18:54:35 and
+# "Jarvis, say <line>." asks JARVIS to say it (a live turn and
 # 18:55:16, and 18:55:35 "I just want to say it, sir. Or if it's say
 # <line>.", the recogniser's "I just want you to say it"); each ran the
 # robot's speak action and the owner asked "They sent it over to the
@@ -414,7 +414,7 @@ _QUOTED_RE = re.compile(r"\"[^\"]*\"|“[^”]*”"
                         r"|(?:^|(?<=\s))'[^']+'(?=[\s.,!?;:]|$)")
 # Re-run words: right after the robot spoke, "Try it again." / "do it
 # again" / "one more time" ask for the same line again with no speech word
-# in them (live 2026-10-29 18:57:07, the owner testing the delay).
+# in them (a live turn, the owner testing the delay).
 _RERUN_RE = re.compile(
     r"\bagain\b|\bone more time\b|\bonce more\b|\bre-?run\b"
     r"|\b(?:try|do)\s+(?:it|that|this)\b|\brepeat\b|\bsame\s+thing\b",
@@ -589,7 +589,7 @@ def asks_rerun(user_text) -> bool:
 
 
 # ── Rule 7: the same action again for a bare acknowledgement / decline ─────
-# Live 2026-10-29 18:55:26 "All right." ran the robot's speak action again
+# A live turn "All right." ran the robot's speak action again
 # with the line it had just said (rule 6 only logged it, in shadow), and
 # 18:53:47 "No, not right now." (a decline of JARVIS's offer) ended in the
 # previous turn's pause_music twice. An acknowledgement or decline asks for
@@ -658,7 +658,7 @@ def is_bare_decline(user_text) -> bool:
         return False
 
 
-# A decline WITH a reason (v3.0.26, live 2026-11-17 00:23:45): "Want the full
+# A decline WITH a reason (v3.0.26, a live turn): "Want the full
 # list, sir?" -> "Not right now. That'll take forever." is a decline, but the
 # reason sentence failed is_bare_decline (the WHOLE line must be ack words),
 # so the brain's "On it, sir." took two withheld rounds, a close-out ("I'm
@@ -1021,7 +1021,7 @@ def check_rule(user_text, name, arg="",
 
 
 # ── Action topic (v3.0.10, ACTION_TOPIC_GATE) ──────────────────────────────
-# Live 2026-10-29 18:55:45 a misheard short line, "Much more percentage, so
+# A live turn a misheard short line, "Much more percentage, so
 # I've got", got "[ACTION: server_status]": 10 s of an Unraid read-out
 # nobody asked for. The pre-model filters let it through (real words, loud
 # enough). A few read-only status checks only make sense when his words, or

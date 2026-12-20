@@ -1187,7 +1187,7 @@ class UnifiedHud(QWidget):
         Concentric rings fill sequentially from the inside out, a central hub
         grows + brightens with progress, and the INITIALISING / DIAGNOSTICS /
         ONLINE labels track the same progress thresholds as the original
-        (jarvis_todo.md 2026-05-27 10:04, iron_man_boot contract)."""
+        (jarvis_todo.md 2026-05-27, iron_man_boot contract)."""
         elapsed = time.time() - self.boot_started_at
         progress = max(0.0, min(1.0, elapsed / max(0.1, self.boot_duration)))
         cx, cy = W / 2.0, H * 0.42

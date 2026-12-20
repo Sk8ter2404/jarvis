@@ -1,6 +1,6 @@
 """alarm skill - a wake-up alarm that rings until someone answers it.
 
-Live 2026-11-12 11:32-11:34 the owner asked four times for "an actual alarm
+A live turn the owner asked four times for "an actual alarm
 that will wake me up" and got set_timer each time: one spoken line at speech
 volume, then silence. A timer tells; an alarm rings.
 
@@ -60,7 +60,7 @@ SPEAK_VERBATIM_ACTIONS = (
     "set_alarm", "list_alarms", "cancel_alarm", "stop_alarm", "snooze_alarm",
 )
 
-# Live 2026-11-16 09:20, the first real ring: straight from his 18 % to 100 %
+# A live turn, the first real ring: straight from his 18 % to 100 %
 # clipped the speakers and played through the whole house. He asked for a
 # ring that starts low and rises, with a ceiling: "start at like 15 and work
 # your way up to maybe 50".
@@ -70,7 +70,7 @@ ALARM_RAMP_S = 45.0          # from the start level to the cap over this long
 ALARM_RAMP_STEP_S = 3.0      # one volume step this often
 ALARM_MAX_RING_S = 600.0     # give up after ten minutes with no answer
 # An alarm made from a REMINDER ("remind me at 9 tonight to take the trash
-# out"). Owner 2026-12-11 16:29: "if it's a reminder, just make it stop after
+# out"). Owner 2026-12-11: "if it's a reminder, just make it stop after
 # like 5 minutes or so" - it rings at most this long, then stops for good: no
 # retry round. A wake-up alarm keeps ALARM_MAX_RING_S and the retries.
 REMINDER_MAX_RING_S = 300.0
@@ -85,7 +85,7 @@ ALARM_BUSY_RETRY_S = 30.0    # came due while another rings: try again after
 ALARM_DUP_S = 2.0            # same label, same moment as the one ringing: a duplicate
 # The same "in 20 minutes" heard twice lands seconds apart, maybe across a
 # minute: one alarm. Only ever between two asks for a length of time; a clock
-# time is the same ask only in the same minute (live 2026-11-16 09:20:37: "at
+# time is the same ask only in the same minute (a live turn: "at
 # 9:21" was refused as "already set for 9:20 AM" by a 60 s window, and no
 # 9:21 alarm was set).
 ALARM_SAME_ASK_S = 60.0
@@ -336,7 +336,7 @@ def _tone_path() -> str:
 # Whole unit words only: "6 day shift" and "daily" are not six days.
 _UNIT = r"(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?)\b"
 # A clock time the way speech-to-text writes it: "422", "4 22", "4.22",
-# "1030". Live 2026-11-12 16:21:15: "an alarm for 4:22" arrived as "422", fell
+# "1030". A live turn: "an alarm for 4:22" arrived as "422", fell
 # through to the bare-number-is-minutes rule and was set 422 minutes ahead
 # (11:23 PM). Never a number that carries a unit ("100 seconds").
 _SPOKEN_CLOCK_RE = re.compile(
@@ -373,7 +373,7 @@ _FAR_DAY_RE = re.compile(
     r"|\bnext week\b|\bin\s+\d+\s+days?\b")
 
 # The half of the day in words, for a time said with no am/pm: "5:30 in the
-# morning" (heard live 2026-11-12 16:22:30), "7 tonight".
+# morning" (heard a live turn), "7 tonight".
 _MORNING_RE = re.compile(
     r"\b(?:in the|this|tomorrow|every|each|early) morning\b|\bin the a\.?\s?m\b"
     r"|\bmorning alarm\b")
@@ -1210,7 +1210,7 @@ def _after_ring(aid: int, label: str, why: str, tries: int,
     mins = int(ALARM_MAX_RING_S // 60)
     if why == "timeout" and _source(source) == "reminder":
         # A reminder stops for good after REMINDER_MAX_RING_S: no retry
-        # round (owner 2026-12-11 16:29).
+        # round (owner 2026-12-11).
         rmins = max(1, int(min(ALARM_MAX_RING_S, REMINDER_MAX_RING_S) // 60))
         what = f" to {label}" if label else ""
         _say(f"Sir, your reminder{what} rang for {rmins} minute"

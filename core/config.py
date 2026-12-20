@@ -636,7 +636,7 @@ def model_route(function: str) -> str:
 #   so only the local brain ever sees the toast.
 NOTIFY_SORTER_BACKEND = "local_first"
 # NOTIFY_PLAIN_SERVER_SUMMARY (bool, 2026-12-11; skills/notification_triage) -
-# live 12-11 14:04:37 a server's job-output mail toast was read aloud word for
+# a live turn a server's job-output mail toast was read aloud word for
 # word: its job number, "Terminated", "bash" and a script path. True (default):
 # a toast carrying the standard at/cron job-mail wording is spoken as "Sir, the
 # server finished a job." (queued as a status line, source
@@ -889,7 +889,7 @@ ORCHESTRATOR_MERGER_TIMEOUT_S   = 20.0
 LOCAL_VISION_FALLBACK = False
 # Same tag as LOCAL_LLM_MODEL: gemma4:26b-a4b is multimodal, so vision re-uses the
 # RESIDENT chat model — no eviction/swap, no over-commit (the chat<->VLM swap
-# was wedging llama-server mid-eviction, live outage 2026-07-10 09:13). Kept in
+# was wedging llama-server mid-eviction, live outage 2026-07-10). Kept in
 # lockstep with LOCAL_LLM_MODEL so promoting the brain never forks vision onto a
 # second VLM. Vision verified on-box with think:false.
 LOCAL_VISION_MODEL    = "gemma4:26b-a4b-it-qat"
@@ -913,7 +913,7 @@ WHISPER_MODEL = "base"               # legacy fallback name (tiny|base|small|med
 
 # TTS_TURN_CONTEXT_TTL_S (v3.0.10, bobert_companion _turn_ctx_fresh): how long
 # the owner's last turn still colours the voice of what JARVIS says. Live
-# 2026-10-28 22:33:59 his last turn of the night carried a swear word; every
+# 2026-10-28 his last turn of the night carried a swear word; every
 # proactive line until his next turn at 09:52 the next morning (the print-bed
 # line, the memory recap, four memory alerts) was voiced brisk_alert (+15 %
 # rate, raised pitch, louder) off that stale sentence, and logged
@@ -1167,7 +1167,7 @@ FOLLOWUP_WINDOW_S = 0.0
 # FOLLOWUP_MEDIA_NO_EXTEND (3.0.6) - a no-wake-word follow-up heard while the
 # PC plays audio, whose voice the media gate could not confirm as yours
 # ("unsure", or dropped as not yours), still runs but does NOT extend the
-# follow-up window (live 2026-10-28 17:28: a video's narration was admitted
+# follow-up window (a live turn: a video's narration was admitted
 # inside a window that a line over the same video had extended). Default True:
 # your own follow-up over media still runs; at worst the window closes on its
 # original deadline and the next line needs "Jarvis". False = the old
@@ -1177,7 +1177,7 @@ FOLLOWUP_MEDIA_NO_EXTEND = True
 # no-wake-word follow-up extends the window only when its voice matched an
 # enrolled speaker (or nobody is enrolled), and a line the window admitted
 # that was then dropped unanswered (noise, filter) never extends it. Live
-# 2026-10-28 19:08-19:12 room speech at 0.61-0.67 held the window open with
+# 2026-10-28 room speech at 0.61-0.67 held the window open with
 # the PC muted. Your own follow-up still runs; the window just closes on its
 # deadline and the next line needs "Jarvis". False = the 3.0.6 behaviour.
 FOLLOWUP_UNSURE_NO_EXTEND = True
@@ -1209,9 +1209,9 @@ FOLLOWUP_WINDOW_FROM_REPLY_END = True
 STT_HOTWORDS = ""
 # 2026-11-17 built-in entries (both engines; user_settings.json MERGES into this
 # dict, so the owner's own entries are kept, and private names live only there):
-# live 11-16 23:57:51 "how's the Yetsi pace doing?" (the Etsy page) ->
+# a live turn "how's the Yetsi pace doing?" (the Etsy page) ->
 # project_status.
-# v3.0.26: live 11-16 02:02:35 "turn off lakework mode" (wake-word mode) - the
+# v3.0.26: a live turn "turn off lakework mode" (wake-word mode) - the
 # brain guessed, claimed "I've disabled wake-word listening" and ran nothing.
 # "lakework" / "lakeword" are no English words; the two-word forms only before
 # "mode", so "lake work" on its own is left alone.
@@ -1249,7 +1249,7 @@ LEARN_ONLY_FROM_OWNER = False
 LEARN_FOLLOWUP_S = 90.0
 LEARN_VOICE_REJECT_BELOW = 0.60
 
-# Media gate (core/media_gate.py, 2026-10-01). Live 22:28:50 an Instagram reel
+# Media gate (core/media_gate.py, 2026-10-01). A live turn an Instagram reel
 # playing on this PC said "Jarvis, find me a restaurant ... build a website" and
 # JARVIS ran it. While another app on the PC is producing sound (an active
 # playback session's peak meter at or above MEDIA_VOICE_GATE_PEAK, 0..1; the OS
@@ -1268,7 +1268,7 @@ MEDIA_VOICE_GATE_ENABLED = True
 MEDIA_VOICE_GATE_PEAK = 0.01
 MEDIA_VOICE_GATE_REJECT_BELOW = 0.45
 
-# Room-TV gate (2026-10-19, owner: "stop answering the TV"). Live 12:53 a video
+# Room-TV gate (2026-10-19, owner: "stop answering the TV"). A live turn a video
 # on the ROOM TV said "Jarvis, you worry too much..." and was answered: the TV
 # is not PC audio, so the media gate above never looked, and its voice scored
 # 0.53 - above that gate's 0.45 floor. What set it apart: the camera's TV
@@ -1329,7 +1329,7 @@ ROOM_TALK_HOLD_S             = 45
 PRESENCE_STALE_STATUS_S      = 600
 
 # Media hold for queued proactive speech (v3.0.10, bobert_companion
-# _presence_hold_reason / _media_hold_signal). Live 2026-10-29 18:45-18:53 he
+# _presence_hold_reason / _media_hold_signal). A live turn he
 # watched a movie in Chrome: the room-talk hold lapsed and a queued "you
 # typically check Claude around now" offer was spoken over the film at
 # 18:48:33; at 10:21:53 a credits alert and at 15:24:37 a memory alert were
@@ -1381,7 +1381,7 @@ MEDIA_HOLD_SIGNAL_CACHE_S  = 5
 
 # PENDING_SOURCE_POLICY (bool, v3.0.11; core/pending_policy) - live 2026-11-05
 # 10:54:24-10:55:06: the queue survives a restart and nothing limited how old a
-# queued line could be, so the evening briefing and recap of 2026-10-29 22:30, a
+# queued line could be, so the evening briefing and recap of 2026-10-29, a
 # clap "You rang, sir?" and a mic-change line waited seven days on disk and were
 # spoken in the morning, with a week-old forecast and headlines. True: one table
 # (core/pending_policy.QUEUE_RULES) says per kind of line how old it may be and
@@ -1404,7 +1404,7 @@ PENDING_SOURCE_POLICY = True
 # lines. False: strict queue order. Applies on the next start.
 PENDING_GREETING_FIRST = True
 # PENDING_DEFER_GAP_S (seconds, 2026-11-17; bobert_companion._speak_pending) -
-# live 11-16 23:50:09 "[pending] drain budget (25s) reached - deferring 2" and
+# a live turn "[pending] drain budget (25s) reached - deferring 2" and
 # the next pass ran in the same second: the per-pass budget meant to let him
 # get a word in never did (a new queued line ended the idle listen at once).
 # After a budget deferral, the rest of the queue waits this long, or until his
@@ -1413,7 +1413,7 @@ PENDING_GREETING_FIRST = True
 # before. Applies on the next start.
 PENDING_DEFER_GAP_S = 20
 # PROACTIVE_STATUS_IDLE_S (seconds, 2026-12-11; bobert_companion._speak_pending
-# and skills/system_pulse) - live 12-11 13:37:40 a "network / CPU / memory /
+# and skills/system_pulse) - a live turn a "network / CPU / memory /
 # windows" pulse rundown was spoken 10 s after a weather answer, and the next
 # ask waited behind it; 13:39:45 a RAM alert followed straight after a turn,
 # both inside a "stressed" quiet window. An unprompted status line (the system
@@ -1453,7 +1453,7 @@ ARRIVAL_NEWS_AFTER_WARMUP_S = 25.0
 # False: "Nothing of note overnight." as before.
 ARRIVAL_SAY_WHAT_FAILED = True
 
-# Arrival spacing (v3.0.10, core/arrival_quiet.py). Live 2026-10-29 07:21-07:23
+# Arrival spacing (v3.0.10, core/arrival_quiet.py). A live turn
 # he walked in to a "while you were away" recap, the morning briefing, a
 # pattern offer and a stretch nudge inside 90 s; the nudge ("You've been on
 # this for a while, sir") counted the 65 minutes the screen sat unattended.
@@ -1476,7 +1476,7 @@ SCREEN_WATCH_RESET_ON_AWAY = True
 #   stretch nudge and the anticipation offers wait. Applies on the next start.
 ARRIVAL_QUIET_ALL_MOMENTS = True
 # ARRIVAL_PASS_HOLDS_S (seconds, 2026-11-17; skills/daily_briefing/arrival_v2,
-#   core/owner_presence.SUMMONED_RULES) - live 11-17 06:35:30 the presence-
+#   core/owner_presence.SUMMONED_RULES) - a live turn the presence-
 #   triggered morning briefing was queued as his face appeared and held behind
 #   his video ("media playing") and the room talk it made while he got ready;
 #   at 06:53 the face had been gone 5 min ("owner away"), and it was dropped
@@ -1629,7 +1629,7 @@ ALARM_INPUT_NEEDS_WITNESS  = True
 # PROJECT_STATUS_LEARNED_FALLBACK (2026-11-17, skills/project_status.py):
 # with no data/projects_status.json, a general "what am I working on" names up
 # to 3 projects learned from past conversations and says they are unconfirmed
-# (live 11-16 23:58: "I don't have a project list yet" with 12 learned ones in
+# (a live turn: "I don't have a project list yet" with 12 learned ones in
 # memory). Garbled labels are skipped; a question naming a project never uses
 # them. False = "no project list" only. Grep the log for "[project_status]
 # no project list; named".
@@ -1692,7 +1692,7 @@ BROWSER_AGENT_LAZY_IMPORT  = True
 # BOOT_PATTERN_VIA_QUEUE (2026-11-21, n20-F6): at boot the day/hour pattern remark
 # and the habit offer ("You typically check Claude around now...") used to be
 # spoken straight to the speaker, before listening was ready and with no regard
-# for room talk, presence or a game (live 11-17 19:51:29, into a room of
+# for room talk, presence or a game (a live turn, into a room of
 # talk, then the question could not be answered because JARVIS boots asleep).
 # True (default) = both go through the proactive speech queue (source
 # "pattern_offer": spoken at the next idle pass, focus mode / the presence and
@@ -2132,7 +2132,7 @@ TURN_CHECK_CLOUD_ALWAYS = False
 #   by an honest "I couldn't" line), and no Claude retry follows (the cloud is
 #   not allowed for chat, or the model is retired), ends with core.
 #   turn_checker.LOCAL_CORRECTION_LINE ("Correction, sir - I haven't actually
-#   done that yet."). Live 11-16 02:02:44 the checker saw a false claim and
+#   done that yet."). A live turn the checker saw a false claim and
 #   could only log it. Log line: "[turn-check] ... correcting it locally".
 #   'shadow' only logs "would correct locally". False = log only, as before.
 TURN_CHECK_LOCAL_CORRECTION = True
@@ -2178,7 +2178,7 @@ CLOUD_BOOST_UNTIL = ""
 FAST_PATHS_ENABLED = True
 
 # WHATS_NEW_VERSION_FIRST (bool, v3.0.6, core/actions.py _act_read_changelog):
-# live 2026-10-28 17:58 "what's new with you?" waited 8.3 s for the summariser
+# a live turn "what's new with you?" waited 8.3 s for the summariser
 # before a word was said. True (default): "I'm on version X, sir." (from the
 # release history's newest header, no model) is voiced while the summary is
 # written - one short line through the normal speech path, the summary
@@ -2187,7 +2187,7 @@ FAST_PATHS_ENABLED = True
 WHATS_NEW_VERSION_FIRST = True
 
 # SYSTEM_PULSE_GPU_EXPLAINED (bool, v3.0.6, skills/system_pulse.py
-# _on_demand_report): live 2026-10-28 17:54:26 "how's the computer doing?" ->
+# _on_demand_report): a live turn "how's the computer doing?" ->
 # "All systems nominal, sir. ... GPU working hard at 97 percent" (over the 95 %
 # line, never explained). True (default): an asked-for pulse says JARVIS's own
 # inference load as "that's me thinking", and a high GPU that is not his own
@@ -2198,7 +2198,7 @@ SYSTEM_PULSE_GPU_EXPLAINED = True
 
 # SYSTEM_PULSE_MEMORY_ANSWER (bool, v3.0.7, skills/system_pulse.py
 # memory_answer / _on_demand_report, core/fast_paths.py, skills/
-# system_monitor.py): live 2026-10-28 18:53 "Why is the RAM so high?" at 82 %
+# system_monitor.py): a live turn "Why is the RAM so high?" at 82 %
 # (under the 88 % abnormal mark) opened with the all-nominal line, the GPU
 # (JARVIS's own inference) unexplained, and any memory users last.
 # True (default): an explicit memory question ("why is the RAM so high", "what's
@@ -2210,7 +2210,7 @@ SYSTEM_PULSE_GPU_EXPLAINED = True
 SYSTEM_PULSE_MEMORY_ANSWER = True
 
 # The proactive high-RAM alert (v3.0.10, skills/system_monitor.py). Live
-# 2026-10-28 21:17 -> 2026-10-29 21:13 "Sir, memory usage is at 91 percent.
+# 2026-10-28 -> 2026-10-29 "Sir, memory usage is at 91 percent.
 # Things may start swapping shortly." was spoken or folded into a recap every
 # hour (8 copies overnight), the same bare percentage each time, while the PC
 # sat at 87-92 %.
@@ -2253,7 +2253,7 @@ RAM_REARM_HOLD_S         = 900
 RAM_REALERT_CRITICAL_PCT = 98.0
 
 # ─── Two-sentence shutdown asks the overnight question (v3 W08) ─────────
-# "Jarvis, shut down. No overnight protocol." (live 2026-10-19 20:26:04) is
+# "Jarvis, shut down. No overnight protocol." (a live turn) is
 # two sentences, so the one-request shutdown grammar rejects it on purpose
 # ("No, overnight protocol." could mean the opposite) and it went to the
 # model, which claimed a shutdown it never ran. When True, exactly two
@@ -2371,7 +2371,7 @@ THINK_CAPABILITY_PROBE = True
 # Set via user_settings.json; applies on the next start.
 ACTION_FIT_MODE = "shadow"
 # ACTION_FIT_ROBOT_SPEAK_ENFORCE (bool, v3.0.9; core/action_fit rule 6) -
-# live 2026-10-29 18:54:35 and 18:55:16 "Jarvis, say <line>." and 18:55:35
+# a live turn "Jarvis, say <line>." and 18:55:35
 # "I just want to say it, sir. Or if it's say <line>." each ran the robot's
 # speak action, so the robot said it, not JARVIS ("Wait, what? They sent it
 # over to the robot?"). True (default): the robot's speak action fits only
@@ -2380,14 +2380,14 @@ ACTION_FIT_MODE = "shadow"
 # "can you say X", "I want you to say X" are JARVIS's to say, and the
 # follow-up round is told so; so are "say hi to the robot" (the robot only
 # addressed) and a robot word inside the quoted line, while "Try it again."
-# right after the robot spoke fits (live 18:57:07). Rule 6 is ENFORCED even
+# right after the robot spoke fits (a live turn). Rule 6 is ENFORCED even
 # while ACTION_FIT_MODE is 'shadow' (the action does not run; ACTION_FIT_MODE
 # 'off' still turns every rule off). False: the v3.0.8 rule 6 (any speech word fits), logged
 # or enforced per ACTION_FIT_MODE (the old behaviour). Applies on the next
 # start.
 ACTION_FIT_ROBOT_SPEAK_ENFORCE = True
 # ACTION_FIT_ACK_REPEAT_ENFORCE (bool, v3.0.9; core/action_fit rule 7) -
-# live 2026-10-29 18:55:26 "All right." ran the robot's speak action again
+# a live turn "All right." ran the robot's speak action again
 # with the same line (rule 6 only logged it, in shadow). True (default):
 # when sir's WHOLE line is a bare acknowledgement or decline ("all right",
 # "okay", "thanks", "no, not right now", "never mind" ...) and he accepted
@@ -2399,7 +2399,7 @@ ACTION_FIT_ROBOT_SPEAK_ENFORCE = True
 # no rule 7 (the old behaviour). Applies on the next start.
 ACTION_FIT_ACK_REPEAT_ENFORCE = True
 # ACTION_TOPIC_GATE (bool, v3.0.10; core/action_fit.action_topic_missing) -
-# live 2026-10-29 18:55:45 a misheard short line ("Much more percentage, so
+# a live turn a misheard short line ("Much more percentage, so
 # I've got") got server_status and 10 s of a server read-out nobody asked
 # for. True (default): a read-only status check of the home server or the
 # printer (server_status, check_print, how_is_the_print, print_details) runs
@@ -2450,7 +2450,7 @@ LOOP_GUARD_MODE = "shadow"
 CHAIN_PROMISE_CHECK = True
 
 # NOTE_CLAIM_CHECK (bool, v3.0.7, core/claim_validator.find_note_claim) - live
-# 2026-10-28 19:12: a remark not meant for JARVIS got "Certainly, sir. I've
+# 2026-10-28: a remark not meant for JARVIS got "Certainly, sir. I've
 # noted that for your presentation." and nothing was noted. True (default):
 # during your turn a sentence saying JARVIS noted / remembered / saved
 # something or added it to a list is not spoken unless a note, memory, list
@@ -2460,7 +2460,7 @@ CHAIN_PROMISE_CHECK = True
 # False: such sentences are spoken as before. Applies on the next start.
 NOTE_CLAIM_CHECK = True
 # ACK_CLAIM_NO_FOLLOWUP (bool, v3.0.9; bobert_companion parse_and_run_actions,
-# the unverified-claim check) - live 2026-10-29 18:53:47 "No, not right now."
+# the unverified-claim check) - a live turn "No, not right now."
 # declined JARVIS's offer "Shall I note that for Claude to add, sir?"; the
 # reply "Very good, sir. On it." was withheld as an unverified claim and the
 # forced follow-up round ran the previous turn's pause_music twice ("Chrome
@@ -2473,7 +2473,7 @@ NOTE_CLAIM_CHECK = True
 # forces the follow-up round (the old behaviour). Applies on the next start.
 ACK_CLAIM_NO_FOLLOWUP = True
 # SELF_CHANGE_PROMISE_CHECK (bool, v3.0.9; core/claim_validator.
-# drop_self_change_promises) - live 2026-10-29 18:56:26 "Jarvis, when you make
+# drop_self_change_promises) - a live turn "Jarvis, when you make
 # the robot talk, you need to put a little bit of delay in there ..." got
 # "Very good, sir. I'll build in a slight pause before the robot speaks.",
 # and 18:56:56 "you need to make him finish talking before you speak." got
@@ -2493,7 +2493,7 @@ ACK_CLAIM_NO_FOLLOWUP = True
 # are spoken as before. Applies on the next start.
 SELF_CHANGE_PROMISE_CHECK = True
 # SELF_CHANGE_RECORDS_CHECK (bool, v3.0.11; core/claim_validator._sc_records_
-# phrase) - live 2026-11-05 14:58:44 "Jarvis, this is a coke can, dude." got
+# phrase) - a live turn "Jarvis, this is a coke can, dude." got
 # "My apologies, sir; I'll update my visual database to include 'can' instead
 # of 'smartphone'." He has no such database and nothing ran. True (default): a
 # sentence promising to update, retrain, add to or correct his own database,
@@ -2504,7 +2504,7 @@ SELF_CHANGE_PROMISE_CHECK = True
 # False: such promises are spoken as before. Applies on the next start.
 SELF_CHANGE_RECORDS_CHECK = True
 # CAMERA_ASK_ROUTE (bool, v3.0.11; core/camera_ask.route_token, wired in the
-# monolith's _utterance_route_reply) - live 2026-11-05 14:58:03 "Jarvis, what
+# monolith's _utterance_route_reply) - a live turn "Jarvis, what
 # am I holding?" got "You're holding a box of Tic Tacs", and 14:58:31 "a
 # smartphone", with NO action run: the brain made it up. True (default): a whole
 # question about the physical world in front of the camera ("what am I holding
@@ -2517,7 +2517,7 @@ SELF_CHANGE_RECORDS_CHECK = True
 # guards it). Applies on the next start.
 CAMERA_ASK_ROUTE = True
 # LOOK_RETRY_ROUTE (bool, v3.0.11; core/camera_ask.look_retry_token) - live
-# 2026-11-05 14:58:14 "Jarvis, look again." right after a camera ask ran
+# 2026-11-05 "Jarvis, look again." right after a camera ask ran
 # recall_screen, then see_screen twice, reading the monitors. True (default):
 # "look again / harder / closer", "take another look" within 2 minutes (and
 # "try again", "check again" within 1, when the look was his previous turn) of a
@@ -2545,7 +2545,7 @@ ACTION_FIT_CAMERA_ASK_ENFORCE = True
 # still turns every rule off. False: rule 2 as before. Applies on the next start.
 ACTION_FIT_GAME_MODE_ENFORCE = True
 # ACTION_FIT_ROBOT_MOTION_ENFORCE (bool, 2026-12-11; core/action_fit rule 9) -
-# live 13:56:14 a bare "stop" (meant to cut JARVIS off) ran the desk robot's
+# a live turn a bare "stop" (meant to cut JARVIS off) ran the desk robot's
 # stop action and latched it. True (default): a robot / rover move, explore
 # or reset action (by name shape, "<...>bot_move" ...) does not run when
 # sir's words name no robot and no robot action ran on his previous turn,
@@ -2554,7 +2554,7 @@ ACTION_FIT_GAME_MODE_ENFORCE = True
 # 'off' still turns every rule off. False: no rule 9. Applies on the next start.
 ACTION_FIT_ROBOT_MOTION_ENFORCE = True
 # ACTION_FIT_RECALL_ANCHOR_ENFORCE (bool, 2026-12-11; core/action_fit rule 10)
-# - live 14:02:40 "the other one i mean", a follow-up to the reply just given,
+# - a live turn "the other one i mean", a follow-up to the reply just given,
 # ran session_memory_recall on the literal phrase; with no time named the
 # index fell back to the last 7 days and an unrelated session was read out.
 # True (default): session_memory_recall does not run when neither sir's words
@@ -2600,18 +2600,18 @@ UNDO_LAST_CHANGE_ROUTE = True
 # False: undo_last_move runs whenever the brain picks it.
 ACTION_FIT_FILE_UNDO_ENFORCE = True
 # AWAY_RECAP_ROUTE (bool, 2026-11-17; core/owner_presence.is_away_recap_ask) -
-# live 16:02:13 "did you log anything while I was at school today?" got a
+# a live turn "did you log anything while I was at work today?" got a
 # false "I've checked the logs, sir" and then the Claude-chats status; the real
 # "While you were away" recap waited in the queue until 16:02:41. True
 # (default): "did anything happen / did you log anything / what happened while
-# I was away / at school / gone" drains the speech queue at once with no brain
+# I was away / at work / gone" drains the speech queue at once with no brain
 # call (bobert_companion._away_recap_shortcut); with nothing queued he repeats
 # the recap he gave in the last 3 hours, or says nothing was waiting. A
 # question naming its own subject (Teams, email, a print...) is not routed.
 # False: the brain answers, as before. Applies on the next start.
 AWAY_RECAP_ROUTE = True
 # CAMERA_CLAIM_CHECK (bool, v3.0.11; core/claim_validator.find_camera_claim) -
-# live 2026-11-05 14:58:04 and 14:58:33: what sir was holding, stated as fact
+# a live turn: what sir was holding, stated as fact
 # with no look. True (default): in your turn a sentence saying what he is
 # holding, wearing, eating or drinking, with no camera look before it and
 # nothing in his words or a recent look to back it, is not spoken: when his
@@ -2624,13 +2624,13 @@ AWAY_RECAP_ROUTE = True
 # up well" and "you are holding a meeting at 3" pass. False: spoken as before.
 # Applies on the next start.
 CAMERA_CLAIM_CHECK = True
-# CHAIN_LEAD_DEDUPE (bool, v3.0.11; core/chain_lines) - live 2026-11-05 14:58:15,
+# CHAIN_LEAD_DEDUPE (bool, v3.0.11; core/chain_lines) - a live turn,
 # :20 and :23: "Apologies, sir." three times in one turn, once per follow-up
 # round. True (default): a follow-up round's lead sentence identical to one
 # already spoken this turn is not spoken again (the history keeps it). False:
 # each round says its whole reply, as before. Applies on the next start.
 CHAIN_LEAD_DEDUPE = True
-# REPEAT_LAST_LINE (bool, v3.0.11; core/repeat_line) - live 2026-11-05 14:57:42
+# REPEAT_LAST_LINE (bool, v3.0.11; core/repeat_line) - a live turn
 # "Jarvis, what did you say?" got a retelling of an earlier action result (the
 # v3.0.10 recall grounding steered it) instead of the sentence he last spoke.
 # True (default): a repeat request (core.tone_detector.is_repeat_request, but
@@ -2640,7 +2640,7 @@ CHAIN_LEAD_DEDUPE = True
 # before. Applies on the next start.
 REPEAT_LAST_LINE = True
 # TONE_PLAIN_RETRY_EXEMPT (bool, v3.0.11; core/tone_detector.is_plain_retry) -
-# live 2026-11-05 14:58:14 "Jarvis, look again." was tagged frustrated, then
+# a live turn "Jarvis, look again." was tagged frustrated, then
 # voice-mood stressed, then 15 minutes of proactive suppression and a stressed
 # voice, on the one word 'again'. True (default): a whole line that is only a
 # plain retry ("look again", "try again", "check that again", with courtesy)
@@ -2649,7 +2649,7 @@ REPEAT_LAST_LINE = True
 # before. Applies on the next start.
 TONE_PLAIN_RETRY_EXEMPT = True
 # TONE_WEAK_CUE_MAX_WORDS (int, 2026-12-11; core/tone_detector.weak_cue_counts,
-# core/emotion_tracker) - live 12-11 13:57:05 a calm 30-word typed line that
+# core/emotion_tracker) - a live turn a calm 30-word typed line that
 # said "running again" was tagged frustrated, then stressed, then 15 minutes of
 # proactive suppression and a concerned voice; "no wait i meant 5 minutes" was
 # tagged stressed on 'wait' three times. A line longer than this many words
@@ -2661,7 +2661,7 @@ TONE_PLAIN_RETRY_EXEMPT = True
 # 0 = one weak word counts, as before (both rules). Read live.
 TONE_WEAK_CUE_MAX_WORDS = 10
 # BANTER_REPEAT_RETRY_SUPPRESS (bool, v3.0.11; skills/banter._detect_repeat_
-# question) - live 2026-11-05 15:01:08 "That's the 2nd time you've asked me that
+# question) - a live turn "That's the 2nd time you've asked me that
 # today, sir." fired right after he retried an answer that had been wrong. True
 # (default): the same question again within 10 minutes is a retry, not a tell,
 # and neither is one whose earlier answer he corrected ("no", "this is a ...",
@@ -2670,7 +2670,7 @@ TONE_WEAK_CUE_MAX_WORDS = 10
 # start.
 BANTER_REPEAT_RETRY_SUPPRESS = True
 # RECALL_ACTION_GROUNDING (bool, v3.0.10, core/recall_actions) - live
-# 2026-10-29 18:54:51: 14 s after the robot's speak action ran ("The robot
+# 2026-10-29: 14 s after the robot's speak action ran ("The robot
 # said it, sir."), sir asked, surprised, whether it had been sent to the
 # robot, and JARVIS called it "a bit of a misinterpretation". True (default):
 # when his line asks about, or reacts with surprise to, what just happened
@@ -2681,7 +2681,7 @@ BANTER_REPEAT_RETRY_SUPPRESS = True
 # other turn. False: no such note (the old behaviour). Read live.
 RECALL_ACTION_GROUNDING = True
 # STT_TEAMS_FIX (bool, v3.0.11, core/stt_vocab.fix_teams_mishearing) - live
-# 2026-11-05 14:43:36 "Jarvis, any messages I missed on Teams while I was gone?"
+# 2026-11-05 "Jarvis, any messages I missed on Teams while I was gone?"
 # came out of speech-to-text as "on TV". True (default): "on TV" / "in TV" (also
 # "teens", "team's") becomes "on Teams" when the same sentence asks about the
 # owner's messages, chats, pings, unread or replies and says nothing about a
@@ -2697,7 +2697,7 @@ STT_TEAMS_FIX = True
 # added to whatever STT_HOTWORDS holds. Read live.
 STT_TEAMS_HOTWORD = False
 # TEAMS_UNREAD_ACTION (bool, v3.0.11, core/teams_unread + skills/ms_graph) - live
-# 2026-11-05 14:43:39 "any messages I missed ..." got "I've no way to check that,
+# 2026-11-05 "any messages I missed ..." got "I've no way to check that,
 # sir ... Incidentally, you have 24 unread messages waiting for you on Teams.": no
 # action could answer, and no code had read that number. True (default): the
 # read-only teams_unread action exists and the prompt lists it; whole-line asks
@@ -2709,7 +2709,7 @@ STT_TEAMS_HOTWORD = False
 # Applies on the next start.
 TEAMS_UNREAD_ACTION = True
 # PROACTIVE_GROUNDED_ONLY (bool, v3.0.11; generate_proactive_comment and
-# core/proactive_guard.ungrounded_remark) - live 2026-11-05 11:35:27 "it's a
+# core/proactive_guard.ungrounded_remark) - a live turn "it's a
 # remarkably productive morning so far", 13:07:48 "You've been quite still for
 # some time, sir", 14:56:48 "I couldn't help but notice the silence, sir". He knows
 # nothing about the owner's productivity, and the silence is what triggered the
@@ -2719,7 +2719,7 @@ TEAMS_UNREAD_ACTION = True
 # logged. False: the old prompt and no such drop. Read live.
 PROACTIVE_GROUNDED_ONLY = True
 # SCREEN_REMARK_TITLE_PRECHECK (bool, v3.0.11, core/screen_remarks.Remarker._remark)
-# - live 2026-11-05 12:06, 12:12 and 12:20: a hashtag-laden video title took a full
+# - a live turn: a hashtag-laden video title took a full
 # brain call and the remark was then dropped. True (default): a title carrying
 # #hashtags gets no remark and is dropped BEFORE the brain is asked, with its own log
 # line. False: the title is sent to the brain as before. Read live.
@@ -2735,7 +2735,7 @@ SCREEN_REMARK_TITLE_PRECHECK = True
 # Read live.
 SCREEN_REMARK_STRIP_INTENT = False
 # SCREEN_REMARK_SKIP_DOOMED_CALL (bool, v3.0.11, core/screen_remarks.Remarker._remark)
-# - live 2026-11-05 12:18:34: a video title with no hashtag took a full brain call and
+# - a live turn: a video title with no hashtag took a full brain call and
 # was still dropped as "carries a tag", because the persona's leading [intent:xxx] is
 # refused while SCREEN_REMARK_STRIP_INTENT is off. True (default): while that flag is
 # off nothing is sent to the brain for a screen remark and the title is dropped with
@@ -2744,7 +2744,7 @@ SCREEN_REMARK_STRIP_INTENT = False
 # brings the call back. Read live.
 SCREEN_REMARK_SKIP_DOOMED_CALL = True
 # VERBATIM_CONTENT_RESULTS (bool, v3.0.8, bobert_companion
-# _action_result_failed): live 2026-10-28 19:47 "what's new" - the changelog
+# _action_result_failed): a live turn "what's new" - the changelog
 # summary said fixes as fixes ("no longer fails"), its words read as a failed
 # action, so the summary was not spoken, the acknowledgement was dropped as
 # "an action in this reply failed" and a second model round re-summarised it.
@@ -2768,7 +2768,7 @@ CAPABILITIES_SHORT_OVERVIEW = True
 # result as before. Read live.
 BROWSER_TASK_BACKGROUND = True
 # PLAY_MUSIC_TRANSPORT_WORDS (bool, v3.0.9, core/actions._act_play_music +
-# core/dispatcher.video_transport_route) - live 2026-10-29 19:12 "Jarvis
+# core/dispatcher.video_transport_route) - a live turn "Jarvis
 # Resume movie." with a movie paused in Chrome: the brain chose play_music,
 # resume; Apple Music opened a song called "Resume", 45 s went by and the
 # movie stayed paused. True (default): a play_music argument that is only a
@@ -2782,7 +2782,7 @@ BROWSER_TASK_BACKGROUND = True
 PLAY_MUSIC_TRANSPORT_WORDS = True
 # MEDIA_RESUME_ROUTE (bool, 2026-12-11; core/dispatcher.media_resume_route,
 # bobert_companion._media_resume_route_reply / _session_resume_media_alias) -
-# live 14:07:16 "ok resume it" right after "pause the music" ran session_resume
+# a live turn "ok resume it" right after "pause the music" ran session_resume
 # (the conversation recall) and the song stayed paused. True (default): a
 # whole bare "resume" / "resume it" / "unpause" / "keep playing" / "play it
 # again" while media is paused (pause_music in the last 10 minutes, or the
@@ -2801,7 +2801,7 @@ MEDIA_RESUME_ROUTE = True
 # endpoint is unreadable. Read live.
 VOLUME_NUDGE_PCT = 2
 # MEDIA_TOGGLE_NO_FOLLOWUP (bool, v3.0.10, bobert_companion
-# _media_toggle_done) - live 2026-10-29 18:53:21 "pause movie": pause_music
+# _media_toggle_done) - a live turn "pause movie": pause_music
 # answered "paused Chrome, sir", the reply was held for a second model round
 # and "Understood, sir. I've paused Chrome, sir." played 7.3 s after he
 # spoke. True (default): a pause_music / resume_music that plainly worked
@@ -2814,7 +2814,7 @@ MEDIA_TOGGLE_NO_FOLLOWUP = True
 
 # ─── v3.0.9 lane B (live 2026-10-28 on 3.0.7) ─────────────────────────────
 # SITE_NAME_SPOKEN_FORMS (bool, core/actions._website_name_url and
-# _act_launch_app): live 21:12 "open Makers World on main monitor" ran
+# _act_launch_app): a live turn "open Makers World on main monitor" ran
 # open_on_monitor "main | Makers World", which tried to launch a program
 # ("could not launch Makers World: [WinError 2]") and JARVIS offered a web
 # search. True (default): a spoken plural / possessive form of a known site
@@ -2845,7 +2845,7 @@ OFFER_YES_ONE_ACTION = True
 # (the old behaviour). Read live.
 BAMBU_PUSHALL_ON_CONNECT = True
 # PRINT_STATUS_HONEST (bool, skills/bambu_monitor check_print /
-# how_is_the_print / _on_message): live 21:18 "how much longer [on my] print?"
+# how_is_the_print / _on_message): a live turn "how much longer [on my] print?"
 # got "Printing '<name>', sir." (no layer, percent or time) and then "I can't
 # see the time remaining". The printer reports the time left as
 # mc_remaining_time and the layer count as total_layer_num; the monitor only
@@ -2858,7 +2858,7 @@ BAMBU_PUSHALL_ON_CONNECT = True
 PRINT_STATUS_HONEST = True
 # FINISH_LINE_KEEP (bool, skills/bambu_monitor.speech_still_valid /
 # _handle_state_change, skills/proactive_print_companion, and the speech-queue
-# drain in bobert_companion.py): live 2026-10-28 22:26:44 "[pending] dropped
+# drain in bobert_companion.py): a live turn "[pending] dropped
 # stale announcement: Print complete, sir - '<name>' is finished" and two
 # seconds later the companion's "Shall I queue a cooldown timer for you, sir?"
 # was spoken on its own. The drain asked `import skills.bambu_monitor`, a
@@ -2881,7 +2881,7 @@ PRINT_STATUS_HONEST = True
 # its own. Read live.
 FINISH_LINE_KEEP = True
 # PRINT_MILESTONE_SUPERSEDE (bool, skills/bambu_monitor milestones,
-# skills/proactive_print_companion milestone line): live 2026-10-28 21:58:39
+# skills/proactive_print_companion milestone line): a live turn
 # the owner-away hold released "Print is 25% complete" next to "Print is 50%
 # complete" (both still queued). True (default): every milestone line joins
 # the queue's "bambu_milestone" supersede family, so a newer milestone
@@ -2898,7 +2898,7 @@ PRINT_MILESTONE_SUPERSEDE = True
 # Read live.
 PENDING_REQUEUE_SUPERSEDE = True
 # PRINT_MILESTONE_ONE_LINE (bool, skills/proactive_print_companion,
-# skills/bambu_h2d_voice_companion): live 2026-10-28 21:58 four lines in 11 s
+# skills/bambu_h2d_voice_companion): a live turn four lines in 11 s
 # for two milestones, the companion's ending in made-up faults ("a hiccup in
 # the cooling fans", "a wobble in the filament tension") with no ETA at all.
 # True (default): the companion's milestone line is spoken only when it adds
@@ -2931,7 +2931,7 @@ TIMER_LABEL_GROUNDING = True
 # timer's label first. Outside an owner turn (scheduler, tests) ids stand.
 # False: the old behaviour (bare numbers are ids, any stray digit is an id).
 TIMER_CANCEL_GROUNDING = True
-# DEV_TODO_NOTES (core/onscreen_refs.dev_todo_note): live 2026-10-28 17:26
+# DEV_TODO_NOTES (core/onscreen_refs.dev_todo_note): a live turn
 # "We need to give the robot more voice lines." (said with the owner's robot's
 # name) ran the robot's speak action (it said an invented line); at 17:57 the same words got note_for_claude -
 # a coin toss in the brain. True (default): a turn that is WHOLLY a "we need
@@ -2980,7 +2980,7 @@ HOME_LON = None
 # chance reaches the umbrella threshold (a rain jacket). Otherwise no.
 WEATHER_JACKET_BELOW_F = 60
 # UNRESOLVED_OPEN_ASK (core/onscreen_refs.unresolved_open, checked in
-# core/actions._act_launch_app): live 2026-10-28 17:25:16 "can you open it up
+# core/actions._act_launch_app): a live turn "can you open it up
 # so I can help you?" launched PowerShell - nothing said had named it. True
 # (default): when his WHOLE turn is "open it / that (up) ..." and the app is
 # named neither in his words nor in the last few lines of the conversation,
@@ -2989,7 +2989,7 @@ WEATHER_JACKET_BELOW_F = 60
 # close. False: launch whatever the brain named (the old behaviour).
 UNRESOLVED_OPEN_ASK = True
 # LAUNCH_NOT_FOUND_SUGGEST (v3.0.26, core/misheard_names.py, checked in
-# core/actions._act_launch_app): live 2026-11-17 17:12:41 / 17:12:54 "open
+# core/actions._act_launch_app): a live turn "open
 # hollow hood / hud" (the holo HUD, misheard) ran launch_app "Hollow Hood",
 # which no app is called, and the follow-up round offered "Hollow Knight" -
 # not installed either. True (default): a name nothing could launch is first
@@ -3004,7 +3004,7 @@ UNRESOLVED_OPEN_ASK = True
 # and follow-up exactly. Read live.
 LAUNCH_NOT_FOUND_SUGGEST = True
 # DECLINE_RECHECK_MODE (core/prompt_router.decline_recheck, applied in
-# bobert_companion._decline_recheck_apply): live 2026-10-28 17:26:00 "How's
+# bobert_companion._decline_recheck_apply): a live turn "How's
 # the master sheet looking?" got a bare "I'm afraid I've no way to check that,
 # sir." and nothing more. 'on' (default): a FLAT decline (no action, <= 20
 # words) of the brain's first reply gets one question - "Shall I try <the
@@ -3015,7 +3015,7 @@ LAUNCH_NOT_FOUND_SUGGEST = True
 # (any other value) is the old behaviour.
 DECLINE_RECHECK_MODE = "on"
 # YOUTUBE_MONITOR_ARG (core/actions.youtube_monitor_arg / _act_youtube_play):
-# live 2026-10-28 17:28:11 [ACTION: youtube_play, vision quest | monitor:left]
+# a live turn [ACTION: youtube_play, vision quest | monitor:left]
 # searched YouTube for "vision quest | monitor:left" and played on the middle
 # monitor. 'honor' (default): the monitor piece comes off the search and,
 # once the video plays, the window JARVIS opened (its recorded handle only,
@@ -3108,7 +3108,7 @@ HUMOR_MODE = "dry"
 
 # ─── Stressed-mood reflex (core/tone_detector, core/emotion_tracker,
 #     adapters/voice_mood_response; v3.0.10) ─────────────────────────────
-# Live 2026-10-28 22:33:59 and 2026-10-29 18:53:36-18:57:07: six turns were
+# A live turn and 2026-10-29: six turns were
 # labelled 'stressed' on one swear word alone ("[emotion] stressed
 # (phrase=<swear> excl=0 clipped=False)"), two of them "Jarvis, say <a
 # swear>". Each one muted his proactive lines for 15 min, sent "dim all
@@ -3156,10 +3156,11 @@ VOICE_MOOD_HONEST_ADDENDUM = True
 #   answer). Applies on the next start.
 # HOURS_REMINDER_ANCHOR — "YYYY-MM-DD": the first day (a Monday) of ANY one
 #   pay period; every period is a whole number of 14-day steps from it. A
-#   date that is not a Monday counts as the Monday of its own week.
+#   date that is not a Monday counts as the Monday of its own week. Blank =
+#   the built-in fallback (core/hours_calendar.DEFAULT_ANCHOR).
 # HOURS_REMINDER_TIME — "HH:MM" local time of the Monday reminder.
 HOURS_REMINDER_ENABLED = True
-HOURS_REMINDER_ANCHOR = "2026-09-28"
+HOURS_REMINDER_ANCHOR = ""
 HOURS_REMINDER_TIME = "09:00"
 
 # ─── Night-owl mode (skills/night_owl_mode.py) ───────────────────────────
@@ -3252,7 +3253,7 @@ CLAP_TRIGGER_WAKE = False
 CLAP_TRIGGER_COOLDOWN_S = 60.0
 CLAP_TRIGGER_MIN_PEAK = 0.12
 # CLAP_MEDIA_WIDE (bool, v3.0.11; skills/clap_trigger, bobert_companion.
-#   _clap_media_recent) - live 2026-11-05 11:05:19: a double clap fired 25 s
+#   _clap_media_recent) - a live turn: a double clap fired 25 s
 #   after the room-music detector said "music ended" (it came back at 11:05:55),
 #   in a gap the media checks could not see. True: a clap is also ignored while
 #   the music gate's PC-audio reading says playing, while the media hold is on,
@@ -4627,7 +4628,7 @@ AUDIO_AUTOSWITCH_POLL_S   = _env_float("JARVIS_AUDIO_POLL_S", 3.0)
 # The INPUT half — make the MICROPHONE follow the headset's power too.
 # Separate from AUDIO_AUTOSWITCH_ENABLED and OFF by default: it writes the
 # default RECORDING endpoint, and getting that wrong is how JARVIS goes deaf
-# (measured 2026-09-05 00:48-00:52 — the output moved to the speakers, the
+# (measured 2026-09-05 — the output moved to the speakers, the
 # input stayed on the powered-off headset, and the VAD read peak RMS 0.0000).
 AUDIO_AUTOSWITCH_MIC = os.getenv("JARVIS_AUDIO_MIC_FOLLOW", "").lower() in ("1", "true", "yes", "on")
 

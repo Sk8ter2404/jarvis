@@ -1,6 +1,6 @@
 """core.name_suggest - "did you mean Claude?" (2026-10-05).
 
-Live 00:25:02 Parakeet heard "close everything except for Claude" as
+A live turn Parakeet heard "close everything except for Claude" as
 "... except for Claw"; the bulk close kept nothing and closed nothing (right)
 and offered nothing (the fix). The same day "Skrillex" came out as
 "Skrillix", "Skrylix" and "Skrillig". Pure module, light tier.

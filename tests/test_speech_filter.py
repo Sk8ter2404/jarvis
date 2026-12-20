@@ -90,7 +90,7 @@ class ValidSpeechTests(unittest.TestCase):
 
 class HallucinationVerdictTests(unittest.TestCase):
     """R10 (2026-09-29): a transcript that is ONLY a classic Whisper
-    hallucination is judged on evidence, not on the word. Live 19:18:55: with
+    hallucination is judged on evidence, not on the word. A live turn: with
     nobody home, room noise at 1.49x the VAD threshold became "Bye." and was
     answered with a full LLM call, because the single-word always-accept
     shortcut ran before the hallucination check."""

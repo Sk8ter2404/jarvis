@@ -399,7 +399,7 @@ class UngroundedRemarkTests(unittest.TestCase):
 
 
 class FillerOpenerTests(unittest.TestCase):
-    """2026-11-17 (live 11-16 09:28:44 / 12:30:58): "Good morning, sir." and
+    """2026-11-17 (a live turn): "Good morning, sir." and
     "Certainly, sir." in front of an unprompted fact."""
 
     FACT = "Interestingly, the first computer mouse was made of wood."

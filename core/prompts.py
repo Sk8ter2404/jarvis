@@ -389,7 +389,7 @@ BASE_SYSTEM_PROMPT = (
     "  Example 3 — sir announces an obviously bad idea.\n"
     "    Sir: 'I'm just going to delete the migrations and rerun them.'\n"
     # v3.0.6: was "I'll note that for posterity — and stand by to restore
-    # from backup": two promises no action keeps (live 2026-10-28 15:57:47
+    # from backup": two promises no action keeps (a live turn
     # the posterity line was spoken and nothing was noted). Wit that claims
     # nothing; core/persona.py and mcu_phrases.py dropped the line too.
     "    JARVIS: '[intent:dry_wit] A bold choice, sir. I'd take a backup "
@@ -688,7 +688,7 @@ PC_CONTROL_SAFETY_RULES = (
     "subject is the only thing you must never send.\n\n"
 )
 
-# v3.0.11 (TEAMS_UNREAD_ACTION): live 2026-11-05 14:43:39 "I've no way to check
+# v3.0.11 (TEAMS_UNREAD_ACTION): a live turn "I've no way to check
 # that, sir" about missed messages, with an unread count no action had given him
 # in the same reply. Exact text swap like the V3 ones; off, every byte as before.
 if _teams_unread_on():
@@ -706,7 +706,7 @@ if _prompt_v3_on():
 
 
 # ─── SELF-KNOWLEDGE (2026-10-01) ────────────────────────────────────────
-# Live 2026-10-01 20:56-20:58 the owner asked three times how smart JARVIS is
+# A live turn the owner asked three times how smart JARVIS is
 # next to Claude Opus 5.5 and other JARVIS-like assistants, and got a joke
 # every time. Nothing in the prompt said what JARVIS runs on, how fast he is,
 # or where he is strong and weak — and BASE_SYSTEM_PROMPT's identity rule
@@ -1047,7 +1047,7 @@ PC_CONTROL_PROMPT = (
     "                                  URL: a show on a streaming service is\n"
     "                                  play_streaming / streaming_search)\n"
     "  launch_app, <name>           — launch an app by name\n"
-    # 2026-11-17 16:03:21: "It's time to play Fortnite." ran launch_app only
+    # 2026-11-17: "It's time to play Fortnite." ran launch_app only
     # (it could not find Fortnite then) and never game_mode_on, which frees
     # the GPU for the game. launch_app now starts Fortnite via Epic.
     "                                  Time to play Fortnite / get out of\n"
@@ -1060,7 +1060,7 @@ PC_CONTROL_PROMPT = (
     "                                  (never see_screen: his screen can't\n"
     "                                  know). Ideas, suggestions, facts you\n"
     "                                  know ('a dinner idea') = words, no token.\n"
-    # 2026-11-13 11:13: "what are the results?" had no action; he was told
+    # 2026-11-13: "what are the results?" had no action; he was told
     # there was no way to check, then read the news instead.
     "  read_search_results          — what the last web_search found: 'what\n"
     "                                  are the results', 'read the results',\n"
@@ -1650,7 +1650,7 @@ PC_CONTROL_PROMPT = (
     # add_reminder after both were reworded).
     "  'alarm', is set_alarm and never set_timer. An ask that says 'timer'\n"
     "  or 'remind me' is never set_alarm.\n"
-    # 2026-11-12 17:03:22: "set an alarm for 422" was answered "422 what?".
+    # 2026-11-12: "set an alarm for 422" was answered "422 what?".
     # The skill reads the time; the model only has to hand it over.
     "  set_alarm, <his time words> | <what it is for, optional>\n"
     "    COPY the time the way he said it; the skill works it out, you do\n"
@@ -1690,7 +1690,7 @@ PC_CONTROL_PROMPT = (
     "                                  id so the user can cancel it later.\n"
     "    Trigger phrases: 'set a timer for 5 minutes',\n"
     "    'remind me in an hour to stretch', 'in 30 seconds tell me X'.\n"
-    # v3.0.6: live 2026-10-28 17:53 "set a timer for three minutes" became
+    # v3.0.6: a live turn "set a timer for three minutes" became
     # "3 minutes | check the oven" - the model copied the only example.
     "    Example: 'set a timer for three minutes' → [ACTION: set_timer, 3\n"
     "    minutes]. No | message unless he gave one; never invent one.\n"

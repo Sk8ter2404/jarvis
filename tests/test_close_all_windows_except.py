@@ -1,6 +1,6 @@
 """close_all_windows_except / minimize_all_windows_except (2026-10-03).
 
-Live 17:22 the owner asked JARVIS to close every window but the Claude app.
+A live turn the owner asked JARVIS to close every window but the Claude app.
 There was no action for it: the brain ran list_windows and then
 minimize_window six times - one of his folders, JARVIS's own HUD and Reticle,
 a media player, "Program Manager" and "Windows Input Experience" - and

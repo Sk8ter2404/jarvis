@@ -1,6 +1,6 @@
 """core.auth_guard + the click actions - JARVIS never signs in for him.
 
-Live 2026-10-05 00:14:07-00:14:21 (session_2026-10-04_23-13-00.log,
+A live turn (session_2026-10-04_23-13-00.log,
 paraphrased): the owner asked JARVIS to pull up the console page so HE could
 sign in. JARVIS opened it, looked at the screen (an account chooser) and then,
 unasked, clicked the owner's own Google account entry (his name and e-mail

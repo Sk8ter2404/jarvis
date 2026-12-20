@@ -61,7 +61,7 @@ CAMERA, LIGHT AND CONFIDENCES (2026-11-17)
   * Every STATS_EVERY_S (30 s) one "stats" line in the tracker log: the real
     input fps, the largest gap between frames, how many frames had a hand,
     the mean luma and how often the boost was on, the camera.
-  Live 11-17 16:03-16:11 (desktop, Kinect, dusk) none of that was knowable:
+  A live turn (desktop, Kinect, dusk) none of that was knowable:
   hand_tracker.log had no rate, no light level and no timestamps.
 
 LIFECYCLE

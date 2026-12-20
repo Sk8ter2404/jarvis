@@ -334,7 +334,7 @@ class LoneSwearTests(unittest.TestCase):
 
     def test_filler_urgency_with_a_swear_is_not_frustration(self):
         # v3.0.10 review: "just" / "now" / "finally" / "already" are filler;
-        # live 2026-10-29 18:55:35 the first line came out frustrated.
+        # a live turn the first line came out frustrated.
         from core.voice_emotion import route_voice_emotion
         for text in ("I just want to say it, sir. Or if it's say shit.",
                      "Holy shit it finally works", "I just love this shit",
@@ -392,7 +392,7 @@ class LoneSwearTests(unittest.TestCase):
 
 
 class WeakAgainCueTests(unittest.TestCase):
-    """TONE_WEAK_CUE_MAX_WORDS (2026-12-11): live 12-11 13:57:05 a calm
+    """TONE_WEAK_CUE_MAX_WORDS (2026-12-11): a live turn a calm
     30-word typed line that said "running again" was tagged frustrated ->
     voice-mood stressed -> 15 minutes of proactive suppression. A bare
     'again' inside a long line with no other cue carries no tone; short lines

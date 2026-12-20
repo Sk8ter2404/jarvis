@@ -728,7 +728,7 @@ class ReplayTests(_Base):
 
     def test_a_replay_that_said_nothing_says_why(self):
         # The original request carried a topic; "do that again" names no
-        # device, so the chat's binding refuses (as live 00:53:06).
+        # device, so the chat's binding refuses (as a live turn).
         self._replay("phones")
         self.assertEqual(self.runs, ["phones"])
         self.assertEqual(self.spoken, [_HONEST])

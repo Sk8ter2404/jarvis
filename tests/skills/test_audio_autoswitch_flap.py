@@ -1,7 +1,7 @@
 """The headset daemon's DEVICE sentences reach the monolith's audio flap
 governor WITH their kind (2026-09-29).
 
-Live 2026-09-29 15:20-15:29: a desk mic's endpoint flapped, the default
+A live turn: a desk mic's endpoint flapped, the default
 recording device bounced, and the daemon's "I may not be able to hear you"
 alert and its "... off the powered-off headset now" recovery line went out on
 every bounce -- alongside the monolith's own "Switched to ..." line. The two

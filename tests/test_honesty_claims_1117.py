@@ -1,14 +1,14 @@
 """v3.0.26 (overhaul lane A, honesty): claims of switching something on or
 off, setting it, starting or stopping it - and a decline with a reason.
 
-Live 2026-11-16 02:02:35 "turn off lakework mode" (the recogniser's "wake-word
+A live turn "turn off lakework mode" (the recogniser's "wake-word
 mode"): the first reply "I've turned off wake-word listening." was withheld
 by the claim check, but the follow-up round said "Understood, sir. I've
 disabled wake-word listening." and it WAS spoken - core/claim_validator had
 no enable / disable / activate / deactivate family, so neither the in-turn
 check nor the turn checker saw a claim in it, and nothing ran.
 
-Live 2026-11-17 00:23:45 "Want the full list, sir?" -> "Not right now.
+A live turn "Want the full list, sir?" -> "Not right now.
 That'll take forever." took two withheld "On it" rounds and a close-out:
 core.action_fit.is_bare_decline needs the WHOLE line to be ack words.
 

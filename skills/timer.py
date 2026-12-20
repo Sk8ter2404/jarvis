@@ -622,7 +622,7 @@ def _word_said(word: str, said: set) -> bool:
 def grounded_label(label: str, utterance: str) -> str:
     """``label`` when he could have given it, else "".
 
-    Live 2026-10-28 17:53: "set a timer for three minutes" became
+    A live turn: "set a timer for three minutes" became
     ``set_timer 3 minutes | check the oven`` - the model copied the only
     example in the prompt, and three minutes later JARVIS would have said
     "Reminder, sir - check the oven" for a timer he never labelled. A label
@@ -676,7 +676,7 @@ def _owner_utterance() -> str:
             # now (_call_llm appends it before the action runs) and carries
             # the brain's own "[ACTION: set_timer, 3 minutes | check the
             # oven]", so it can never vouch for its own label (live
-            # 2026-10-28 17:53; review).
+            # 2026-10-28; review).
             from core import onscreen_refs as _or
             upto = _or.history_through_latest_user(hist)
             if (upto and isinstance(upto[-1], dict)

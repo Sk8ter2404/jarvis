@@ -121,7 +121,7 @@ def _arg_play_streaming(m: re.Match) -> str:
 
 
 # ── Single-command route: "play X on YouTube" (NEW #7, 2026-10-02) ─────────
-# Live 21:43:17 (2026-10-01): Whisper wrote "Jarvis plays <artist> essentials
+# A live turn (2026-10-01): Whisper wrote "Jarvis plays <artist> essentials
 # on YouTube". ONE command never reaches the chain rules below (they need two
 # or more segments), so the model chose: it emitted [ACTION: youtube] - the
 # SEARCH action - the results page opened, nothing played, and JARVIS said
@@ -145,7 +145,7 @@ _YT_VAGUE_OBJECTS = frozenset({
     "this video", "this song",
 })
 _YT_ROUTE_MAX_ARG = 150
-# A trailing monitor (live 2026-10-26 20:05, "Jarvis play famous last words on
+# A trailing monitor (a live turn, "Jarvis play famous last words on
 # YouTube on the left monitor"): the route did not claim it, and the model
 # followed WINDOW MANAGEMENT's search example - open_on_monitor with a YouTube
 # SEARCH - so the results page opened and nothing played. Now: play it, then
@@ -178,7 +178,7 @@ def youtube_play_route(utterance) -> str | None:
             return None
         query = " ".join(_strip_play_filler(_strip(m.group(1) or "")).split())
         # "play THAT MrBeast video on YouTube" points at something already
-        # on screen (2026-10-05, live 00:28:23): never a new search - the
+        # on screen (2026-10-05, a live turn): never a new search - the
         # screen route / the brain's click takes it.
         if re.match(r"^(?:that|this|the\s+one)\b", query, re.IGNORECASE):
             return None
@@ -195,7 +195,7 @@ def youtube_play_route(utterance) -> str | None:
 
 
 # ── Single-command route: "play X on YouTube Music" (2026-12-11) ──────────
-# Live 14:05:35 "play back in black by ac dc on youtube music": _YT_PLAY_RE
+# A live turn "play back in black by ac dc on youtube music": _YT_PLAY_RE
 # needs the line to END at "youtube", streaming_route rejects the "music"
 # tail, so the brain picked youtube_play - regular YouTube, F for full
 # screen, a maximized window. A whole "play / put on / listen to <X> on
@@ -246,7 +246,7 @@ def says_youtube_music(utterance) -> bool:
 
 
 # ── The search action on a PLAY request (2026-10-15) ──────────────────────
-# Live 21:21:52 "Jarvis, play it on YouTube instead. It's broken on Apple
+# A live turn "Jarvis, play it on YouTube instead. It's broken on Apple
 # Music." - "it" keeps the request away from youtube_play_route (only the
 # model can resolve "it"), and the model, whose prompt that turn did not carry
 # the youtube / youtube_play grammar ("[router-miss] youtube indexed"), chose
@@ -282,7 +282,7 @@ def youtube_search_means_play(utterance) -> bool:
 
 
 # ── "Delete / close that website" = the tab in front (2026-10-15) ─────────
-# Live 22:06:25 "Jarvis, delete that website." while a YouTube video played:
+# A live turn "Jarvis, delete that website." while a YouTube video played:
 # the model read "delete" as a click on a Delete BUTTON (click_on_screen,
 # delete), the send/delete hard stop asked for a yes, and "I give you
 # permission, go ahead and delete it" planned the same click again. The owner
@@ -312,7 +312,7 @@ def close_front_tab_route(utterance) -> bool:
 
 
 # ── Transport words are not a song (v3.0.9, PLAY_MUSIC_TRANSPORT_WORDS) ───
-# Live 2026-10-29 19:12 "Jarvis Resume movie." while a movie sat paused in
+# A live turn "Jarvis Resume movie." while a movie sat paused in
 # Chrome: the brain wrote [ACTION: play_music, resume], play_music searched
 # Apple Music for "resume", opened a song called "Resume" and spent 45 s
 # failing to confirm it; the movie stayed paused. Two pure checks:
@@ -426,7 +426,7 @@ def video_transport_route(utterance) -> str | None:
 
 
 # ── "Resume it" right after a pause (2026-12-11) ──────────────────────────
-# Live 14:07:16 "ok resume it", 20 s after "pause the music", ran
+# A live turn "ok resume it", 20 s after "pause the music", ran
 # session_resume (the CONVERSATION recall: "no clear recollection of where we
 # left off") and the song stayed paused; the same words at 14:07:35 resumed
 # it - a coin flip in the brain. A WHOLE bare resume ("resume", "resume it",
@@ -602,7 +602,7 @@ def screen_route(utterance, state=None) -> str | None:
 
 
 # ── Single-command route: "close all windows except X" (2026-10-03) ─────────
-# Live 17:22: a request to close every window but the Claude app went to the
+# A live turn: a request to close every window but the Claude app went to the
 # model, which had no action for it: it ran list_windows and then
 # minimize_window six times - JARVIS's own HUD and Reticle and two shell
 # windows among them - and closed nothing. The monolith's built-in utterance
@@ -697,7 +697,7 @@ def window_keep_route(utterance) -> str | None:
 
 
 # ── A NAMED close: "close File Explorer" (2026-10-05) ───────────────────────
-# Live 00:24:21-00:25:43 the owner said "go ahead and close out File Explorer
+# A live turn:43 the owner said "go ahead and close out File Explorer
 # 2" ("too"), "close file explorer" twice and "close Google Chrome"; every one
 # was answered [ACTION: close_last_opened] - which closes only what JARVIS
 # itself opened, so each failed "I have no record of opening a window". The
@@ -798,7 +798,7 @@ def named_close_target(utterance) -> str | None:
 
 
 # ── "You forgot X" right after a bulk close (2026-10-05) ────────────────────
-# Live 00:25:27, straight after "Closed 5 windows, sir; kept Claude." the
+# A live turn, straight after "Closed 5 windows, sir; kept Claude." the
 # owner said "you forgot Google Chrome", and the brain added Chrome to the
 # names to KEEP. forgot_close_target reads the window out of "you forgot X" /
 # "you missed X" / "you left X open" / "X is still open"; the monolith turns
@@ -846,7 +846,7 @@ def forgot_close_target(utterance) -> str | None:
 
 
 # ── "turn on hand tracking" (2026-10-09; target changed 2026-10-14) ─────────
-# Live 18:02:58 "turn on hand tracking" was answered "I can't do hand
+# A live turn "turn on hand tracking" was answered "I can't do hand
 # tracking", so a WHOLE on/off request routes without the brain: turn /
 # switch / enable / disable / start / stop, or "hand tracking on / off". A
 # question ("is hand tracking on?") or any other words riding along stay with
@@ -906,7 +906,7 @@ def hand_tracking_route(utterance) -> str | None:
 # the compact corner canvas (arc_reactor) the brain already knows, and a stray
 # "explode it" is left to the brain - a camera window never opens on a guess.
 # "The holo HUD" / "the hologram HUD" is what the owner CALLS this window
-# (2026-11-17, v3.0.26): live 16:03:52, 16:54:41 and 17:00:24 "open the
+# (2026-11-17, v3.0.26): a live turn "open the
 # hologram HUD" all went to the brain, which ran holo_mode_on each time, and
 # 16:11:01 "close holographic hug" ran holo_mode_off. The same request misheard
 # failed every time: 16:53:44 "open a hollow hood" (declined), 16:53:58 "open
@@ -921,7 +921,7 @@ _HOLO_NAME = (r"(?:the\s+|my\s+|a\s+)?(?:"
               r"hologram(?:\s+(?:thing|mode|view|window|(?:hot\s+)?" + _HOLO_HUD_WORD + r"))?"
               r"|holographic\s+(?:thing|mode|view|window|" + _HOLO_HUD_WORD + r")"
               r"|(?:holo|hollow)\s+" + _HOLO_HUD_WORD + r")")
-# "Jarvis is open the hologram HUD" (live 16:03:52): the wake word heard as
+# "Jarvis is open the hologram HUD" (a live turn): the wake word heard as
 # "Jarvis is". Dropped only right before an open / close verb, so "is the
 # hologram on" stays a question for the brain.
 _HOLO_IS_LEAD_RE = re.compile(

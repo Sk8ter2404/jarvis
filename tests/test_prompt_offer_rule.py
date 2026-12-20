@@ -1,6 +1,6 @@
 """The adjacent-fact rule closes earlier turns' offers (NEW #13, 2026-10-01).
 
-Live 2026-10-01 21:36: both replies to "how's my print doing?" ended "Also,
+A live turn: both replies to "how's my print doing?" ended "Also,
 I've opened those search results in your browser; shall I read them to you
 via screen vision?" - an offer from a chain that had ended 35 minutes
 earlier, riding the "Also, sir..." adjacent-fact slot. The dispatcher drops

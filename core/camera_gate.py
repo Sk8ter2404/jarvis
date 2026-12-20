@@ -113,7 +113,7 @@ starts reset the hub 8 of 10 times; its sibling on the same hub, 0 of 10.
              lift_quarantine) forgets it. (The dies-on-open run below IS.)
 
 ────────────────────────────────────────────────────────────────────────────
-DIES ON OPEN (R11, from the 2026-09-29 19:39-19:59 live log)
+DIES ON OPEN (R11, from the 2026-09-29 live log)
 ────────────────────────────────────────────────────────────────────────────
 A depth sensor dropped off USB (Kernel-PnP "surprise removed", with its mic
 array) within about a second of EVERY open, and each drop came exactly when
@@ -1280,7 +1280,7 @@ class CameraGate:
                 # A device that has STREAMED this session and whose open now
                 # fails with it gone from the device list has VANISHED - a
                 # drop, exactly like one reported from a running stream (the
-                # 2026-09-29 18:48:58 line), and counted once per open ATTEMPT
+                # 2026-09-29 line), and counted once per open ATTEMPT
                 # (an absent device is not re-attempted, so this cannot
                 # repeat). One never seen streaming that is not listed is
                 # simply not plugged in: not a bus event.

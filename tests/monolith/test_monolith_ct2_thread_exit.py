@@ -1,7 +1,7 @@
 """The monolith's Whisper paths: no thread that exits owns CTranslate2 CUDA
 state, and the CUDA driver starts before ctranslate2 is imported (v2.0.180).
 
-THE CRASH (v2.0.179, 2026-10-04 20:40): a short-lived thread decoded with the
+THE CRASH (v2.0.179, 2026-10-04): a short-lived thread decoded with the
 cuda:1 faster-whisper model and exited; CTranslate2's per-thread CUDA
 destructors threw during the loader's thread teardown -> std::terminate ->
 abort (crash dumps). 179 had also lost 178's DLL order (driver before

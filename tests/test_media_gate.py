@@ -1,6 +1,6 @@
 """Tests for core/media_gate.py (light CI: pure, fakes only).
 
-THE LIVE FAILURE (2026-10-01 22:28:50): an Instagram reel playing on this PC said
+THE LIVE FAILURE (2026-10-01): an Instagram reel playing on this PC said
 "Jarvis, find me a restaurant ... build a website" and JARVIS ran it. While the PC
 plays audio, a mic turn in a voice that is confidently not the owner's is dropped.
 
@@ -173,7 +173,7 @@ class MediaControlTests(unittest.TestCase):
 
 
 class LeadingSpeechTests(unittest.TestCase):
-    """Review repair (2026-10-02): live 22:59:47 the owner's "Jarvis, what
+    """Review repair (2026-10-02): a live turn the owner's "Jarvis, what
     time is it?" led a 20.7 s capture that was mostly the video behind him,
     and the whole capture scored 0.50. The wake word and his command are at
     the START of the capture, so that part is scored too."""

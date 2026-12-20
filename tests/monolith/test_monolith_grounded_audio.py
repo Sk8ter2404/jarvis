@@ -1,6 +1,6 @@
 """Monolith wiring for the 2026-10-09 invented-volume turn.
 
-Live 17:53: "Jarvis, why can't I hear my YouTube video?" -> JARVIS spoke
+A live turn: "Jarvis, why can't I hear my YouTube video?" -> JARVIS spoke
 "I'm afraid the volume is currently set to 20%, sir. [ACTION: system_pulse]".
 Nothing read the volume. Pinned here, with the REAL monolith and every action,
 LLM call and speech stubbed:
@@ -190,7 +190,7 @@ ROOM_READ = ("It's quiet in here, sir, about -60 dB on the mic over the last "
 
 
 class RoomNoiseRouteTests(_Base):
-    """Live 2026-10-19 10:45: "roughly 42% of the current audio is
+    """A live turn: "roughly 42% of the current audio is
     non-essential interference" - a level nothing measured."""
 
     def test_room_noise_is_registered_and_spoken_verbatim(self):

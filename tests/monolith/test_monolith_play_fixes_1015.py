@@ -1,4 +1,4 @@
-"""Playing music, live 2026-10-15 21:20-21:22 ("Skrillex", five tries, nothing
+"""Playing music, a live turn ("Skrillex", five tries, nothing
 played). Pins two monolith fixes:
 
   * the resolved Apple Music TRACK page's first play step falls back from the
@@ -138,7 +138,7 @@ class TrackRowOrPlay(MonolithGlobalsTestCase):
 
 
 class CloseFrontTabRoute(unittest.TestCase):
-    """Live 22:06:25 "Jarvis, delete that website." became a guarded click on
+    """A live turn "Jarvis, delete that website." became a guarded click on
     a 'delete' button. The whole request means the browser tab in front."""
 
     def test_the_live_request_and_its_kin(self):

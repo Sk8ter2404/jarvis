@@ -9,12 +9,12 @@ recommended leaving the right webcam enabled on the strength of that. JARVIS's
 own record contradicts it. ``data/self_diagnostic.json`` timestamps the sweeps
 at 23:21:05, 23:50:05, 00:20:05, 00:50:05, 01:20:05, 02:14:28, 02:24:01,
 02:53:01, 03:23:01, 03:53:01, 04:23:01, 04:32:56, 04:57:04, 05:26:04 - and
-EIGHT right-camera read failures (2026-09-05 22:38:43, 22:41:10, 23:20:21;
-2026-09-06 02:13:45, 02:23:17, 04:56:21, 06:01:36, 06:12:37) have NO sweep
+EIGHT right-camera read failures (2026-09-05, 22:41:10, 23:20:21;
+2026-09-06, 02:23:17, 04:56:21, 06:01:36, 06:12:37) have NO sweep
 before them. The nearest sweep in each case is 37-44 s LATER. What each one
 DOES sit behind, by 7-13 s, is ``[kinect-preview] webcam tiles resolved by
-name`` - and that is 8 boots out of 8: EVERY boot in the 2026-09-05 22:00 ->
-2026-09-06 07:50 window in which the producer actually held the right camera
+name`` - and that is 8 boots out of 8: EVERY boot in the 2026-09-05 ->
+2026-09-06 window in which the producer actually held the right camera
 and the tile had a right slot. No exceptions, in either direction.
 
 That line is printed by ``_resolve_webcam_indices_by_name()``, which

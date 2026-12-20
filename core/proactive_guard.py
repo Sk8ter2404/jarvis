@@ -327,7 +327,7 @@ def ungrounded_remark(text) -> str:
 
 
 # ── an opener that answers a request nobody made (2026-11-17) ───────────────
-# Live 11-16 09:28:44 "Good morning, sir. Interestingly, the first computer
+# A live turn "Good morning, sir. Interestingly, the first computer
 # mouse was made of wood." and, after the 10:11 restart, 12:30:58 "Certainly,
 # sir. Interestingly, the first computer mouse was made of wood." The prompt
 # forbids a greeting; "Certainly, sir" acknowledges an order that was never

@@ -132,7 +132,7 @@ class ApplyTests(unittest.TestCase):
         self.assertIsNone(jf.apply(None, None, prev_user_text=object()))
 
 
-# Live 2026-12-11 13:47:58.
+# A live turn.
 LIVE_DODGE = ("There are no jokes about computers that I'd recommend, as they "
               "tend to be a bit too hardware-oriented.")
 LIVE_FOLLOWUP = "ok one more but make it about computers"

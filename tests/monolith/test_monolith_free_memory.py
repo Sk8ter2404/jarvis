@@ -1,6 +1,6 @@
 """'Clear the RAM' has an action and an honest answer (2026-11-17).
 
-Live 2026-11-16 12:11:36 "Jarvis, try to clear the ram." -> the model's
+A live turn "Jarvis, try to clear the ram." -> the model's
 [ACTION: clear_ram], "[router-miss] clear_ram unknown", the autocorrector
 found nothing (0.74), and the reply claimed JARVIS lacked "the permissions to
 reach into the system core". There was simply no handler. Now three routes

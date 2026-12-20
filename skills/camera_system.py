@@ -941,7 +941,7 @@ def _cfg_flag_cloud_backend() -> bool:
 # ─── "use the Kinect again" route ───────────────────────────────────────
 # The camera gate's own message tells the owner to say "use the Kinect again"
 # to retry a held camera. Left to the LLM, that ran kinect_status instead
-# (live 2026-10-01 13:41), so a route claims the exact request before the LLM
+# (a live turn), so a route claims the exact request before the LLM
 # (bobert_companion's utterance routes). "again" is required for the plain
 # verbs, so "use the Kinect to look around" is never claimed.
 _RETRY_TARGETS = (

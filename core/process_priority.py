@@ -4,7 +4,7 @@ NORMAL CPU priority (2026-12-11).
 WHY
 ---
 After every restart both ran at NORMAL priority, so a firmware build, a test
-suite or a render starved them: live 16:40-16:41 the clone voice missed its
+suite or a render starved them: a live turn the clone voice missed its
 2.5 s deadline three times in a row and Kokoro spoke for the next five
 minutes ("still speaking in the wrong voice"). Windows does NOT pass ABOVE
 NORMAL on to a child process (only IDLE / BELOW NORMAL are inherited), so

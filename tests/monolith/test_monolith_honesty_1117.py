@@ -4,7 +4,7 @@ Drives the REAL _run_llm_dispatch (turn ledger open, so a claim is withheld
 as it is live), parse_and_run_actions, the follow-up loop, the close-out and
 the turn checker, with every LLM call, action and speech output stubbed.
 
-  * Live 2026-11-16 02:02:35-44: "turn off lakework mode" (wake-word mode).
+  * A live turn: "turn off lakework mode" (wake-word mode).
     The first reply "I've turned off wake-word listening." was withheld, the
     follow-up round's "I've disabled wake-word listening." was SPOKEN, and
     nothing ran; the turn checker logged said_no_action and could do
@@ -15,7 +15,7 @@ the turn checker, with every LLM call, action and speech output stubbed.
   * TURN_CHECK_LOCAL_CORRECTION: a claim that REACHED sir (here: voiced early
     by the stream) with no cloud retry gets "Correction, sir - ..."; a
     withheld one does not.
-  * Live 2026-11-17 00:23:45: "Want the full list, sir?" -> "Not right now.
+  * A live turn: "Want the full list, sir?" -> "Not right now.
     That'll take forever." ends at "Very good, sir." with no follow-up round
     and no turn-checker retry.
   * The two read-backs whose own tokens never run (the turn checker's retry

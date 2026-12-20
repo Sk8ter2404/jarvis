@@ -1,6 +1,6 @@
 """The prompt a named close reaches the brain with (2026-10-05).
 
-Live 00:24:21-00:25:43 the owner said "close out File Explorer", "close file
+A live turn:43 the owner said "close out File Explorer", "close file
 explorer" (twice) and "close Google Chrome"; the brain answered every one with
 [ACTION: close_last_opened] (only what JARVIS itself opened) and all four
 failed. Root cause: those turns name no "window", so the router shipped only

@@ -2,7 +2,7 @@
 
 WHY THIS EXISTS
 ===============
-Live 00:14:07 the owner said "pull up that page so I can sign in" - HE signs
+A live turn the owner said "pull up that page so I can sign in" - HE signs
 in. JARVIS opened the console page, looked at the screen, and then, on its
 own, emitted a click on the owner's Google account-chooser entry (his name and
 e-mail address) and said "I've selected your account; just one more step to

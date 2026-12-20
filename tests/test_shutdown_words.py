@@ -1,4 +1,4 @@
-"""The owner's own shutdown words (live 2026-10-06 22:28-22:30).
+"""The owner's own shutdown words (a live turn).
 
 Four tries, zero shutdowns:
 

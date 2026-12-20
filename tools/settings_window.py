@@ -2184,7 +2184,7 @@ SCHEMA: dict[str, dict] = {
     },
     "HOURS_REMINDER_ANCHOR": {
         "tab": "integrations", "label": "Pay period start (any one Monday)",
-        "type": "str", "default": "2026-09-28", "nonblank": True,
+        "type": "str", "default": "",
         "help": "YYYY-MM-DD: the first day of any one pay period. Every "
                 "period is a whole number of 14-day steps from it, so one "
                 "known start is all JARVIS needs. Applies on the next start.",

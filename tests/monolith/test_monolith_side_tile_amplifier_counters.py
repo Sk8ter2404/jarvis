@@ -309,7 +309,7 @@ class SideTileAmplifierCounterTests(MonolithGlobalsTestCase):
     # ── THE VACUITY GUARD ───────────────────────────────────────────────────
 
     def test_a_camera_dropped_from_CAMERAS_cannot_fire_the_amplifier(self):
-        """THE 2026-09-06 04:31 CONFIGURATION, pinned.
+        """THE 2026-09-06 CONFIGURATION, pinned.
 
         ``_preflight_cameras`` drops a camera that failed to open out of
         ``CAMERAS`` for the whole session. ``_kinect_preview_webcam_names()``

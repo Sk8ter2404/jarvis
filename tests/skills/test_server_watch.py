@@ -15,7 +15,7 @@ from unittest import mock
 
 from skills import server_watch as W
 
-# Live 2026-10-19 13:05, two disks rebuilding (values verbatim).
+# A live turn, two disks rebuilding (values verbatim).
 MDCMD_REBUILD = """sbSynced=1792428815
 mdState=STARTED
 mdNumDisks=18

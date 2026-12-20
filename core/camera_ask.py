@@ -1,7 +1,7 @@
 """core/camera_ask.py - questions about the physical world in front of the
 camera (v3.0.11; CAMERA_ASK_ROUTE, LOOK_RETRY_ROUTE, CAMERA_CLAIM_CHECK).
 
-Live 2026-11-05 14:58:03 "Jarvis, what am I holding?" got "You're holding a box
+A live turn "Jarvis, what am I holding?" got "You're holding a box
 of Tic Tacs" and 14:58:31 "a smartphone", with no action run: the brain made it
 up. The answer can only come from the webcam, so such a question is claimed
 before the brain gets a chance to guess: the token is [ACTION: see_user, <his

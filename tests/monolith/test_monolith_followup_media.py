@@ -1,7 +1,7 @@
 """FOLLOWUP_MEDIA_NO_EXTEND (3.0.6, scope B5): media audio inside the wake-word
 follow-up window.
 
-Live 2026-10-28 17:28 (wake-word mode, FOLLOWUP_WINDOW_S 20): "play vision
+A live turn (wake-word mode, FOLLOWUP_WINDOW_S 20): "play vision
 quest on the left monitor" (wake-led) opened the window; 16 s later "Yeah.",
 heard over the YouTube video he had just started, scored 0.64 against his
 voiceprint - "unsure", which the media gate lets through - and its admission

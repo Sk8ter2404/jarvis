@@ -52,8 +52,8 @@ STRESS_DEFERENTIAL_ADDENDUM = (
 )
 
 # v3.0.10 (VOICE_MOOD_HONEST_ADDENDUM): the same register with no forced
-# opener and no claim about the lights. Live 2026-10-28 22:34:00 and
-# 2026-10-29 18:54:37 the model opened with the canned "Understood, sir.
+# opener and no claim about the lights. A live turn and
+# 2026-10-29 the model opened with the canned "Understood, sir.
 # I'll keep it brief." and the prompt said "dimming is already in motion"
 # while the smart-home call only read device status. The lights line is added
 # (STRESS_LIGHTS_NOTE) only when a dim was really sent this turn.

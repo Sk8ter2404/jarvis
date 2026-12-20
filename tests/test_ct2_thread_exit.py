@@ -1,7 +1,7 @@
 """No thread that exits may own CTranslate2 CUDA state; the CUDA driver starts
 before ctranslate2 loads (v2.0.180).
 
-THE CRASH (v2.0.179, 2026-10-04 20:40:22-55; crash dumps
+THE CRASH (v2.0.179, 2026-10-04; crash dumps
 pythonw.exe.158452.dmp / pythonw.exe(1).158452.dmp): the self-diagnostic boot
 sweep ran _probe_stt on its throwaway ``probe-stt`` thread; the probe decoded
 1 s of tone with the cached faster-whisper model on cuda:1 and returned; as

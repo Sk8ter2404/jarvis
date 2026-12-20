@@ -285,7 +285,7 @@ def _mark_fired(reason: str, *, queued: bool = False) -> None:
 
 
 # ─── did he hear it (2026-11-17, core/queue_receipts) ───────────────────
-# Live 11-17 06:35:30 the briefing was queued as his face appeared, held
+# A live turn the briefing was queued as his face appeared, held
 # behind his video and room talk, then "owner away" for hours, and dropped at
 # 16:02:41 as too old - while _mark_fired had counted the morning as briefed
 # from the moment it was queued. Two fixes: the briefing now passes the room-
@@ -892,7 +892,7 @@ def _fire_arrival(reason: str, *, force: bool = False) -> str:
     # uncovered again if it is dropped unsaid (_note_heard / _note_unheard).
     _mark_fired(reason, queued=True)
     # v3.0.10 (ARRIVAL_QUIET_MINUTES): the stretch nudge and the anticipation
-    # offers wait a few minutes after this (live 2026-10-29 07:21-07:23: four
+    # offers wait a few minutes after this (a live turn: four
     # proactive lines in 90 s as he walked in).
     try:
         from core.arrival_quiet import note_arrival

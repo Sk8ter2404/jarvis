@@ -1,6 +1,6 @@
 """v3.0.8 H1: "what's new" is spoken word for word, with no read-back round.
 
-THE LIVE TURN (2026-10-28 19:47, 3.0.6 canary): "what's new" -> the version
+THE LIVE TURN (2026-10-28, 3.0.6 canary): "what's new" -> the version
 line was voiced, then "[ack-hold] dropped the acknowledgement ... an action in
 this reply failed" although read_changelog had NOT failed, and a follow-up
 model round re-summarised the summary already written (end 22.7 s). The

@@ -5,7 +5,7 @@ Rule 7 (core.action_fit.check_rule) blocks the same (name, arg) again for a
 bare acknowledgement or decline. Lane C (PLAY_MUSIC_TRANSPORT_WORDS) made
 [ACTION: play_music, pause] run the pause_music handler, so after a routed
 "Jarvis Pause movie." a decline answered with [ACTION: play_music, pause]
-was a DIFFERENT pair, ran, and paused again - the live 18:53:47 double
+was a DIFFERENT pair, ran, and paused again - the a live turn double
 pause, and without winrt the media-key fallback is a toggle that flips the
 movie back. _action_fit_refusal now hands the check canonical pairs
 (_action_fit_canonical_pair): play_music with a transport argument is the

@@ -281,7 +281,7 @@ class RemoveReminderTriesTimersTests(_WithTimers):
 
 
 class TimedReminderStaysATimerTests(_WithTimers):
-    """Owner decision 2026-12-11: timed reminders stay as timers. Live 13:43
+    """Owner decision 2026-12-11: timed reminders stay as timers. A live turn
     "remind me in 20 minutes to check the laundry" became an untimed list
     item (the model dropped the time from add_reminder)."""
 

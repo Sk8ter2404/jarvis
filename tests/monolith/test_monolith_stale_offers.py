@@ -48,7 +48,7 @@ _HISTORY = [
      "content": f"On it, sir. [ACTION: web_search, {_QUERY}]"},
     {"role": "user", "content": "Jarvis, how's my print doing?"},
 ]
-# v3.0.6: was "... via see_screen" - live 2026-10-28 17:53 the action name
+# v3.0.6: was "... via see_screen" - a live turn the action name
 # was spoken aloud; the offer is now in plain words.
 # 2026-11-13: the offer is made only for a search whose results could NOT be
 # read ("you can read the results to him once it has loaded"); yes to it is
@@ -120,7 +120,7 @@ class SearchGuardTests(_OfferBase):
         self.assertIn(_OPEN_OFFER, self._guard_text())
 
     def test_the_open_guard_names_no_action(self):
-        # Live 2026-10-28 17:53 ("what's a good quick dinner idea?"): the
+        # A live turn ("what's a good quick dinner idea?"): the
         # spoken reply carried "see_screen" - the guard asked for an offer
         # "via see_screen". No action name in the words it asks for.
         bc = self.bc
@@ -139,12 +139,12 @@ class SearchGuardTests(_OfferBase):
         text = self._guard_text()
         self.assertIn("Do NOT fabricate", text)
         self.assertNotIn(_OPEN_OFFER, text)
-        # ... and says what to do when he asks (live 2026-11-13 11:13: "read
+        # ... and says what to do when he asks (a live turn: "read
         # the search results" was answered "I have no way").
         self.assertIn("[ACTION: read_search_results]", text)
 
     def test_a_search_that_came_back_with_results_is_reported_not_offered(self):
-        # Live 2026-11-13 11:12: the guard asked for an offer to read results
+        # A live turn: the guard asked for an offer to read results
         # that nothing could then read; "yes" ran the news briefing.
         bc = self.bc
         prev = bc._begin_turn_grounding("what is going on with the outage")
@@ -170,7 +170,7 @@ class SearchGuardTests(_OfferBase):
 
 class SearchResultsRouteTests(_OfferBase):
     """"What are the results?" and yes to "shall I read them?" after a web
-    search: the action is chosen with no model (2026-11-13 11:12-11:14 the
+    search: the action is chosen with no model (2026-11-13 the
     model said it had no way to check, searched again, then read the news)."""
 
     def setUp(self):

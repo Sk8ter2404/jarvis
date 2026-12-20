@@ -1670,7 +1670,7 @@ def _read_version_and_upgrade() -> tuple[str, str]:
     """Parse CHANGELOG.md for the latest version + timestamp.
 
     Header format written by the pipeline runner is:
-        ## v1.0.6 — 2026-05-28 22:33
+        ## v1.0.6 — 2026-05-28
     Returns (version, last_upgrade_at). Falls back to data/version.json so
     the dialog still has something to show if CHANGELOG.md got truncated."""
     version = "unknown"
@@ -1682,7 +1682,7 @@ def _read_version_and_upgrade() -> tuple[str, str]:
                 for line in f:
                     s = line.strip()
                     if s.startswith("## v") and "—" in s:
-                        # "## v1.0.6 — 2026-05-28 22:33"
+                        # "## v1.0.6 — 2026-05-28"
                         try:
                             after_hash = s[3:].strip()       # "v1.0.6 — ..."
                             ver, _, rest = after_hash.partition("—")
@@ -1722,7 +1722,7 @@ def _last_updated_text(pipeline_at: str) -> str:
     self-upgrade pipeline's own last run, or '' when neither is known.
 
     The 'Last upgrade' line used to be the pipeline's CHANGELOG header alone,
-    which no git release writes: it read 2026-05-30 07:03 four months and
+    which no git release writes: it read 2026-05-30 four months and
     ~140 releases later (2026-10-02)."""
     from datetime import datetime
     best = None

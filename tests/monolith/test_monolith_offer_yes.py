@@ -1,6 +1,6 @@
 """A yes to JARVIS's own offer carries the offer out (2026-10-02 live).
 
-Live 14:48:08 a turn ended on JARVIS offering to move an app's existing
+A live turn a turn ended on JARVIS offering to move an app's existing
 window to the top monitor. At 14:48:26 the owner said "Jarvis, yes." and the
 brain answered with a quip ("A bold choice, sir ...") and ran nothing: the
 dispatcher's confirmation queue was empty (it only holds actions IT deferred),

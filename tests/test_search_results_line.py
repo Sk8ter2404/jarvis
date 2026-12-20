@@ -1,4 +1,4 @@
-"""web_search's "top results" line (live 2026-10-17 21:38).
+"""web_search's "top results" line (a live turn).
 
 For "AA battery to C battery converter" it reported the Google doodle "WNBA
 Finals 2026" and the page's header links as the top results; the owner's
@@ -56,7 +56,7 @@ class SearchResultsLineTests(unittest.TestCase):
             return A._search_results_line(FOUND)
 
     def test_a_page_that_has_not_loaded_offers_nothing(self):
-        # Live 2026-11-10 16:29:54: the "top results" were "Go to Google Home".
+        # A live turn: the "top results" were "Go to Google Home".
         self.assertEqual(self._line([_el("Go to Google Home", 40)]), "")
         self.assertEqual(self._line(HEADER + [_el("Go to Google Home", 40)]), "")
         # One stray link on a page with no results heading is not a result.
@@ -110,7 +110,7 @@ class SearchResultsLineTests(unittest.TestCase):
 
 
     def test_google_puts_the_title_site_and_address_in_one_tall_link(self):
-        # Live 2026-11-13 11:12: a loaded results page read as nothing. Every
+        # A live turn: a loaded results page read as nothing. Every
         # real result was taller than the 60 px limit (71 to 270 px), and its
         # name carries the site and the address after the title.
         page = HEADER + [
@@ -142,7 +142,7 @@ class SearchResultsLineTests(unittest.TestCase):
 
 
 class ReadSearchResultsTests(unittest.TestCase):
-    """2026-11-13 11:13: "what are the results?" had no action behind it. He
+    """2026-11-13: "what are the results?" had no action behind it. He
     was told there was no way to check, the search ran again, and the news
     briefing was read instead."""
 
@@ -179,7 +179,7 @@ class ReadSearchResultsTests(unittest.TestCase):
             self.assertNotIn(word, out.lower())
 
     def test_titles_are_cleaned_for_speech(self):
-        # Live 2026-11-13 12:39:50: a "|" in a title and a card that was only
+        # A live turn: a "|" in a title and a card that was only
         # "X \u00b7 ..." came back.
         page = [_el("Search Results", 200, ctype="Text"),
                 _el("Outlook down? Current outages and problems | Downdetector US", 300, h=120),

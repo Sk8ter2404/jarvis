@@ -1,6 +1,6 @@
 """open_on_monitor and slow-starting apps (2026-10-02 live).
 
-Live 14:47:52-14:48:07: "open Teams on the top monitor" launched Teams (closed
+A live turn:07: "open Teams on the top monitor" launched Teams (closed
 since the morning) but no Teams window appeared inside the action's 15 s wait,
 so it returned "launched ..., but couldn't find new window to move it - if it
 reused a window that was already open, ask me ...". That wording made the

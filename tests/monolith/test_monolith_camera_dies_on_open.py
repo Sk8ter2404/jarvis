@@ -1,6 +1,6 @@
 """DIES ON OPEN (R11), wired into the monolith.
 
-THE LIVE SEQUENCE (2026-09-29 19:39-19:59, v2.0.134): the Kinect dropped off
+THE LIVE SEQUENCE (2026-09-29, v2.0.134): the Kinect dropped off
 USB within about a second of every open, and the camera gate's backoff ladder
 reopened it at 30/60/120/300/600 s and then every 10 minutes - a USB
 re-enumeration (and an audio device-list change) each time. The gate now puts

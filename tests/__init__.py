@@ -15,7 +15,7 @@
 # the rule that quietly stops being applied in one of its copies).
 
 # ── 1. MEMORY CEILING ───────────────────────────────────────────────────────
-# Incident 2026-08-20 05:04: an uncapped run committed ~144 GB on a 48 GB box
+# Incident 2026-08-20: an uncapped run committed ~144 GB on a 48 GB box
 # and BUGCHECKED the machine. The three tools/ runners applied the ceiling; this
 # file did not — so `python -m unittest tests.<suite>`, which is exactly the
 # BISECT path that produced the bugcheck, ran unbounded while still printing the
@@ -64,7 +64,7 @@ except Exception as _exc:  # noqa: BLE001 - collection must survive anything
           f"live data/", flush=True)
 
 # ── 3. REAL-BROWSER GUARD ───────────────────────────────────────────────────
-# Incident 2026-08-20 11:38-11:41: full-CI runs spammed dozens of live tabs into
+# Incident 2026-08-20: full-CI runs spammed dozens of live tabs into
 # the owner's DEFAULT Chrome profile via production code calling
 # webbrowser.open().
 # Escape hatch for a human debugging a real browser flow: JARVIS_ALLOW_REAL_BROWSER=1.

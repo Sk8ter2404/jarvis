@@ -555,7 +555,7 @@ class HandleSleepTriggersTests(SectionSevenBase):
         self.assertFalse(out)
 
     def test_insults_and_courtesy_do_not_count_toward_the_limit(self):
-        # Live 2026-11-10 16:09:40: 7 words, went to the brain.
+        # A live turn: 7 words, went to the brain.
         for text in ("Shut up, stop listening to me, asshole.",
                      "Jarvis, please just stop listening now, dude.",
                      "okay go to sleep already, you idiot"):

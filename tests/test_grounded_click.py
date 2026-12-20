@@ -57,7 +57,7 @@ class _Base(unittest.TestCase):
 
 class ScopeTests(_Base):
     def test_click_that_mrbeast_video_lands_on_the_middle_card_verified(self):
-        # The live 00:28:23 layout: YouTube home on the MIDDLE monitor, a
+        # The a live turn layout: YouTube home on the MIDDLE monitor, a
         # video playing on TOP. The card's title link is clicked - not the
         # channel - and the URL proves it.
         home = F.FakeWindow(101, "home_dark", "middle")
@@ -84,7 +84,7 @@ class ScopeTests(_Base):
         self.assertIn("top monitor", r.text)
 
     def test_the_models_monitor_prefix_is_only_a_prior(self):
-        # Live 00:30:05: the model said monitor:top, the page was on middle.
+        # A live turn: the model said monitor:top, the page was on middle.
         home = F.FakeWindow(101, "home_dark", "middle")
         watch = F.FakeWindow(102, "watch_dark", "top")
         b = self.desk(watch, home, fg=102)
@@ -162,7 +162,7 @@ class GuardTests(_Base):
         self.assertNotEqual(r.outcome, G.VERIFIED)
 
     def test_sign_in_guard_on_the_resolved_label(self):
-        # Live 00:14:07: "pull up the console so I can sign in" - JARVIS
+        # A live turn: "pull up the console so I can sign in" - JARVIS
         # clicked his account entry on its own. The RESOLVED label (an
         # e-mail address) is what the guard judges.
         calls = []
@@ -321,7 +321,7 @@ class VerifyTests(_Base):
 
 class AlreadyPlayingTests(_Base):
     def test_the_video_already_playing_is_not_clicked(self):
-        # Live 00:30:05-00:30:24: two clicks hunted for the video that was
+        # A live turn:24: two clicks hunted for the video that was
         # already playing on the top monitor.
         playing = F.FakeWindow(102, None, "top", title=(
             "Eat Everything In A Grocery Store, Win $1,000,000 - YouTube - "
@@ -554,7 +554,7 @@ class TraceAndTimelineTests(_Base):
 
 
 class TypedFieldTests(_Base):
-    """Live 2026-10-27 20:43: JARVIS had typed "Vision Quest" into Disney+'s
+    """A live turn: JARVIS had typed "Vision Quest" into Disney+'s
     search box; "click Vision Quest" then offered 2 matches - the box itself
     ('VisionQuest') and the real title tile - and asked."""
 

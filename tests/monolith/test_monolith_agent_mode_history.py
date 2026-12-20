@@ -46,7 +46,7 @@ _SKILL = os.path.join(_ROOT, "skills", "agent_mode.py")
 JOB_WORDS = ("quietest", "book it", "deposit", "say the word")
 JOB_REPORT = ("The quietest dryer in the tests was the second one, sir. "
               "I could book it for you if that works. Say the word.")
-ASK_AWAY = "did you log anything while I was at school today?"
+ASK_AWAY = "did you log anything while I was at work today?"
 
 
 def _load_skill():

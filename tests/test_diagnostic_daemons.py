@@ -922,7 +922,7 @@ class CrashWatchLoopTests(_Base):
         # copy already on disk, and the `new_head > last_seen` persist gate cannot
         # repair it: a real DWORD head (~51k) is never > 10**12. Measured symptom —
         # alive_ts refreshed every 30s for 26 min while last_poll_ts stayed frozen
-        # at 2026-05-28T12:11:41 and detections stayed 0. Permanently blind.
+        # at 2026-05-28 and detections stayed 0. Permanently blind.
         #
         # NOTE ON TEST DESIGN: the poison value is byte-identical to the re-seed
         # sentinel, so "the scanner saw 10**12" proves NOTHING — that is equally

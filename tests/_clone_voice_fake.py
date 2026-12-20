@@ -273,7 +273,7 @@ class ProfileDir:
         self._tmp.cleanup()
 
 
-# ── The live pattern of 2026-10-04 10:36-10:37 ────────────────────────────
+# ── The live pattern of 2026-10-04 ────────────────────────────
 # Taken from the clone server's own log of that morning (one render at a
 # time; "render" = its time on the server, "audio" = the clip's length) and
 # the JARVIS session log. The text is made up; every length is the live one

@@ -797,7 +797,7 @@ _WEDGED_CACHE_SEC = 90.0
 # runtime is closed (2026-10-02). Every PyKinectRuntime binds the ONE
 # process-wide sensor (GetDefaultKinectSensor) and its close() calls
 # IKinectSensor::Close() on it, which is NOT reference-counted: measured
-# 2026-10-02 16:34 (scratchpad kinect_lab/shared_close_probe.py), two runtimes
+# 2026-10-02 (scratchpad kinect_lab/shared_close_probe.py), two runtimes
 # held the same sensor pointer and closing the first stopped the second's
 # colour, body and depth frames at once (30/30/30 frames in the second before,
 # 0/0/0 in the 2 s after). The reset used to null the cell, release its lock,

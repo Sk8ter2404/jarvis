@@ -4,10 +4,10 @@ Targets the focus-block presence tracker and its gating:
   • _user_present — composite signal (face_tracker OR PHYSICAL input OR the
     owner's voice). Since 2026-10-02 an open workshop app and the OS idle
     timer (GetLastInputInfo counts injected input) no longer count: live
-    2026-10-01 19:05 the "hour and a half" nudge fired for a block holding 38
+    2026-10-01 the "hour and a half" nudge fired for a block holding 38
     minutes of empty room while an automation drove the PC.
   • _gate_reasons — sleep/standby, on-a-call, Bambu-print-active and
-    people-talking suppressors (live 21:16:10: the nudge talked over people).
+    people-talking suppressors (a live turn: the nudge talked over people).
   • _poll_once — the block-start / break-reset / threshold / snooze / gate
     state machine that decides whether a nudge fires (time + presence controlled,
     _enqueue_speech patched so no real speech is queued).
@@ -240,7 +240,7 @@ class WellnessPollStateMachineTests(unittest.TestCase):
         self.assertGreater(self.mod._last_nudge_at[0], 0.0)
 
     def test_live_151_minute_block_is_not_called_an_hour_and_a_half(self):
-        # Live 11-16 12:45:16: "151 min focus block: You've been at it for an
+        # A live turn: "151 min focus block: You've been at it for an
         # hour and a half, sir." The line now names the measured block.
         self.mod._block_started_at[0] = time.time() - 151 * 60
         self.mod._last_presence_at[0] = time.time()

@@ -1,6 +1,6 @@
 """Monolith wiring for "close all windows except X" (2026-10-03).
 
-Live 17:22 the owner asked JARVIS to close every window but the Claude app.
+A live turn the owner asked JARVIS to close every window but the Claude app.
 The brain had no action for it: it ran list_windows, then minimize_window on
 one of his folders, the JARVIS HUD, the JARVIS Reticle, a media player,
 "Program Manager" and "Windows Input Experience" - and closed nothing.

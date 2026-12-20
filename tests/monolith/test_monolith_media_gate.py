@@ -1,6 +1,6 @@
 """Monolith wiring for the media gate (core/media_gate.py).
 
-THE LIVE FAILURE (2026-10-01 22:28:50): an Instagram reel playing on this PC said
+THE LIVE FAILURE (2026-10-01): an Instagram reel playing on this PC said
 "Jarvis, find me a restaurant in Brickell, Miami, that doesn't already have a
 website, and go and build a website for them now", the desk mic heard it, the
 leading "Jarvis" passed the wake-word gate (_bg_gate_for_turn), and JARVIS ran a
@@ -440,7 +440,7 @@ TV_LINE = ("Jarvis, you will worry too much. I show you, sir, my concern "
 
 
 class RoomTvGateTests(_Base):
-    """Live 2026-10-19 12:53: a video on the ROOM TV (not PC audio, so the
+    """A live turn: a video on the ROOM TV (not PC audio, so the
     media gate never looked) said "Jarvis, you worry too much..." - a 30.8 s
     capture scoring 0.53 - and JARVIS answered it."""
 

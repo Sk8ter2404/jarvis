@@ -1077,7 +1077,7 @@ class AnticipationSchedulerLoopTests(_EngineTestBase):
         self.assertIn("last_proactive_at", saved)
 
     # v3.0.10 (ARRIVAL_QUIET_MINUTES, core/arrival_quiet.py). Live
-    # 2026-10-29 07:22:48 a pattern offer landed 45 s after the arrival
+    # 2026-10-29 a pattern offer landed 45 s after the arrival
     # briefing (07:22:03), between the recap and a stretch nudge.
     def _offer_run(self, *, quiet_minutes, arrived_ago_s):
         import core.arrival_quiet as aq
@@ -1260,7 +1260,7 @@ class _FollowupWindow:
 
 
 class AnticipationAlreadyThereAndAnswerableTests(_EngineTestBase):
-    """NEW #17 (live 2026-10-01 22:19:30): "You typically check Claude around
+    """NEW #17 (a live turn): "You typically check Claude around
     now, sir — anything you'd like me to peek at?" The Claude window had been
     in the foreground all evening (_scheduler_loop computed `focused` and never
     compared it with the offer), and the line ended in a question that, in

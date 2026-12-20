@@ -77,7 +77,7 @@ def register(actions: dict) -> None:
         """Owner decision 2026-12-11, "timed reminders stay as timers": when
         his own words this turn named a relative time ("remind me in 20
         minutes to check the laundry") but the model sent add_reminder with
-        the time dropped (live 13:43 / 13:44), set a labelled timer instead
+        the time dropped (a live turn), set a labelled timer instead
         of an untimed list item. "" when nothing was redirected. Never
         raises."""
         if _redirecting[0]:

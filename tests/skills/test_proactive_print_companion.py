@@ -887,7 +887,7 @@ class PrintCompanionTransitionTests(PrintCompanionMixin, unittest.TestCase):
         self.assertIn("past PLA prints have failed about 90%", msg)
         self.assertNotIn("this size", msg)   # a size it does not know
 
-    # Live 2026-10-28 10:20:52 (Bambu Studio's default plate name, no layer
+    # A live turn (Bambu Studio's default plate name, no layer
     # count): "Sir, a heads-up — past UNKNOWN prints around this size have
     # failed about 33% of the time across 3 attempts."
     LIVE_STATE = {"filename": "0.2mm layer, 2 walls, 15% infill",

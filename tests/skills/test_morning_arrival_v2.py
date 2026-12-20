@@ -593,7 +593,7 @@ class StateIOTests(unittest.TestCase):
 # 2026-11-17: the briefing is "heard" only once spoken (core/queue_receipts)
 # ─────────────────────────────────────────────────────────────────────────
 class HeardReceiptTests(unittest.TestCase):
-    """Live 11-17 06:35:30 the briefing was queued, held for 9.5 hours and
+    """A live turn the briefing was queued, held for 9.5 hours and
     dropped as too old (16:02:41) - while _mark_fired had counted the morning
     as briefed from the moment it was queued."""
 
@@ -1122,7 +1122,7 @@ class GatherAndFireTests(unittest.TestCase):
             brain_warmup.note_start()
 
     def test_a_timed_out_section_is_not_called_nothing_of_note(self):
-        # Live 2026-11-05 10:54:24.
+        # A live turn.
         self._warming(False)
         self._sections(self._slow(0.3))
         with mock.patch.object(self.mod, "SECTION_TIMEOUT_SECONDS", 0.02):
@@ -1316,7 +1316,7 @@ class GatherAndFireTests(unittest.TestCase):
         mark.assert_called_once_with("presence", queued=True)
 
     def test_fire_arrival_starts_the_arrival_quiet(self):
-        # v3.0.10 (ARRIVAL_QUIET_MINUTES): live 2026-10-29 07:22:03 the
+        # v3.0.10 (ARRIVAL_QUIET_MINUTES): a live turn the
         # briefing was followed by an offer and a nudge inside 81 s.
         import core.arrival_quiet as aq
         with mock.patch.object(aq, "_arrived_at", [0.0]),              mock.patch.object(self.mod, "_already_fired_today", return_value=False),              mock.patch.object(self.mod, "_chain_morning_briefing_fired_today", return_value=False),              mock.patch.object(self.mod, "_daily_briefing_heard_today", return_value=False),              mock.patch.object(self.mod, "_build_briefing", return_value="[intent:briefing] hi"),              mock.patch.object(self.mod, "_enqueue_speech"),              mock.patch.object(self.mod, "_mark_fired"):

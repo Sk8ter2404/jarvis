@@ -2,7 +2,7 @@
 """
 JARVIS holographic HUD v2 — Iron Man arc-reactor ring (PyQt6).
 
-Spec: jarvis_todo.md 2026-05-29 09:18 (holographic_hud_v2). Upgrades the
+Spec: jarvis_todo.md 2026-05-29 (holographic_hud_v2). Upgrades the
 existing holographic_overlay skill with a *permanent* arc-reactor-style
 ring graphic rendered with PyQt6 + QGraphicsView (cyan glow shaders to
 match the MCU aesthetic) instead of the tkinter canvases the v1 overlays

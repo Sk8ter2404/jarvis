@@ -673,7 +673,7 @@ class ListTimersIsTheStoreTests(unittest.TestCase):
 
 
 class TimerLabelGroundingTests(unittest.TestCase):
-    """F1 (v3.0.6). Live 2026-10-28 17:53: "set a timer for three minutes" ->
+    """F1 (v3.0.6). A live turn: "set a timer for three minutes" ->
     [ACTION: set_timer, 3 minutes | check the oven] - the model copied the
     prompt's only example and the timer would have fired "Reminder, sir -
     check the oven". During an owner turn a label he never said is dropped

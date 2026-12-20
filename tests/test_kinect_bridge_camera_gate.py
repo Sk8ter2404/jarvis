@@ -223,7 +223,7 @@ class KinectOpensGoThroughTheGateTests(unittest.TestCase):
                                 kb._SERVICE_RECHECK_S - 1.0)
 
     def _dies_on_open(self):
-        """The 2026-09-29 19:39-19:59 pattern: the open verifies a frame,
+        """The 2026-09-29 pattern: the open verifies a frame,
         then the sensor drops off USB; ~4 s later both streams are stale and
         the bridge resets its runtime."""
         rt, err = kb.get_runtime()

@@ -116,7 +116,7 @@ def is_running() -> bool:
     The old test -- "the session log was written in the last 15 s" -- misfires on
     an idle JARVIS, which only logs 'Listening…' about every 20 s: the driver then
     ran _boot_jarvis.ps1, whose first step KILLS the running instance (seen live
-    2026-09-29 14:57, mid test-sweep). Log freshness is now only the fallback when
+    2026-09-29, mid test-sweep). Log freshness is now only the fallback when
     processes cannot be listed."""
     pids = _prod_jarvis_pids()
     if pids is not None:

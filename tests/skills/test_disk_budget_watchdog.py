@@ -155,7 +155,7 @@ class WatchdogCreditsCheckTests(unittest.TestCase):
 
 
 class WatchdogCreditsRepeatTests(unittest.TestCase):
-    """Live 11-16 02:01 -> 11-17 16:02: "credit balance is down to 7.10
+    """A live turn -> 11-17 16:02: "credit balance is down to 7.10
     dollars" 8 times in 38 h, the balance unchanged, 6 restarts. The 4 h
     cooldown lived in memory and no announced balance was kept."""
 

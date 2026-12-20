@@ -1,4 +1,4 @@
-"""v3.0.6 prompt rules from the 2026-10-28 17:53-18:10 human-style live test.
+"""v3.0.6 prompt rules from the 2026-10-28 human-style live test.
 
 Each rule is read through the REAL router entry the live local turn uses
 (core.prompt_router.slim_pc_control for the stable core, turn_pc_block for
@@ -57,7 +57,7 @@ class TimerExampleTests(unittest.TestCase):
 
 
 class AlarmWordingTests(unittest.TestCase):
-    """2026-11-12 17:03:22: "set an alarm for 422" was answered with a
+    """2026-11-12: "set an alarm for 422" was answered with a
     question about the number. The skill reads the time; the model hands his
     words over. Every example argument shown must be one the skill reads."""
 

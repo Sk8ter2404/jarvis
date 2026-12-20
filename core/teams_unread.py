@@ -1,6 +1,6 @@
 """core/teams_unread.py - "any messages I missed?" answered from a real reading.
 
-Live 2026-11-05 14:43: asked by the owner about missed messages, JARVIS said he had no
+A live turn: asked by the owner about missed messages, JARVIS said he had no
 way to check, and in the same reply gave a count of unread Teams messages that
 no code had read. This module holds the pure parts of the teams_unread action
 (skills/ms_graph.py): which words ask for it, and the sentence it speaks from

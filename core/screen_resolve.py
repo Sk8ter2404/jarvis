@@ -3,7 +3,7 @@ from TEXT alone (2026-10-05).
 
 WHY THIS EXISTS
 ===============
-Live 00:28:23 "click that Mr. Beast video": JARVIS had no way to read the
+A live turn "click that Mr. Beast video": JARVIS had no way to read the
 YouTube grid it had just opened, so the brain searched YouTube instead and
 played a different video in a new window on another monitor. Every element
 a click could want is already named by Windows (UI Automation) or readable

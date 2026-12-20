@@ -80,7 +80,7 @@ def _drives_screen(n: str) -> bool:
 REPEAT_LIMIT = 3          # the same (name, arg) this many times in a chain
 
 # Actions that CHANGE something he can hear or see (transport, play, volume)
-# (v3.0.38 live retest 2026-12-14 02:00:06-29: "skip this song" ran
+# (v3.0.38 live retest 2026-12-14: "skip this song" ran
 # next_song NINE times in one chain - each result named a new song, so no
 # repeat guard fired, and the x3 repeat below was shadow only). The same
 # effect with the same argument a SECOND time in one chain is never a step
@@ -228,7 +228,7 @@ class LoopGuard:
         return f"ping-pong {n0}/{n1}"
 
 
-# Screen reads (v3.0.1, live 2026-10-27 20:41:30-36): "Enough and awesome."
+# Screen reads (v3.0.1, a live turn): "Enough and awesome."
 # (misheard) -> web_search, then see_screen, read_screen left, read_screen
 # left - three reads of the same Google page in one turn, each round's reply
 # a guess about it, until the success-repeat break and a close-out. The old

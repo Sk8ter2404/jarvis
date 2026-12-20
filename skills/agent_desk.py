@@ -2,8 +2,8 @@
 (v3 W19, 2026-10-27, owner reels 7 + 8).
 
 JARVIS only READS the Agent Office (the owner's pixel-art office that watches
-every Claude chat and sub-agent; D:/Nextcloud/Pictures/Claude Code/Agent-Office,
-spec in its SPEC.md, "State JSON"): one GET of AGENT_OFFICE_URL + /api/state,
+every Claude chat and sub-agent; its folder is the owner's own, its spec is
+SPEC.md, "State JSON"): one GET of AGENT_OFFICE_URL + /api/state,
 2 s timeout, nothing written, nothing started. No Claude Code hook is installed
 and ~/.claude/settings.json is never touched - the Office already watches the
 transcripts, so JARVIS asks it.
@@ -11,17 +11,17 @@ transcripts, so JARVIS asks it.
   * agents_status (SPEAK_VERBATIM) - at most three short sentences: how many
     chats are working or waiting, who is waiting on the owner and since when,
     and any alarms. "anything waiting on me" (arg "waiting") narrows it to the
-    needs_braden list. Any other arg is a chat's NAME (3.0.1, live 2026-10-27
+    needs_owner list. Any other arg is a chat's NAME (3.0.1, live 2026-10-27
     "is Ultron online?" got "I can't confirm that"): that one chat's status,
     how long and its activity; no match says so, then the overall summary.
     The Office not running answers "The Agent Office isn't running, sir."
   * Optional proactive line (AGENT_DESK_ANNOUNCE, default off): a NEW
-    needs_braden item is announced once through proactive_announce - debounced
+    needs_owner item is announced once through proactive_announce - debounced
     (it must still be there on the next poll, one line per GAP_S, at most four
     an hour), held in the PHONE_PING quiet hours, and a restart never
     re-announces what was already waiting.
 
-Everything that comes out of the Office (session names, activity, needs_braden
+Everything that comes out of the Office (session names, activity, needs_owner
 text, alarm text) is DATA from outside JARVIS. It is scrubbed (credential
 shapes), stripped of emoji and of every bracket / "ACTION" token, clipped, and
 only ever SPOKEN: agents_status is a SPEAK_VERBATIM action, so describe()'s
@@ -79,7 +79,7 @@ PROMPT_EXAMPLES = (
 
 _lock = threading.Lock()
 _stop = threading.Event()
-_seen: dict = {}          # key -> ts: needs_braden items already known / said
+_seen: dict = {}          # key -> ts: needs_owner items already known / said
 _pending: set = set()     # keys seen once, announced only if seen again
 _baselined = [False]
 _sent_at: list = []       # timestamps of proactive lines
@@ -244,14 +244,59 @@ def since_phrase(ts, now=None) -> str:
 
 
 # ── digesting the state ────────────────────────────────────────────────
-_WAIT_STATES = ("waiting_braden", "waiting_permission")
+# State keys, v3.0.41: the Office board used to name its keys after the owner
+# ("needs_<name>" list, "waiting_<name>" status, "needs_<name>" alarm kind).
+# They are now needs_owner / waiting_owner. Both generations are READ (any
+# other needs_<word> / waiting_<word> is the old spelling), the new ones are
+# the ones written about in this skill.
+NEEDS_KEY = "needs_owner"
+WAITING_STATUS = "waiting_owner"
+_OLD_NEEDS_RE = re.compile(r"^needs_[a-z]+$")
+_OLD_WAITING_RE = re.compile(r"^waiting_[a-z]+$")
+_WAIT_STATES = (WAITING_STATUS, "waiting_permission")
+
+
+def _needs_items(state: dict) -> list:
+    """The board's "needs the owner" list: the new key plus an old-style one,
+    each item once."""
+    out, seen = [], set()
+    keys = [NEEDS_KEY] + sorted(k for k in state
+                                if isinstance(k, str) and k != NEEDS_KEY
+                                and _OLD_NEEDS_RE.match(k))
+    for key in keys:
+        for it in _items(state.get(key)):
+            sig = (str(it.get("source")), str(it.get("what")), str(it.get("since")))
+            if sig in seen:
+                continue
+            seen.add(sig)
+            out.append(it)
+    return out
+
+
+def _is_waiting_status(status) -> bool:
+    st = str(status or "").strip().lower()
+    return st in _WAIT_STATES or (
+        st != "waiting_permission" and _OLD_WAITING_RE.match(st) is not None)
+
+
+def _canon_status(status) -> str:
+    st = str(status or "").strip().lower()
+    return WAITING_STATUS if _is_waiting_status(st) and st != "waiting_permission" else st
+
+
+def _canon_alarm_kind(kind) -> str:
+    k = str(kind or "").strip().lower()
+    if k != NEEDS_KEY and k not in _ALARM_WORDS and _OLD_NEEDS_RE.match(k):
+        return NEEDS_KEY
+    return k
+
 _ALARM_WORDS = {
     "stuck": ("a stuck chat", "stuck chats"),
     "clash": ("a file clash", "file clashes"),
     "gpu_contention": ("GPU contention", "GPU contention alarms"),
     "error": ("an error", "errors"),
     "runaway": ("a runaway agent", "runaway agents"),
-    "needs_braden": ("something waiting on you over an hour",
+    NEEDS_KEY: ("something waiting on you over an hour",
                      "things waiting on you over an hour"),
 }
 
@@ -262,17 +307,17 @@ def _items(value) -> list:
 
 def waiting_list(state: dict) -> list:
     """The things waiting on the owner as ``[{"who", "what", "since"}]``,
-    oldest first: the needs_braden board plus any chat whose own status says
+    oldest first: the needs_owner board plus any chat whose own status says
     it is waiting (de-duplicated by name)."""
     out, seen = [], set()
-    for it in _items(state.get("needs_braden")):
+    for it in _needs_items(state):
         who = clean(it.get("source"), 40, head_only=True) or "a chat"
         seen.add(who.lower())
         out.append({"who": who, "what": clean(it.get("what"), 70),
                     "since": _num(it.get("since"))})
     claude = state.get("claude") if isinstance(state.get("claude"), dict) else {}
     for s in _items(claude.get("sessions")):
-        if s.get("status") in _WAIT_STATES:
+        if _is_waiting_status(s.get("status")):
             who = clean(s.get("name"), 40, head_only=True) or "a chat"
             if who.lower() in seen:
                 continue
@@ -311,7 +356,7 @@ def _alarm_sentence(state: dict) -> str:
     counts: dict = {}
     first_what: dict = {}
     for a in _items(state.get("alarms")):
-        k = str(a.get("kind") or "").strip().lower()
+        k = _canon_alarm_kind(a.get("kind"))
         counts[k] = counts.get(k, 0) + 1
         if k not in first_what:
             first_what[k] = clean(a.get("what"), 60)
@@ -371,7 +416,7 @@ _FOCUS_RE = re.compile(r"(?i)\b(wait|waiting|need|needs|me|mine|attention)\b")
 _STATUS_WORDS = {
     "working": "working",
     "idle": "idle",
-    "waiting_braden": "waiting on you",
+    WAITING_STATUS: "waiting on you",
     "waiting_permission": "waiting on you",
     "error": "in an error state",
 }
@@ -417,7 +462,7 @@ def _find_chats(state: dict, query: str) -> list:
 
 def _chat_phrase(session: dict, now) -> str:
     """"online and working for 12 minutes" / "offline" for one chat."""
-    status = str(session.get("status") or "").strip().lower()
+    status = _canon_status(session.get("status"))
     since = since_phrase(session.get("since"), now)
     if status == "offline":
         return ("offline " + since).strip()
@@ -464,7 +509,7 @@ def agents_status(arg: str = "") -> str:
     return describe(state, focus_waiting=bool(_FOCUS_RE.search(str(arg or ""))))
 
 
-# ── proactive line for NEW needs_braden items ──────────────────────────
+# ── proactive line for NEW needs_owner items ──────────────────────────
 def _minutes(hhmm, default: int) -> int:
     try:
         h, m = str(hhmm).strip().split(":")

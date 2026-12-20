@@ -1,6 +1,6 @@
 """What game mode is allowed to CALL a failure — skills/game_mode.py:_classify.
 
-THE BUG THESE PIN (measured on the owner's box, 2026-09-04 21:19, mid-match)
+THE BUG THESE PIN (measured on the owner's box, 2026-09-04, mid-match)
 
     GET http://127.0.0.1:11434/api/ps  ->  {"models": []}
 

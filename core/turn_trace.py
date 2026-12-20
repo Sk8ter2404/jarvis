@@ -171,7 +171,7 @@ def begin() -> None:
     turn was open ride with this turn (see observe). Never raises.
 
     An ABANDONED collector (begun, never committed) keeps its shadow lines:
-    they go back into the carry first. Live 2026-10-28 15:55: the "would skip
+    they go back into the carry first. A live turn: the "would skip
     (command)" line carried into the 15:55:10 VAD break, that break was
     dropped as noise (no [turn-timing] emit, so no commit), and the next VAD
     break at 15:55:17 wiped it - W09's trace count read 9 against 115 log

@@ -104,7 +104,7 @@ class NeverInventsTests(_Base):
 
 
 class LearnedFallbackTests(_Base):
-    """Live 2026-11-16 23:58: "I don't have a project list yet" while learned
+    """A live turn: "I don't have a project list yet" while learned
     projects sat in memory. The fallback says they are unconfirmed, names at
     most three, and never answers a question that names a project."""
 

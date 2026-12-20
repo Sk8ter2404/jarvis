@@ -1,6 +1,6 @@
 """core.room_noise - "how bad is the background noise?" from a READING.
 
-Live 2026-10-19 10:45 the answer was an invented "roughly 42% of the current
+A live turn the answer was an invented "roughly 42% of the current
 audio is non-essential interference". No mic or audio session is touched:
 capture and the PC peak are fakes.
 

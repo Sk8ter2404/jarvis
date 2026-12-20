@@ -1,6 +1,6 @@
 """Monolith wiring for the Claude hand-off the STT mis-heard (2026-10-28).
 
-Live 15:58 (session_2026-10-28_12-55-29.log): after a manual search JARVIS
+A live turn (session_2026-10-28_12-55-29.log): after a manual search JARVIS
 asked "shall I read them to you?", and the owner said "No, just pass over to
 Claude for me." Parakeet heard "Clog"; no route claimed it, the brain sent
 [ACTION: browser_task, pass over to Clog] and the browser agent searched

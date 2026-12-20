@@ -1259,7 +1259,7 @@ class PulseLoopTests(unittest.TestCase):
             self.assertFalse(self.mod._urgent_reason("cpu", {"cpu_pct": 99}))
             self.assertTrue(self.mod._urgent_reason("bambu_fail", {}))
 
-    # The live pulse behind 2026-10-28 10:27:53 (memory's own alert had gone
+    # The live pulse behind 2026-10-28 (memory's own alert had gone
     # out from system_monitor within the hour, so "ram" was cooling down).
     LIVE_1027 = {"cpu_pct": 38.0, "cpu_temp_c": 67.0, "ram_pct": 94.0,
                  "gpu_util_pct": 8.0, "active_apps": 12,
@@ -1608,7 +1608,7 @@ _PMON_SAMPLE = """\
 
 
 class PulseLiveGpuAlertTests(unittest.TestCase):
-    """NEW #10 (live 2026-10-01 19:36:35, owner away): "GPU pinned at 100
+    """NEW #10 (a live turn, owner away): "GPU pinned at 100
     percent, sir. CPU ..., GPU working hard at 100 percent, ... Anything
     further?" The load was the shared local model server (llama-server on the
     3090, busy for another client), the alert came from ONE sample, the line
@@ -1832,7 +1832,7 @@ class PulseLiveGpuAlertTests(unittest.TestCase):
 
 
 
-# ─── the asked-for pulse at high RAM (live 2026-10-28 15:59:28) ──────────
+# ─── the asked-for pulse at high RAM (a live turn) ──────────
 _GB = 1024 ** 3
 
 
@@ -2056,7 +2056,7 @@ class PulseAskedAtHighRamTests(unittest.TestCase):
                     self.assertIn("that's me thinking", out)
                 self.assertTrue(out.endswith("Anything further?"), out)
 
-    # ── v3.0.6: the GPU on an asked-for pulse (live 2026-10-28 17:54:26) ──
+    # ── v3.0.6: the GPU on an asked-for pulse (a live turn) ──
     LIVE_1754_QUESTION = "Jarvis, how's the computer doing?"
     LIVE_1754_PULSE = {"cpu_pct": 28.0, "cpu_temp_c": 65.0, "ram_pct": 73.0,
                        "gpu_util_pct": 97.0, "disk_free_gb": 500.0,
@@ -2159,7 +2159,7 @@ class PulseAskedAtHighRamTests(unittest.TestCase):
 
 
 class PulseWhyIsRamHighTests(unittest.TestCase):
-    """v3.0.7 G1/G1b. Live 2026-10-28 18:53 "Why is the RAM so high?" at 82 %
+    """v3.0.7 G1/G1b. A live turn "Why is the RAM so high?" at 82 %
     (under RAM_ABNORMAL_PCT 88) -> [ACTION: system_pulse] opened with the
     all-nominal line, left the GPU load (the local model answering this very
     turn) unexplained, and put any memory users at the very end. Driven
@@ -2528,7 +2528,7 @@ class PulsePythonLabelTests(unittest.TestCase):
 
 
 class PulseFreeMemoryTests(unittest.TestCase):
-    """free_memory (2026-11-17): live 2026-11-16 12:11:36 "try to clear the
+    """free_memory (2026-11-17): a live turn "try to clear the
     ram" had no action, and the model's reply blamed missing permissions.
     The answer is read-only and honest; the end-to-end routes are in
     tests/monolith/test_monolith_free_memory.py."""

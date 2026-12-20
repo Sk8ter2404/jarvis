@@ -1,6 +1,6 @@
 """'Play my song from earlier' replays the owner's last media request.
 
-Live 2026-10-26 20:08: "Jarvis, just play my damn song from earlier." - three
+A live turn: "Jarvis, just play my damn song from earlier." - three
 minutes after "play famous last words on YouTube on the left monitor" - and
 the brain emitted [ACTION: play_music, song:/earlier]: Apple Music played a
 track literally titled "Earlier". The replay deque (_action_history) keeps

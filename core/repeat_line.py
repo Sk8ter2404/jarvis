@@ -1,7 +1,7 @@
 """core/repeat_line.py - "what did you say?" gets the last line, word for word
 (v3.0.11, REPEAT_LAST_LINE).
 
-Live 2026-11-05 14:57:42 "Jarvis, what did you say?" went to the brain, which
+A live turn "Jarvis, what did you say?" went to the brain, which
 retold an earlier action result ("I've just confirmed your identity via the
 camera, sir. That's you, sir.") instead of the sentence JARVIS had just said.
 A request to hear a line again needs no brain: LastLine keeps what was last
@@ -15,7 +15,7 @@ check does not need:
     line (SHORT_ASK_WINDOW_S). The others count for ASK_WINDOW_S; after that
     there is nothing fresh to repeat and the old path answers.
 And one widening: a swear in the ask ("the fuck did you just say?", "what the
-hell was that") still asks for the line. Live 2026-11-10 16:09:10 that line
+hell was that") still asks for the line. A live turn that line
 reached the brain, which ran butterbot_banter. The mood check keeps counting
 the swear: only this module reads the calmed text.
 
@@ -92,7 +92,7 @@ class LastLine:
             when = time.time() if now is None else float(now)
             with self._lock:
                 # Measured from the FIRST sentence (2026-11-12): measured
-                # from the newest one the window slid, and live 11-10 16:31
+                # from the newest one the window slid, and a live turn
                 # "repeat yourself" replayed 40 s stitched from an answer,
                 # an apology, a joke and a browser result.
                 if (self._parts and turn == self._turn

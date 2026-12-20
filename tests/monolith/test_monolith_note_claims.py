@@ -1,7 +1,7 @@
 """The "I've noted that for your presentation" false claim (v3.0.7,
 "noted-claim").
 
-Live 2026-10-28 19:12 on 3.0.5: a remark not meant for JARVIS, heard inside
+A live turn on 3.0.5: a remark not meant for JARVIS, heard inside
 the follow-up window, got "Certainly, sir. I've noted that for your
 presentation." and no note, memory or list action ran. The reactive claim
 check passed it (no note family), so it was spoken.

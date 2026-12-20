@@ -8,7 +8,7 @@ logs finding 1 and 3; hands finding 1), light tier.
     "time to play Fortnite" -> game_mode_on + launch_app;
   * a YouTube search whose query is only "YouTube" opens the home page
     (16:12:48 "open YouTube." played a random Short);
-  * "did you log anything while I was at school" is the away recap
+  * "did you log anything while I was at work" is the away recap
     (16:02:13), core/owner_presence;
   * built-in STT name fixes: Yetsi -> Etsy (private names stay in user settings);
   * the face loop skips its per-pass Kinect feed step while the hand-tracker
@@ -244,7 +244,7 @@ class YouTubeHomeTests(unittest.TestCase):
 # ── 5. the away question ────────────────────────────────────────────────────
 class AwayRecapAskTests(unittest.TestCase):
     def test_live_and_paraphrased_asks(self):
-        for t in ("did you log anything while I was at school today?",
+        for t in ("did you log anything while I was at work today?",
                   "Jarvis, did anything happen while I was away?",
                   "what happened while I was gone",
                   "anything come up while I was out?",
@@ -257,7 +257,7 @@ class AwayRecapAskTests(unittest.TestCase):
                   "did my print finish while I was away",
                   "what did I miss", "did you log anything",
                   "what happened in the game while I was away",
-                  "I was away at school", "", None):
+                  "I was away at work", "", None):
             self.assertFalse(op.is_away_recap_ask(t), t)
 
     def test_answer_line(self):

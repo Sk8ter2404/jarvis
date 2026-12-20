@@ -1,6 +1,6 @@
 """core/arrival_quiet.py - a short quiet period after he arrives (v3.0.10).
 
-Live 2026-10-29 07:21-07:23 he walked in to the "while you were away" recap,
+A live turn he walked in to the "while you were away" recap,
 the morning briefing, an anticipation pattern offer and a screen-watch
 stretch nudge inside 90 seconds. The arrival briefing (skills/daily_briefing/
 arrival_v2._fire_arrival) now stamps the moment here, and the skills that

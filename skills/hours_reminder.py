@@ -255,7 +255,7 @@ def register(actions: dict) -> None:
     def hours_submitted(_: str = "") -> str:
         """"my hours are in": the period due now (or due most recently) is
         marked turned in, so hours_status and the Monday reminder skip it
-        until the next period (owner 2026-12-11 16:52). Saved in
+        until the next period (owner 2026-12-11). Saved in
         data/hours_reminder.json; a failed save says so."""
         today = _now().date()
         # Friday to Sunday before an hours day: the period ending now,

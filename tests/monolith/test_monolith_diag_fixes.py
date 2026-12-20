@@ -164,7 +164,7 @@ class TimerListShortcutTests(_ShortcutBase):
         self.lister.assert_not_called()
 
     def test_time_left_on_that_after_a_timer_turn(self):
-        # Live 2026-12-11 13:40: the bare "on that" reached the model, which
+        # A live turn: the bare "on that" reached the model, which
         # invented a time left and then apologised - two answers.
         self.bc.conversation_history.extend([
             {"role": "user", "content": "set a timer for 10 minutes"},

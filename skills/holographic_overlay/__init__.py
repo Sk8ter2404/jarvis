@@ -8,7 +8,7 @@ auxiliary renderer scripts can live alongside the manager. The package
 __init__ still owns all of the existing register() / action wiring —
 unchanged from when this was a flat module — and adds one new
 sub-renderer at `skills/holographic_overlay/hud_v2.py` (the Stark-style
-top-monitor status ring; spec 2026-05-30 05:23 overnight).
+top-monitor status ring; spec 2026-05-30 overnight).
 
 Manages multiple on-screen reactor surfaces:
 
@@ -18,7 +18,7 @@ Manages multiple on-screen reactor surfaces:
 
   2. hud/holo_workshop_canvas.py — a compact 3D-style rotating arc
      reactor anchored to the corner of the top monitor. Spec:
-     jarvis_todo.md 2026-05-27 10:38 (holo_workshop_canvas). Auto-shows
+     jarvis_todo.md 2026-05-27 (holo_workshop_canvas). Auto-shows
      when JARVIS is thinking/speaking so the user has a constant visual
      presence indicator; also exposed via `arc_reactor on/off/pulse`
      voice commands. Distinct from the fullscreen overlay because that
@@ -49,7 +49,7 @@ Auto-show behavior:
 Both renderer subprocesses auto-exit when their parent JARVIS process
 dies, so we don't strictly need to manage their lifecycle on shutdown.
 
-Voice triggers — arc-reactor status HUD (2026-05-29 16:35 overnight):
+Voice triggers — arc-reactor status HUD (2026-05-29 overnight):
   • arc_reactor_status / arc_reactor_status_on / status_hud / status_ring
         → spawn the four-quadrant CPU/RAM/GPU/NET ring + Bambu inner ring
           on the top monitor (click-through, top-left corner).
@@ -59,7 +59,7 @@ Voice triggers — arc-reactor status HUD (2026-05-29 16:35 overnight):
   default — replaces the text status_panel_strip visually but is purely
   additive, so the user opts in).
 
-Voice triggers — Stark status ring (2026-05-30 05:23 overnight — hud_v2):
+Voice triggers — Stark status ring (2026-05-30 overnight — hud_v2):
   • stark_status_ring / hud_v2 / status_ring_v2 / show_status_ring_v2
         → spawn the top-center reactor ring with live CPU/RAM/GPU, current
           track, next calendar event, Bambu print %, and a glowing
@@ -100,7 +100,7 @@ from core.atomic_io import _atomic_write_json  # noqa: E402
 _OVERLAY_SCRIPT = os.path.join(_PROJECT_DIR, "hud", "jarvis_holo.py")
 
 # Holographic HUD v2 — Iron Man arc-reactor ring (PyQt6 + QGraphicsView).
-# Spec: jarvis_todo.md 2026-05-29 09:18 (holographic_hud_v2). Runs as its
+# Spec: jarvis_todo.md 2026-05-29 (holographic_hud_v2). Runs as its
 # own subprocess so v1 (tkinter, full-screen cinematic) and v2 (PyQt6,
 # permanent arc-reactor panel) can be engaged independently.
 _HOLO_HUD_V2_PROCESS = None
@@ -117,7 +117,7 @@ _HOLO_HUD_V2_MARGIN = 40  # px from the top of the top monitor
 # replaces the generic status_panel_strip with system_pulse data
 # (CPU/RAM/GPU/network) rendered as four outer arcs around a central
 # core plus an inner Bambu print-progress ring. Spec: jarvis_todo.md
-# 2026-05-29 16:35 (overnight). Independent subprocess so the user can
+# 2026-05-29 (overnight). Independent subprocess so the user can
 # toggle it on its own without disturbing the sibling reactors.
 _ARC_STATUS_PROCESS = None
 _ARC_STATUS_LOCK = threading.Lock()
@@ -197,7 +197,7 @@ _BAMBU_CAMERA_USER_OFF = False
 
 # Workshop HUD — persistent top-right corner widget (arc reactor +
 # CPU/RAM bars + bambu progress + rotating "monitoring" status line).
-# Spec: jarvis_todo.md 2026-05-27 12:15 (workshop_hud).
+# Spec: jarvis_todo.md 2026-05-27 (workshop_hud).
 _WORKSHOP_HUD_PROCESS = None
 _WORKSHOP_HUD_LOCK = threading.Lock()
 _WORKSHOP_HUD_SCRIPT = os.path.join(_PROJECT_DIR, "hud", "workshop_hud.py")
@@ -209,7 +209,7 @@ _WORKSHOP_HUD_MARGIN = 20  # px from the top-right corner of the top monitor
 
 # Workshop print monitor HUD — Stark-style top-center panel summarising
 # the H2D print state whenever the user is in the workshop OR a print is
-# active. Spec: jarvis_todo.md 2026-05-29 23:27 (overnight). Sibling to
+# active. Spec: jarvis_todo.md 2026-05-29 (overnight). Sibling to
 # the existing bambu_h2d_overlay but visually distinct (cyan-accent Stark
 # panel) and triggered by a richer set of conditions (CAD-window focus
 # OR active print) so the user always has a glanceable surface for the
@@ -1688,7 +1688,7 @@ def _act_arc_status_status(_: str = "") -> str:
 # ──────────────────────────────────────────────────────────────────────────
 #  Stark status ring (hud_v2) — top-center arc reactor with CPU/RAM/GPU,
 #  now-playing, next calendar event, Bambu %, and a glowing speech-state
-#  core. Spec: jarvis_todo.md 2026-05-30 05:23 (overnight). Sibling to
+#  core. Spec: jarvis_todo.md 2026-05-30 (overnight). Sibling to
 #  arc_reactor_status_hud (top-left) but visually distinct — full Stark
 #  reactor disc with a four-region peripheral layout (track top-center,
 #  calendar bottom-center, bambu inner ring, speech-state pulse core).
@@ -1882,7 +1882,7 @@ def register(actions: dict):
     _maybe_start_auto_watcher()
 
     # ── bambu H2D overlay extension ──
-    # Spec (2026-05-27 11:26 bambu_h2d_overlay): pin a layer/ETA/temp
+    # Spec (2026-05-27 bambu_h2d_overlay): pin a layer/ETA/temp
     # widget to the top-right of the top monitor while a print is
     # active. Manual on/off and toggle for explicit control; the watcher
     # thread auto-shows/auto-hides based on bambu_monitor's state.
@@ -1920,7 +1920,7 @@ def register(actions: dict):
     _maybe_start_bambu_camera_watcher()
 
     # ── workshop HUD (persistent corner widget) ──
-    # Spec (2026-05-27 12:15 workshop_hud): a slim always-on-top widget
+    # Spec (2026-05-27 workshop_hud): a slim always-on-top widget
     # pinned to the top-right of the top monitor with arc-reactor power,
     # CPU/RAM bars, Bambu progress, and a rotating monitoring status
     # line. `hide_hud` voice command is the user-facing dismiss alias
@@ -1956,7 +1956,7 @@ def register(actions: dict):
         print(f"  [holographic_overlay] workshop_hud auto-launch: {msg}")
 
     # ── workshop print monitor (top-center Stark panel) ──
-    # Spec (2026-05-29 23:27 overnight): a persistent visual surface for
+    # Spec (2026-05-29 overnight): a persistent visual surface for
     # the H2D print state whenever the user is in the workshop OR a
     # print is active. The watcher polls bambu_overlay_state.json +
     # workshop_mode._workshop_active at 1 Hz and auto-shows the widget.
@@ -1979,7 +1979,7 @@ def register(actions: dict):
     _maybe_start_workshop_print_monitor_watcher()
 
     # ── holographic HUD v2 (PyQt6 arc-reactor ring) ──
-    # Spec (2026-05-29 09:18 holographic_hud_v2): a permanent Iron Man
+    # Spec (2026-05-29 holographic_hud_v2): a permanent Iron Man
     # arc-reactor ring showing CPU/RAM, current intent, last action,
     # ambient state, and a rolling 5-line transcript. Independent of v1.
     actions["holographic_hud_v2"]        = _act_holo_hud_v2_toggle
@@ -2003,7 +2003,7 @@ def register(actions: dict):
         print(f"  [holographic_overlay] holo_hud_v2 auto-launch: {msg}")
 
     # ── arc-reactor status HUD (4-quadrant ring + Bambu inner ring) ──
-    # Spec (2026-05-29 16:35 overnight): replaces the generic
+    # Spec (2026-05-29 overnight): replaces the generic
     # status_panel_strip with system_pulse data drawn as four arcs
     # around a central core + an inner Bambu print-progress ring.
     # Independent toggle; doesn't disturb jarvis_hud.py or status_panel.
@@ -2039,7 +2039,7 @@ def register(actions: dict):
 
     # ── Stark status ring (hud_v2) — top-center reactor with CPU/RAM/GPU,
     #    now-playing, next calendar event, Bambu %, and a glowing
-    #    speech-state core. Spec: jarvis_todo.md 2026-05-30 05:23
+    #    speech-state core. Spec: jarvis_todo.md 2026-05-30
     #    (overnight). Independent toggle so it stacks cleanly alongside
     #    the existing arc-reactor surfaces.
     actions["stark_status_ring"]        = _act_stark_status_toggle

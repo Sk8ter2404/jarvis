@@ -29,7 +29,7 @@ def _ran(stdout="", returncode=0):
 class BundleTests(unittest.TestCase):
     def test_only_this_machines_own_recent_memory_goes_out(self):
         sessions = [
-            {"ts": NOW - 3600, "iso_start": "a", "summary": "Opened Accelo."},
+            {"ts": NOW - 3600, "iso_start": "a", "summary": "Opened Example."},
             {"ts": NOW - 3600, "iso_start": "b", "summary": "On the desktop: x",
              "from_peer": "desktop"},                          # imported: no echo
             {"ts": NOW - 40 * 86400, "iso_start": "c", "summary": "old"},

@@ -1,6 +1,6 @@
 """hud/holo/gestures.js grab stability (2026-11-17) - static pins for CI.
 
-Live 11-17 16:03-16:11 (desktop, holo on the Kinect, dusk): 38 fist_grab with
+A live turn (desktop, holo on the Kinect, dusk): 38 fist_grab with
 no release between, 9 fist_release on the other side than the grab, pulled
 parts let go after 0.15 s (about one frame at the Kinect's then ~8 fps). The
 page now keeps a grab / pull through a short loss, re-finds it by palm

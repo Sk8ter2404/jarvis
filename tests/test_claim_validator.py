@@ -181,7 +181,7 @@ class AcknowledgementTests(unittest.TestCase):
 #  follow-up rounds: a claim that reads back this turn's result is grounded
 # ════════════════════════════════════════════════════════════════════════════
 class SearchGroundsOpenedTests(unittest.TestCase):
-    """Live 2026-10-17 16:54: web_search opened Google on the middle monitor,
+    """A live turn: web_search opened Google on the middle monitor,
     and "I've opened the search on your middle monitor" was withheld as an
     unverified claim, so the model searched a second time."""
 

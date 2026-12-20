@@ -150,7 +150,7 @@ class RemarkAcrossRestartTests(_Base):
 
 
 class DropStreakBackoffTests(_GateBase):
-    """Live 11-16 11:25:56, 11:33:10, 12:19:47, 12:25:35: "[proactive]
+    """A live turn: "[proactive]
     dropped (copies the persona example 'One moment, sir.')", each a
     ~12k-token brain call five minutes after the last."""
 
@@ -283,7 +283,7 @@ class NightReturnTests(_QueueBase):
 
 
 class DeferGapTests(_QueueBase):
-    """Live 23:50:09 "drain budget (25s) reached - deferring 2" and the
+    """A live turn "drain budget (25s) reached - deferring 2" and the
     recap was spoken in the same second."""
 
     def setUp(self):

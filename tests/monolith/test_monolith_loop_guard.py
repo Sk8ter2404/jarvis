@@ -53,7 +53,7 @@ class LoopGuardChainTests(_Base):
         # the chain ran as before - every bounce was made - except the third
         # screen read of the turn, which the one ENFORCED rule refuses before
         # it runs (v3.0.1, core.loop_guard.screen_read_refusal; live
-        # 2026-10-27 20:41:30-36).
+        # 2026-10-27).
         self.assertEqual(len(self.calls["see_screen"]), 2)
         self.assertIn("[loop-guard] see_screen: third screen read this turn "
                       "- refused", printed)

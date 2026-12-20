@@ -42,7 +42,7 @@ parts stayed.
 
 ONE SECTION BEFORE THE HISTORY (2026-11-17)
 ===========================================
-Live 2026-11-17 16:11:01: a turn ~1,208 tokens over budget dropped its cheap
+A live turn: a turn ~1,208 tokens over budget dropped its cheap
 tail, then 6 history messages, and only then the 9,053-character TASK QUEUE
 section (~2.4k tokens), which alone would have covered the whole overflow -
 and the monolith then deleted those 6 messages from the conversation for good.

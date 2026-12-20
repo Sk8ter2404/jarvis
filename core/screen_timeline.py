@@ -3,7 +3,7 @@
 
 WHY THIS EXISTS
 ===============
-Live 00:29:49 "I wanted the one that was on screen at the time": JARVIS had
+A live turn "I wanted the one that was on screen at the time": JARVIS had
 no record of what had been on screen, only five cached screenshots, so
 recall_screen re-asked the vision model and it invented "the Kai Cenat
 video"; the next three rounds hunted for a video that never existed. The

@@ -1,14 +1,14 @@
 """v3.0.10 lane E - conversation fixes from the 2026-10-28/29 live log.
 
-  * MEDIA_TOGGLE_NO_FOLLOWUP: live 2026-10-29 18:53:21 "pause movie" ->
+  * MEDIA_TOGGLE_NO_FOLLOWUP: a live turn "pause movie" ->
     pause_music answered "paused Chrome, sir", the prose was held and a
     second model round said "Understood, sir. I've paused Chrome, sir." (first
     audio 7.3 s). A pause / resume that plainly worked is not read back by a
     second round.
-  * ACTION_TOPIC_GATE: live 18:55:45 the misheard "Much more percentage, so
+  * ACTION_TOPIC_GATE: a live turn the misheard "Much more percentage, so
     I've got" ran server_status. A read-only server / printer check whose
     subject his line never names is not run; JARVIS asks him to repeat.
-  * RECALL_ACTION_GROUNDING: live 18:54:51, 14 s after the robot's speak
+  * RECALL_ACTION_GROUNDING: a live turn, 14 s after the robot's speak
     action ran, "... sent it over to the robot?" got "a bit of a
     misinterpretation". The recall turn's prompt now lists what ran.
   * the turn-flag line carries the new flags.

@@ -7,7 +7,7 @@ code never names the device. Two places need to know when his words name it:
     voice lines" - DEV_TODO_ROBOT_STRICT, v3.0.8);
   * core/action_fit rule 6 (the robot's speak action fits only when his
     words make the ROBOT the speaker - ACTION_FIT_ROBOT_SPEAK_ENFORCE,
-    v3.0.9; live 2026-10-29 18:54:35 "Jarvis, say <line>." ran it).
+    v3.0.9; a live turn "Jarvis, say <line>." ran it).
 
 Both import THIS pattern; it lives here, not in either of them, so neither
 imports the other (no import cycle). Pure stdlib, no state.

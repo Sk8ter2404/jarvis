@@ -1,6 +1,6 @@
 """v3.0.9 C: "resume the movie" never reaches play_music (monolith wiring).
 
-Live 2026-10-29 19:12 "Jarvis Resume movie." while a movie sat paused in
+A live turn "Jarvis Resume movie." while a movie sat paused in
 Chrome: the brain wrote [ACTION: play_music, resume], Apple Music opened a
 song called "Resume", 45 s went by and the movie stayed paused.
 

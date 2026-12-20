@@ -1,7 +1,7 @@
 """core/voice_server_mem.py -- the clone voice server's memory, read from
 JARVIS's side (v3.0.27, overhaul finding reliability-08).
 
-Live 2026-11-20 20:51: the RAM alert's "[mem-users]" line named the voice
+A live turn: the RAM alert's "[mem-users]" line named the voice
 server (pid 24620, 3.0 GB) only because RAM was at 95 % and it was in the top
 three. Pinned here:
 * a reading of the pid the server reported (psutil RSS) is logged the first

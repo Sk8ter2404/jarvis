@@ -2030,7 +2030,7 @@ class CameraReasonStateTests(_ReasonBase):
 class NotDetectedIsNeverGuessedTests(_ReasonBase):
     """THE POINT OF THE WHOLE TASK.
 
-    Measured on the owner's machine 2026-09-04 23:09-23:28: enumeration reported
+    Measured on the owner's machine 2026-09-04: enumeration reported
     Xbox NUI Sensor / WDF KinectSensor Interface 0 / Microphone Array all Status
     OK for the entire six minutes the Kinect sent no frames. A tile that had said
     "Kinect not detected" would have been factually wrong at every instant, and
@@ -2655,7 +2655,7 @@ class OpenStillRunningIsNotAFailureTests(_ReasonBase):
     compositor's get_color_bgr() loses the race, and the preview file is still
     last session's, so the tile asks precisely then. The open it was calling
     dead then SUCCEEDED ("[kinect] sensor live after 2 open attempts",
-    2026-09-04 23:16): a first-frame delay rendered as a hardware fault."""
+    2026-09-04): a first-frame delay rendered as a hardware fault."""
 
     def test_an_open_still_in_flight_is_not_reported_as_a_failed_open(self):
         self.dark("kinect")

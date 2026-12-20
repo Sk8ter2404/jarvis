@@ -1,7 +1,7 @@
 """The listening lane (2026-10-04): no CUDA context on the brain's card, a
 device setting per listening model, the music gate, the boot devices line.
 
-THE LIVE FINDINGS (session 2026-10-04 13:49, JARVIS pid 95748):
+THE LIVE FINDINGS (session 2026-10-04, JARVIS pid 95748):
   * JARVIS held ~755 MB on the RTX 3090 — the card that holds the local brain
     with ~1.1 GB to spare. Its CUDA context there was born at 13:50:56.037,
     inside the ambient listener's first voice-ID: core/voice_id built

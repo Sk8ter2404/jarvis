@@ -1024,7 +1024,7 @@ def _truncate(s: str, n: int = 1200) -> str:
     return s if len(s) <= n else s[: n - 12] + "... (truncated)"
 
 
-# A bare hand-off is no browser task (live 2026-10-28 15:58: [ACTION:
+# A bare hand-off is no browser task (a live turn: [ACTION:
 # browser_task, pass over to Clog] - the STT's "Clog" for "Claude" - searched
 # DuckDuckGo for "Clog" for ~47 s, then asked what "Clog" was). With no
 # content of its own ("pass over to <name>", "send it to <name> for me") the

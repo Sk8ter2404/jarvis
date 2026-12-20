@@ -137,7 +137,7 @@ class VerbatimReadOutTests(_HoldBase):
     """Review repair (2026-10-02): a status read-out whose result is spoken
     word for word (current_model, list_models, system_pulse ...) is the
     answer, so the model's own guess written after its token is not voiced
-    either. Live 20:57:17: "One moment, sir. [ACTION: current_model] I'm
+    either. A live turn: "One moment, sir. [ACTION: current_model] I'm
     running on your local Ollama baseline, sir." was spoken, then the real
     "I'm running on gemma4 locally, sir (...)"."""
 

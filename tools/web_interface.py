@@ -418,7 +418,7 @@ def camera_tiles_payload(cfg: dict) -> dict:
 
 # -- WHY IS THIS TILE BLANK? (one source of truth) ---------------------------
 # The owner asked for the words "Kinect not detected" on the tile. Measured on
-# his machine 2026-09-04 23:09-23:28: the OS enumerated the sensor fine the whole
+# his machine 2026-09-04: the OS enumerated the sensor fine the whole
 # time (Xbox NUI Sensor / WDF KinectSensor Interface 0 / Microphone Array, all
 # Status OK) while the bridge streamed nothing for six minutes, and then it
 # started working. So "not detected" would have been FALSE at every moment of the
@@ -821,7 +821,7 @@ def _camera_off_reason(cfg: dict, cam: str) -> dict:
         # still last session's, so the tile fires its error handler and asks
         # precisely then. Reported as open_failed it said "JARVIS could not open
         # the Kinect." during an open that went on to SUCCEED (measured
-        # 2026-09-04 23:16: "[kinect] sensor live after 2 open attempts") - a
+        # 2026-09-04: "[kinect] sensor live after 2 open attempts") - a
         # first-frame delay rendered as a hardware fault, which is exactly the
         # wrong place to send the owner. Checked AFTER the two markers above: the
         # bridge returns a previously latched error in preference to this string,
@@ -6262,7 +6262,7 @@ def _dashboard_html(token: str) -> str:
 
 # A browser tab closed or reloaded while its request was still being answered
 # resets the socket, and the stdlib's handle_error prints a 40-line traceback
-# for it (live 2026-10-01 15:09: WinError 10054 inside _send_json on POST
+# for it (a live turn: WinError 10054 inside _send_json on POST
 # /api/inject). Nothing on our side failed, so a client that hung up gets one
 # line; every other request error keeps the stdlib's full report.
 _CLIENT_GONE_ERRORS = (ConnectionResetError, ConnectionAbortedError,

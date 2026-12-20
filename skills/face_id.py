@@ -337,7 +337,7 @@ def _turn_words() -> str:
 
 def whoami(arg: str = "") -> str:
     """Recognise whoever is in the current primary-webcam frame."""
-    # Only when the owner asked for a face look (2026-10-27, live 20:38:11):
+    # Only when the owner asked for a face look (2026-10-27, a live turn):
     # after several desk-robot turns, "He does not sound happy." (about the
     # robot) ran recognize_face and "That's you, sir." was spoken. A turn
     # whose words ask nobody's name or face (core.action_fit rule 4, the same

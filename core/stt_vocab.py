@@ -28,7 +28,7 @@ import threading
 
 
 # Whisper's ``hotwords`` hint is a decoder prompt, and on noise the model can
-# "transcribe" the prompt itself. Live 2026-10-01 17:32: with "JARVIS, Zorblat, ..." as
+# "transcribe" the prompt itself. A live turn: with "JARVIS, Zorblat, ..." as
 # hotwords, a 4 s clip of room noise came back as that very list, and because it began
 # with "JARVIS" it passed the wake gate and became a turn. So the wake words are never
 # sent as hotwords, and a transcript that is just the list read back is dropped.
@@ -191,7 +191,7 @@ def apply_replacements(text: str, mapping) -> str:
 
 
 # "you two" / "u2" / "you tube" is how the STT writes "YouTube" (live
-# 2026-10-05 00:32:14: "open YouTube back up" became "opening you two back
+# 2026-10-05: "open YouTube back up" became "opening you two back
 # up", and JARVIS opened Chrome AND moved another window). Rewritten ONLY
 # inside an open / close / play style command: a verb, up to two filler words,
 # then the misheard name - or "play / put on / watch ... on you two". "I'll
@@ -232,7 +232,7 @@ def fix_command_mishearings(text: str) -> str:
         return text
 
 
-# "on TV" is how the STT writes "on Teams" (live 2026-11-05 14:43:36: "any messages I
+# "on TV" is how the STT writes "on Teams" (a live turn: "any messages I
 # missed on TV while I was gone?"). "on TV" is usually right, so a plain replacement
 # cannot do this: it is rewritten ONLY when the same sentence asks about messages
 # (a message word in the eight words before it, plus a sign the owner means his own:

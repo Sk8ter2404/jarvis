@@ -150,7 +150,7 @@ POS = [
     ("wake me up at 7 eleven", "Thu 19:11"),
     ("set an alarm for 7 a.m. That's all.", "Fri 07:00"),
     ("Jarvis, alarm, 6 30 am", "Fri 06:30"),
-    # "set" as speech-to-text heard it, live 2026-11-16 09:20:33 / 11:12:39 /
+    # "set" as speech-to-text heard it, a live turn /
     # 11:12:51 (all three went to the brain; two got no alarm at all)
     ("Jarvis, send an alarm for 921.", "Thu 21:21"),
     ("Jarvis sent along for eleven-thirteen.", "Thu 23:13"),

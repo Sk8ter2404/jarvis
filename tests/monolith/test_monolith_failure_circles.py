@@ -1,6 +1,6 @@
 """The follow-up loop stops going in circles (2026-10-02 live).
 
-Live 12:00:18-12:01:04, one turn: close_window failed ("no window matching
+A live turn:04, one turn: close_window failed ("no window matching
 ..."), see_screen, close_window failed ("could not close"), see_screen,
 close_window failed ("no window matching '<title> | left'"), see_screen ...
 until the follow-up loop gave up. Every failure carried a DIFFERENT argument

@@ -1,4 +1,4 @@
-"""Answering the overnight question in wake-word mode (live 2026-10-17 21:38).
+"""Answering the overnight question in wake-word mode (a live turn).
 
 "Jarvis, go ahead and shut down." armed the question "Would you like to start
 the overnight protocol first, sir? Yes or no." The answer "Jarvis, no" was

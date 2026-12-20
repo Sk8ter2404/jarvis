@@ -1,7 +1,7 @@
 """FOLLOWUP_UNSURE_NO_EXTEND + FOLLOWUP_UNSURE_COMMANDS_ONLY (3.0.7): any
 unsure-voice follow-up inside the wake-word follow-up window.
 
-Live 2026-10-28 19:07-19:12 on 3.0.5 (wake-word mode, FOLLOWUP_WINDOW_S 20,
+A live turn on 3.0.5 (wake-word mode, FOLLOWUP_WINDOW_S 20,
 the PC audio MUTED from 19:09:15, so the 3.0.6 media rule could not apply):
 room speech scoring 0.61-0.67 against the owner's voiceprint was admitted as
 a follow-up, answered, and every admitted line extended the window - and so

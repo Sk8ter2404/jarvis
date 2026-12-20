@@ -44,7 +44,7 @@ class HotwordEchoTests(unittest.TestCase):
     HOT = "JARVIS, Zorblat, Entry, Token, Flemwick, Quonset, 365, Brindle"
 
     def test_the_live_echo_is_caught(self):
-        # Live 2026-10-01 17:32 shape: the list read back, trailing comma and all.
+        # A live turn shape: the list read back, trailing comma and all.
         self.assertTrue(sv.is_hotword_echo(
             "JARVIS, Zorblat, Entry, Token, Flemwick, Quonset, 365, Brindle,", self.HOT))
         self.assertTrue(sv.is_hotword_echo("Zorblat, Entry, Token.", self.HOT))
@@ -226,7 +226,7 @@ class LiveHotwordsTests(unittest.TestCase):
 
 
 class TeamsMishearingTests(unittest.TestCase):
-    """v3.0.11, live 2026-11-05 14:43:36: "on Teams" came out as "on TV"."""
+    """v3.0.11, a live turn: "on Teams" came out as "on TV"."""
 
     def test_message_questions_are_corrected(self):
         for heard, meant in (
@@ -283,8 +283,8 @@ class ExtraHotwordTests(unittest.TestCase):
                 self.assertEqual(sv.with_extra_hotwords(empty, "Teams"), "Teams")
 
     def test_added_once_whatever_the_case(self):
-        self.assertEqual(sv.with_extra_hotwords("Accelo, teams", "Teams"), "Accelo, teams")
-        self.assertEqual(sv.with_extra_hotwords(["Accelo"], "Teams"), "Accelo, Teams")
+        self.assertEqual(sv.with_extra_hotwords("Example, teams", "Teams"), "Example, teams")
+        self.assertEqual(sv.with_extra_hotwords(["Example"], "Teams"), "Example, Teams")
 
     def test_it_reaches_whisper_and_the_echo_guard_holds(self):
         setting = sv.with_extra_hotwords("", "Teams")

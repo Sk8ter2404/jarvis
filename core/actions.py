@@ -83,7 +83,7 @@ def _site_shortcut_url(name: str) -> "str | None":
 
 
 # A spoken WEBSITE name is a page in the browser, never a program to launch
-# (live 2026-10-05 00:35:57: open_on_monitor "main | youtube" failed with
+# (a live turn: open_on_monitor "main | youtube" failed with
 # "could not launch youtube: [WinError 2]"). Only names that are websites
 # first and foremost; an app people also install (Spotify, Discord) is not here.
 _WEBSITE_NAME_URLS = {
@@ -101,7 +101,7 @@ _WEBSITE_NAME_URLS = {
     "reddit": "https://www.reddit.com", "facebook": "https://www.facebook.com",
     "twitter": "https://x.com", "amazon": "https://www.amazon.com",
     "wikipedia": "https://www.wikipedia.org",
-    # Maker / 3D-printing sites (live 2026-10-28 21:12: "open Makers World on
+    # Maker / 3D-printing sites (a live turn: "open Makers World on
     # main monitor" tried to launch a program called "Makers World").
     "makerworld": "https://makerworld.com/", "maker world": "https://makerworld.com/",
     "printables": "https://www.printables.com/",
@@ -343,17 +343,17 @@ _SEARCH_CHROME_RE = re.compile(
 
 
 # The page is read the moment it opens, often before its results exist. Live
-# 2026-11-10 16:29:54 the "top results" handed to the brain were one link,
+# 2026-11-10 the "top results" handed to the brain were one link,
 # "Go to Google Home": a wrong answer could not be checked and the right one
 # took 75 s. So the read waits for the "Search Results" heading (a few short
 # tries), and a page that never shows it must offer at least this many
 # result-like links before any of them count.
-# Live 2026-11-13 12:39:32 four tries (2 s) were not enough: the page was open
+# A live turn four tries (2 s) were not enough: the page was open
 # and its results arrived a moment later.
 _RESULTS_TRIES = 8
 _RESULTS_RETRY_GAP_S = 0.5
 _RESULTS_MIN_WITHOUT_HEADING = 3
-# A result link's box. Live 2026-11-13 11:12 the limit was 60 px and every
+# A result link's box. A live turn the limit was 60 px and every
 # real result on the page was taller (71 to 270: Google now puts the title,
 # the site and the address in one link, and news cards in a tall one), so a
 # loaded page read as "no results", twice, and the owner was offered the
@@ -706,10 +706,10 @@ def _act_read_search_results(_: str = "") -> str:
     """What the last web_search found, read off its results page again, as
     a finished sentence to speak.
 
-    Live 2026-11-13 11:13 "what are the results?" and "read the search
+    A live turn "what are the results?" and "read the search
     results" had no action behind them: the brain said it had no way to
     check, searched again, then read the news briefing. Spoken as written
-    (SPEAK_RESULT_VERBATIM_ACTIONS): live 12:39:50 the model round that was
+    (SPEAK_RESULT_VERBATIM_ACTIONS): a live turn the model round that was
     to word the titles could not fit its prompt and said "too long". Reads
     the page; opens nothing."""
     query = str(_last_search.get("query") or "")
@@ -945,7 +945,7 @@ def _nudge_volume(sign: int) -> str:
     """volume_up (+1) / volume_down (-1) by EXACTLY VOLUME_NUDGE_PCT percent
     of the master volume, and say the new level.
 
-    2026-12-11 (live 14:00-14:01): both actions pressed the OS volume keys,
+    2026-12-11 (a live turn): both actions pressed the OS volume keys,
     whose step belongs to Windows / the driver and is never read back, so
     "down a little" then "up a little" did not land where it started and
     JARVIS could not say the level. The pycaw endpoint set_volume already
@@ -1124,7 +1124,7 @@ def _act_spotify(query: str) -> str:
 
 
 # ── youtube_play's monitor argument (v3.0.6 B6) ─────────────────────────
-# Live 2026-10-28 17:28:11 "Jarvis play vision quest on the left monitor." ->
+# A live turn "Jarvis play vision quest on the left monitor." ->
 # [ACTION: youtube_play, vision quest | monitor:left]: the WHOLE argument was
 # searched ("opened YouTube search for 'vision quest | monitor:left'") and the
 # player landed on the middle monitor. youtube_play takes a search only; the
@@ -1267,7 +1267,7 @@ def _act_youtube_play(query: str) -> str:
 
 def _act_youtube_music(query: str) -> str:
     """Play a song on YouTube MUSIC (music.youtube.com), never regular
-    YouTube: no fullscreen key and no maximize (2026-12-11, live 14:05 "play
+    YouTube: no fullscreen key and no maximize (2026-12-11, a live turn "play
     back in black by ac dc on youtube music" opened www.youtube.com, pressed F
     and took over the left monitor). A monitor piece in the argument is taken
     out of the search the same way youtube_play does it."""
@@ -1652,7 +1652,7 @@ def _act_restart(_: str = "") -> str:
         # GPU (chatterbox, ~1000 sampling steps). The release outlasted the
         # 20s failsafe, the failsafe hard-exited the process, and the Popen
         # below NEVER RAN: old dead, no replacement, JARVIS simply gone
-        # (live 2026-07-14 10:49). The natives still get released — just
+        # (a live turn). The natives still get released — just
         # after the successor is already booting, which is safe: it needs
         # ~60s of skill/model loading before it touches the mic or cameras.
         #
@@ -1911,7 +1911,7 @@ def _act_apple_music(query: str) -> str:
 # ─── App launching (Phase 4D) ──────────────────────────────────────────
 
 # ── "open YouTube" is the home page, not a search (2026-11-17) ──────────────
-# Live 16:12:48 "open YouTube." -> [ACTION: youtube_search_direct, YouTube]
+# A live turn "open YouTube." -> [ACTION: youtube_search_direct, YouTube]
 # played a random Short ("WORLD'S FUNNIEST YOUTUBE SHORTS"); 16:13:51 "go to
 # the YouTube homepage, not this." A search whose whole query is the site's
 # own name opens the home page (bobert_companion._youtube_home_alias).
@@ -1995,7 +1995,7 @@ def _unresolved_open_line(name: str) -> str:
     """v3.0.6 B2 (core.onscreen_refs.unresolved_open, UNRESOLVED_OPEN_ASK):
     the terminal "Open what, sir?" when the owner's whole turn was "open it
     (up)" and nothing he or JARVIS said lately names ``name``; else "".
-    Live 2026-10-28 17:25:16 "can you open it up so I can help you?" launched
+    A live turn "can you open it up so I can help you?" launched
     PowerShell. Never raises."""
     try:
         from core import config as _cfg
@@ -2036,7 +2036,7 @@ def _closest_apps_note(name) -> str:
     """v3.0.26 (LAUNCH_NOT_FOUND_SUGGEST): the not-found line's tail naming
     the installed apps closest to ``name`` (core.misheard_names.closest_apps
     over the Start-menu list), or saying none is close - so the follow-up
-    round offers only apps that exist (live 2026-11-17 17:12:59 it offered
+    round offers only apps that exist (a live turn it offered
     "Hollow Knight", which is not installed) - then any saved site
     (SITE_SHORTCUTS, read live) that sounds like it. The apps part is "" when
     the Start-menu list could not be read: then nothing is claimed either
@@ -2119,7 +2119,7 @@ def _act_launch_app(name: str) -> str:
     if re.sub(r"\s+", " ", (name or "").strip().lower()) in _APPLE_MUSIC_LAUNCH_ALIASES:
         return _act_open_apple_music()
     # 0b) Fortnite (2026-11-17) - through the Epic Games launcher's URI; it
-    #     has no exe on PATH (live 16:03:23 "could not launch Fortnite: not
+    #     has no exe on PATH (a live turn "could not launch Fortnite: not
     #     found as an app on this PC ([WinError 2]...)").
     if _is_fortnite_name(name):
         return _launch_fortnite()
@@ -2160,7 +2160,7 @@ def _act_launch_app(name: str) -> str:
                 except Exception:
                     pass
         # 4) ... and a known website name ("open Makers World", live
-        #    2026-10-28 21:12) is a page (SITE_NAME_SPOKEN_FORMS). Only once
+        #    2026-10-28) is a page (SITE_NAME_SPOKEN_FORMS). Only once
         #    no program has the name: an installed app that shares a site's
         #    name (a Start-menu "YouTube") still opens as the app.
         try:
@@ -2171,7 +2171,7 @@ def _act_launch_app(name: str) -> str:
         if site:
             return _act_open_url(site)
         # 5) ... and JARVIS's own window by another name ("Hollow Hood" =
-        #    the holo HUD, live 2026-11-17 17:12:41) is offered, not guessed
+        #    the holo HUD, a live turn) is offered, not guessed
         #    at by a follow-up round (_own_feature_offer).
         offer = _own_feature_offer(bc, name, e)
         if offer:
@@ -2248,7 +2248,7 @@ def _start_app_id(name: str, apps=None) -> str | None:
 # Apple Music app (apple_music_app.is_active_media_app()). Only when NOTHING
 # is playing/running do we return an honest line.
 
-# 2026-12-11: no "open Apple Music" tail any more - live 14:07 "pause the
+# 2026-12-11: no "open Apple Music" tail any more - a live turn "pause the
 # music" with nothing playing told him to open Apple Music, though he plays
 # YouTube / YouTube Music / Spotify as well.
 _NOTHING_PLAYING_MSG = "Nothing seems to be playing right now, sir."
@@ -2807,7 +2807,7 @@ def _act_minimize_window(query: str) -> str:
 
 
 # ── close_window targets the owner can't see in a title (2026-10-02) ───────
-# Live 12:00:18-12:01:04 the model asked close_window for "taskmgr.exe" (the
+# A live turn:04 the model asked close_window for "taskmgr.exe" (the
 # PROCESS name) and for "Task Manager | left" (the move_window_to_monitor
 # format), and both were "no window matching". A query that names a process
 # resolves to that process's windows; a trailing "| <monitor>" names the
@@ -2958,7 +2958,7 @@ def _seam_str(bc, name: str, *args) -> str:
 
 
 # ── Names the owner says vs. names the windows carry (2026-10-05) ──────────
-# Live 00:24:21-00:25:43 the owner named File Explorer and Google Chrome four
+# A live turn:43 the owner named File Explorer and Google Chrome four
 # times and the brain answered with close_last_opened (only what JARVIS
 # itself opened); and Parakeet heard "Claude" as "Claw". close_window now
 # also finds the app the owner NAMED by its process when no title carries the
@@ -3346,7 +3346,7 @@ def _close_window_matches(bc, query) -> tuple:
     return matches, left, bulk
 
 
-# "close THAT chrome window" is ONE window (live 2026-10-05 00:32:06 it closed
+# "close THAT chrome window" is ONE window (a live turn it closed
 # two). A singular demonstrative before a singular "window"; a plural
 # ("windows") or an "all / every / both" keeps closing every match.
 _SINGULAR_CLOSE_RE = re.compile(
@@ -3638,7 +3638,7 @@ def _close_browser_tab(bc, w) -> bool:
 
 
 # ─── "close / minimize all windows except X" (2026-10-03) ─────────────────
-# Live 17:22 the owner asked to close every window but the Claude app: no
+# A live turn the owner asked to close every window but the Claude app: no
 # action did that, so the brain ran list_windows and minimize_window six times -
 # JARVIS's own HUD and Reticle and two shell windows among them - and closed
 # nothing. ONE action does it now. Every one of the owner's windows
@@ -3752,7 +3752,7 @@ def _kept_windows(scoped, name, front_hwnd) -> list:
 
     Review 2026-10-03: a bare title-substring keep held on to the live
     turn's File Explorer window because its folder PATH mentioned "Claude".
-    Live 2026-10-05 00:25:12: "close everything except for Claude" closed 5
+    A live turn: "close everything except for Claude" closed 5
     windows and kept Claude - and a Chrome window, because its tab was a
     Claude page; the owner had to say "you forgot Google Chrome". The Claude
     app (claude.exe) was running, so the app's own windows are what he
@@ -4203,7 +4203,7 @@ def _close_name_question(name, arg) -> "tuple | None":
 
 
 # ── "You forgot X" right after a bulk close (2026-10-05) ──────────────────
-# Live 00:25:27, right after "Closed 5 windows, sir; kept Claude." the owner
+# A live turn, right after "Closed 5 windows, sir; kept Claude." the owner
 # said "you forgot Google Chrome". The brain read it as one more name to KEEP
 # - close_all_windows_except(Claude, Chrome) - and answered "Nothing else to
 # close, sir; kept Claude and Chrome": the opposite of what he meant. The
@@ -4850,7 +4850,7 @@ def _act_click(args: str) -> str:
 
     A DESCRIPTION click goes through the grounded executor (core.
     grounded_click, 2026-10-05) - the same chokepoint as click_on_screen:
-    read the windows by name, resolve, guard, click, verify. Live 00:28-00:30
+    read the windows by name, resolve, guard, click, verify. A live turn
     the old path photographed a whole monitor (or all four) and clicked
     nothing in five tries."""
     bc = _bc()
@@ -4980,7 +4980,7 @@ def _click_auth_refusal(bc, description: str) -> str:
     page - and the owner's own words this turn did not ask for that exact
     click; "" when the click may go ahead.
 
-    Live 2026-10-05 00:14:18: the owner asked for the console page "so I can
+    A live turn: the owner asked for the console page "so I can
     sign in"; JARVIS looked at the screen and clicked his Google account
     entry by itself. Never raises."""
     try:
@@ -6114,7 +6114,7 @@ def _act_play_music(args: str) -> str:
         return "format: play_music, <song/artist/album name>"
 
     # A transport word is not a song (v3.0.9, PLAY_MUSIC_TRANSPORT_WORDS):
-    # live 2026-10-29 19:12 "Resume movie." became play_music, resume, which
+    # a live turn "Resume movie." became play_music, resume, which
     # opened a song called "Resume" and left the paused movie paused. Only
     # the WHOLE argument counts; the handler's own line is the answer (never
     # a fallback search for the word).
@@ -6456,7 +6456,7 @@ def _act_where_is_user(_: str = "") -> str:
 
 # A see_screen "question" that is really a file reference: the model chained
 # [ACTION: screenshot] → [ACTION: see_screen, screenshot_20261001_204510.png]
-# (live 2026-10-01 20:45, "read this page for me and see if there's any
+# (a live turn, "read this page for me and see if there's any
 # issues"); the vision model then answered "you haven't provided the image
 # file ...", JARVIS said the screenshot didn't come through, and the chain
 # re-captured until its depth cap. The capture is always fresh, so a file
@@ -6472,7 +6472,7 @@ _SEE_SCREEN_DEFAULT_Q = (
     "anything that looks wrong (errors, warnings, typos, broken layout).")
 
 
-# S3 (2026-10-02). Live 16:13-16:14: the model passed a bare URL as the
+# S3 (2026-10-02). A live turn: the model passed a bare URL as the
 # question ([ACTION: see_screen, https://...]) and vision answered "which
 # monitor has this URL" - from the URL text in JARVIS's own console window;
 # then "Jarvis, continue" with no question became 'The owner asked: "Jarvis
@@ -6615,7 +6615,7 @@ def _page_wall_result(answer, opened, bc=None, png=None) -> str:
 
 
 # "Read this page" means the window he is looking at (NEW #11, 2026-10-02).
-# Live 20:45-21:00 (2026-10-01) see_screen logged "Capturing all 4 monitors"
+# A live turn (2026-10-01) see_screen logged "Capturing all 4 monitors"
 # and sent four 1024-px shots to local vision in one call: the page he meant
 # was shrunk to a corner of a composite, a poor way to read text. When his
 # words name a page / window / tab / article / document, only the focused
@@ -6683,7 +6683,7 @@ def _see_screen_focused_window(bc, q: str):
 
 
 # ── see_screen reads TEXT first (2026-10-05) ────────────────────────────
-# Live 00:28:01 see_screen sent four monitor shots to the local model and
+# A live turn see_screen sent four monitor shots to the local model and
 # got "the YouTube page displays several video thumbnails and categories" -
 # not one title, while every title sat in the page's accessibility tree. A
 # READING question (anything not about colours / pictures / layout) is now
@@ -7032,7 +7032,7 @@ def _act_run_shell(command: str) -> str:
     if len(err) > bc.RUN_SHELL_OUTPUT_MAX_CHARS:
         err = err[:bc.RUN_SHELL_OUTPUT_MAX_CHARS] + f"\n...(truncated, {len(result.stderr)} chars total)"
 
-    # A non-zero exit is a FAILED command (live 2026-10-16 11:12: a guessed
+    # A non-zero exit is a FAILED command (a live turn: a guessed
     # 'move "resume.docx" ...' exited 1 and JARVIS only said "As you wish.").
     # "failed" is a core.failure_markers marker, so the acknowledgement is
     # dropped and the follow-up round tells the owner it did not work.
@@ -7583,7 +7583,7 @@ def _act_recall_screen(question: str) -> str:
     """What WAS on the screen, from JARVIS's text record (core.
     screen_timeline - looks, clicks, scene freezes and, when screen memory
     is on, the watcher), with times. Never re-asks the vision model who or
-    what something was: live 00:29:49 that invented "the Kai Cenat video".
+    what something was: a live turn that invented "the Kai Cenat video".
     Only a VISUAL follow-up ("what colour was it") re-examines the last
     cached look, and says it is a reduced snapshot."""
     bc = _bc()
@@ -7689,7 +7689,7 @@ def _changelog_version_line(text: str) -> str:
     """"I'm on version 3.0.5, sir." from the NEWEST "## vX.Y.Z" header, or
     "" when there is none.
 
-    Live 2026-10-28 17:58 "Jarvis, what's new with you?" got "I have updated
+    A live turn "Jarvis, what's new with you?" got "I have updated
     the system to include morning greetings and printer status updates, sir"
     - no version at all, and v3.0.4's fixes told as new features. The version
     is read from the header, never left to the summariser. Pure; never
@@ -7775,7 +7775,7 @@ def _act_read_changelog(args: str = "") -> str:
                 f"opened {os.path.basename(_changelog_path)} for you to "
                 "read in full.", False)
         plural = "entries" if n_entries > 1 else "entry"
-        # Live 2026-10-28 17:58: v3.0.4 was all fixes ("no longer opens with
+        # A live turn: v3.0.4 was all fixes ("no longer opens with
         # the sign-in command") and was voiced as "I have updated the system
         # to include morning greetings". A fix is said as a fix, and the
         # version is already said, so the summary never repeats or guesses it.
@@ -7802,7 +7802,7 @@ def _act_read_changelog(args: str = "") -> str:
 
         spoken = False
         if version_line and _whats_new_version_first():
-            # Live 2026-10-28 17:58: first_play 8253 ms - the summariser ran
+            # A live turn: first_play 8253 ms - the summariser ran
             # before a word was said. The version line needs no model, so it
             # is voiced WHILE the summary is written (worker thread, no
             # background job = the owner's own foreground call). Only a
@@ -7948,7 +7948,7 @@ def _split_monitor_args(args: str, monitor_first: bool) -> "tuple[str | None, st
 
 
 # The separator may be a comma or colon: the brain writes the youtube ACTION's
-# own syntax inside open_on_monitor (live 2026-10-15 21:45: "left | youtube,
+# own syntax inside open_on_monitor (a live turn: "left | youtube,
 # lo-fi hip hop radio" missed the old whitespace-only form and Windows was
 # asked to run a program called "youtube, lo-fi hip hop radio").
 _YOUTUBE_SEARCH_RE = re.compile(
@@ -7963,7 +7963,7 @@ _OPEN_ON_MONITOR_GRACE_S = 2.0
 _OPEN_ON_MONITOR_REUSE_S = 4.0
 # How long open_on_monitor waits on the voice turn for the new window.
 _OPEN_ON_MONITOR_WAIT_S = 15.0
-# A slow-starting app (2026-10-02 live, 14:47:52: Teams, closed since the
+# A slow-starting app (2026-10-02 a live turn: Teams, closed since the
 # morning, showed no window inside the 15 s wait, and was still windowless 46 s
 # after the launch) is then watched for this much longer OFF the voice thread,
 # and its window is moved when it appears. Bounded; one log line either way.

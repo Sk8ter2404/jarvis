@@ -137,7 +137,7 @@ def _note_owner_switch(direction: str, device) -> None:
     """Tell the monolith that a voice action just moved the Windows default
     ``direction`` ("in" / "out") to ``device`` ((id, name)) AND said so, so
     its own "Switched to ..." line for that same move is not spoken again a
-    minute later (2026-11-17, overhaul actions-09: live 11-17 17:12:22
+    minute later (2026-11-17, overhaul actions-09: a live turn
     use_desk_mic confirmed the desk mic, 17:13:10 "Switched to <the desk
     mic>, sir." was spoken anyway). Best-effort: no monolith, no stamp.
     sys.modules only, never an import - the same discipline as

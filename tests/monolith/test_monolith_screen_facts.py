@@ -1,4 +1,4 @@
-"""Monolith wiring for the 2026-10-27 20:41 screen turns (v3.0.1).
+"""Monolith wiring for the 2026-10-27 screen turns (v3.0.1).
 
 With the REAL monolith and every action, LLM call and speech stubbed:
 

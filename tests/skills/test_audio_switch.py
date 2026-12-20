@@ -522,7 +522,7 @@ class SkillWiringTests(unittest.TestCase):
 # ════════════════════════════════════════════════════════════════════════════
 # THE INPUT HALF — make the microphone follow the headset's power
 # ════════════════════════════════════════════════════════════════════════════
-# THE OUTAGE THESE EXIST FOR (measured 2026-09-05 00:48-00:52 on this machine).
+# THE OUTAGE THESE EXIST FOR (measured 2026-09-05 on this machine).
 # The owner powered the headset off. The OUTPUT switched correctly:
 #     [audio] speakers -> [8] Speakers (Realtek USB2.0 Audio)
 # The INPUT did not move at all:

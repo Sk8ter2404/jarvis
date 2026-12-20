@@ -128,7 +128,7 @@ OFF_COLOR_SEQ = 48
 
 # 2026-11-17: was MAX_FPS 15 / MIN_GAP_S 0.06, when the face loop's own pace
 # (~7-10 passes/s on the desktop: a webcam read + preview + face pass + a fixed
-# 50 ms nap) was the real limit anyway. Live 11-17 16:03-16:11 (holo on the
+# 50 ms nap) was the real limit anyway. A live turn (holo on the
 # Kinect, dusk) that pace lost the hand for 2+ frames often enough to restart
 # grabs: 38 fist_grab with no release between, 12 repeated pinch_start. The
 # Kinect pump below now steps the feed at the SENSOR's rate (30 fps colour),
@@ -863,7 +863,7 @@ FEED = KinectFeed(session=holo_session)
 
 
 # ── the Kinect pump (2026-11-17) ──────────────────────────────────────────
-# WHY: live 11-17 16:03-16:11 (desktop, HAND_TRACK_CAMERA = "kinect", holo on
+# WHY: a live turn (desktop, HAND_TRACK_CAMERA = "kinect", holo on
 # the Kinect, dusk) the tracker only got a Kinect frame once per pass of the
 # face-tracking loop - the webcam read, the preview, a face pass and a fixed
 # 50 ms nap per pass, about 7-10 frames/s (the webcam path has its own reader,

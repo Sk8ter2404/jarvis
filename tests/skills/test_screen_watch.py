@@ -350,7 +350,7 @@ class GateEdgeTests(unittest.TestCase):
 # ── _enqueue_speech (announcer path + atomic-write fallback) ──────────────
 class UnattendedScreenTests(unittest.TestCase):
     """v3.0.10 (SCREEN_WATCH_RESET_ON_AWAY, ARRIVAL_QUIET_MINUTES). Live
-    2026-10-29 07:23:24: "You've been on this for a while, sir" 81 s after he
+    2026-10-29: "You've been on this for a while, sir" 81 s after he
     walked in - one window focused 65 min with no input for 80 min, all of it
     while he was away; the arrival briefing had been queued at 07:22:03."""
 

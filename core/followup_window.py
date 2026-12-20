@@ -22,7 +22,7 @@ indefinitely. The window is only as strict as the room is quiet. This port keeps
 the Dell's semantics unchanged; capping the total extension is a policy choice
 left to the owner.
 
-3.0.6 MITIGATION (media audio). Live 2026-10-28 17:28: "play vision quest on
+3.0.6 MITIGATION (media audio). A live turn: "play vision quest on
 the left monitor" opened the window, a "Yeah." heard over the video he had
 just started was admitted and extended it, and 18 s later a 164-character
 narration from that video was admitted too and ran session_memory_recall.
@@ -35,7 +35,7 @@ The utterance itself still runs; it just cannot hold the window open. A
 wake-word turn (note_addressed) is unchanged.
 
 3.0.7 GENERALISED (any unsure voice, setting FOLLOWUP_UNSURE_NO_EXTEND).
-Live 2026-10-28 19:08-19:12 the PC audio was MUTED, so the media rule above
+A live turn the PC audio was MUTED, so the media rule above
 never ran, and room speech scoring 0.61-0.67 against his voiceprint was
 admitted line after line, each one extending the window, until he said
 "You're supposed to be quiet." His own commands score as low (0.61-0.73 on

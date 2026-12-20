@@ -1,7 +1,7 @@
 """core/window_scope.py - the ONE rule for which windows a window command may
 touch (2026-10-03).
 
-Live 17:22 the owner asked JARVIS to close every window but the Claude app.
+A live turn the owner asked JARVIS to close every window but the Claude app.
 list_windows handed the brain JARVIS's own HUD and Reticle plus two shell
 windows ("Program Manager", "Windows Input Experience") next to the owner's
 apps, and the brain minimized all of them. Now:

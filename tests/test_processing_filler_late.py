@@ -1,6 +1,6 @@
 """A late stage-1 filler is skipped, not played over the answer (NEW #8, 2026-10-02).
 
-Live 22:04:11 (2026-10-01): with PROCESSING_FILLER_DELAY 0.5 s the stage-1
+A live turn (2026-10-01): with PROCESSING_FILLER_DELAY 0.5 s the stage-1
 "I heard you" line slipped to +3.6 s - the scheduler kept retrying it for
 first_retry_s (3 s) while a capture held it off - and because a started clip
 always finishes, the answer then waited about 0.9 s behind it.

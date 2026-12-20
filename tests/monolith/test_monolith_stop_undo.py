@@ -201,7 +201,7 @@ class UndoLastChangeTests(_Base):
         self.assertIn("[route] undo last change -> volume_up", log)
         self.assertTrue(self.history[-1].get("undo"))
         self.assertEqual(self.bc._last_user_text[0], "actually put it back")
-        # The second one (live 14:00:43) does not flip it again.
+        # The second one (a live turn) does not flip it again.
         handled, _log = self._turn("actually put it back")
         self.assertTrue(handled)
         self.assertEqual(self.calls["volume_up"], [""])
@@ -259,7 +259,7 @@ class UndoLastChangeTests(_Base):
             "that change, sir."])
 
     def test_put_it_back_is_heard_once(self):
-        # v3.0.36 Dell gate + the v3.0.35 live 00:34:36 turn ("Put it back,
+        # v3.0.36 Dell gate + the v3.0.35 a live turn turn ("Put it back,
         # sir." with the action's own "volume up to 20 percent, sir" beside
         # it in the log): the route speaks ONE line, and restore_volume's
         # result is only logged. It sits in no speak set, like its siblings,

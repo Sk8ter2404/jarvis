@@ -1,6 +1,6 @@
 """core/audio_flap.py — the audio-device announcement governor (2026-09-29).
 
-Live 2026-09-29 15:20-15:29, owner away: a desk mic's Windows endpoint went
+A live turn, owner away: a desk mic's Windows endpoint went
 Active <-> NotPresent every ~20-40 s, Windows bounced the default recording
 device between it and a powered-off headset's still-Active endpoint, and
 JARVIS spoke 17 audio-device sentences in ~10 minutes. These tests pin the
@@ -251,7 +251,7 @@ class HearingAlertTests(unittest.TestCase):
 
 
 class IncidentReplayTests(unittest.TestCase):
-    """The 2026-09-29 15:20-15:29 sequence, submitted the way the two writers
+    """The 2026-09-29 sequence, submitted the way the two writers
     submit it (monolith switch lines + daemon deaf / recovery lines + the
     endpoint flips the monolith notes). 17 sentences reached the speaker
     live; the governor must let through a handful at most, including exactly

@@ -120,7 +120,7 @@ class _MsGraphBase(unittest.TestCase):
 
 class SavedSignInTests(_MsGraphBase):
     """has_saved_sign_in backs "read your calendar" in the "what can you do"
-    overview (core/fast_paths._CAPABILITY_GATES). Live 2026-11-17 00:23:25 the
+    overview (core/fast_paths._CAPABILITY_GATES). A live turn the
     overview offered the calendar with neither file on disk."""
 
     def test_no_file_is_no_sign_in(self):

@@ -1,6 +1,6 @@
 """core/followup_window.py 3.0.7: keeps_extension + addressed_form.
 
-Live 2026-10-28 19:08-19:12 (PC audio muted, wake-word mode, follow-up
+A live turn (PC audio muted, wake-word mode, follow-up
 window 20 s): room speech scoring 0.61-0.67 against the owner's voiceprint
 was admitted line after line and each line extended the window. His own
 commands score as low (0.61-0.73 on some that session), so the voice score

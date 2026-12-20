@@ -48,7 +48,7 @@ class ClassTests(unittest.TestCase):
                                           "clap")), "other")
 
     def test_the_silent_mic_warning_is_its_own_class(self):
-        # 2026-11-17: live 11-17 16:02:41 five copies were folded into a recap
+        # 2026-11-17: a live turn five copies were folded into a recap
         # read out right after a turn he spoke on that very mic.
         silent = ("Sir, the Synthetic Desk Mic has been completely silent for "
                   "30 seconds — I can hear nothing at all from it.")

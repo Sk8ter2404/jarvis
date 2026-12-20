@@ -3,7 +3,7 @@
 Workshop print monitor HUD — Stark-style top-center panel for the top
 monitor.
 
-Spec: jarvis_todo.md 2026-05-29 23:27 (overnight). A persistent visual
+Spec: jarvis_todo.md 2026-05-29 (overnight). A persistent visual
 surface that surfaces while the user is in the workshop OR a print is
 active, summarising the H2D's nozzle/bed/layer/ETA/progress in an
 MCU-authentic cyan panel that complements the existing workshop_hud

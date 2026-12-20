@@ -89,7 +89,7 @@ _RECAP_SOURCE = "recap:presence"
 #             music, so the room must be quiet too (re-checked at speak time).
 #             It also passes the short gap after a drain-budget deferral
 #             (PENDING_DEFER_GAP_S), which would outlast its 10 s life.
-#   arrival - the presence-triggered morning briefing. Live 11-17 06:35:30 it
+#   arrival - the presence-triggered morning briefing. A live turn it
 #             was queued as his face appeared and held behind his video and
 #             room talk while he was getting ready, then "owner away" for
 #             hours, and dropped unheard at 16:02:41.
@@ -189,7 +189,7 @@ def room_talk_recent(talk_age_s, window_s: float) -> bool:
 
 
 # Whisper's stock lines - the outro of every video it was trained on - that
-# it writes over music, a reel or room noise (live 22:00-22:24 on 2026-10-01:
+# it writes over music, a reel or room noise (a live turn on 2026-10-01:
 # "I'll see you next time." 7 times, "I'm going to show you what I'm going to
 # show you." about 7 times). The whole line is the phrase, nothing more.
 _STOCK_LINE_RE = re.compile(
@@ -396,7 +396,7 @@ def plan_return_drain(items: list, *, now: float, stale_s: float,
 
 
 # ── "Did anything happen while I was away?" (2026-11-17) ────────────────────
-# Live 16:02:13: "did you log anything while I was at school today?" went to
+# A live turn: "did you log anything while I was at work today?" went to
 # the brain, which said "I've checked the logs, sir - nothing worth noting"
 # with no action (the validator blocked it), then ran agents_status (Claude
 # chats). The real away recap only came 28 s later, from the queue drain

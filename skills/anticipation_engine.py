@@ -27,7 +27,7 @@ Gating (all must pass before any trigger is considered):
                      not punctual.
   • Already there:   a pattern offer naming an app that is focused now, or
                      was within RECENT_FOCUS_SECONDS, is skipped (2026-10-02,
-                     live 22:19:30: "You typically check Claude around now,
+                     a live turn: "You typically check Claude around now,
                      sir — anything you'd like me to peek at?" with the Claude
                      window in the foreground all evening).
   • Answerable:      in wake-word mode with no follow-up window open, a line
@@ -404,7 +404,7 @@ def _recently_focused_apps(now: float | None = None) -> list:
 
 def _offer_names_recent_app(line: str, now: float | None = None) -> str:
     """The recently-focused app a pattern offer names ('' = none). Live
-    2026-10-01 22:19:30 "You typically check Claude around now" was offered
+    2026-10-01 "You typically check Claude around now" was offered
     while Claude had been in the foreground all evening."""
     try:
         low = " " + re.sub(r"[^a-z0-9+#.]+", " ", (line or "").lower()) + " "
@@ -599,7 +599,7 @@ def _should_skip_late_night() -> bool:
 
 def _arrival_quiet() -> bool:
     """True within ARRIVAL_QUIET_MINUTES of the arrival briefing (v3.0.10,
-    core/arrival_quiet.py; live 2026-10-29 07:22:48 a pattern offer landed
+    core/arrival_quiet.py; a live turn a pattern offer landed
     45 s after the briefing). Never raises (False = the 3.0.9 path)."""
     try:
         from core.arrival_quiet import arrival_quiet_active

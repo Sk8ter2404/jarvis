@@ -1,7 +1,7 @@
 """The speech-queue drain and a queued print-finish line (FINISH_LINE_KEEP,
 v3.0.10).
 
-Live 2026-10-28 22:26:44 (paraphrased): "[pending] dropped stale
+A live turn (paraphrased): "[pending] dropped stale
 announcement: Print complete, sir - '<print>' is finished ..." and two
 seconds later the companion's "Shall I queue a cooldown timer for you, sir?"
 was spoken alone. The drain asked `import skills.bambu_monitor`, a second,

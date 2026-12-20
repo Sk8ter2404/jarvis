@@ -1,6 +1,6 @@
 """Monolith side of the wake-in-the-first-words fix (2026-10-01).
 
-Live 2026-10-01 20:57, wake-word mode on: "What Jarvis what model are you?"
+A live turn, wake-word mode on: "What Jarvis what model are you?"
 was dropped by the background-audio gate ("[bg-audio] wake-word mode —
 ignoring non-wake utterance") because _text_has_wake_prefix only took
 "Jarvis" as the FIRST word. Every wake-prefix test in the monolith now asks

@@ -1,6 +1,6 @@
 """core/cuda_preinit.py - start the NVIDIA CUDA driver BEFORE ctranslate2 loads.
 
-WHY THIS EXISTS (the v2.0.179 crash, 2026-10-04 20:40)
+WHY THIS EXISTS (the v2.0.179 crash, 2026-10-04)
 ------------------------------------------------------
 v2.0.179 died 2 1/2 minutes after boot with "Fatal Python error: Aborted". The
 crash dumps (LocalDumps, pythonw.exe.158452.dmp) show the faulting thread was

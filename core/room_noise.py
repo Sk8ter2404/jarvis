@@ -1,7 +1,7 @@
 """core/room_noise.py - "how bad is the background noise?" answered from a
 READING (2026-10-19).
 
-Live 10:45: the owner asked "Jarvis, how bad is the background noise?" and
+A live turn: the owner asked "Jarvis, how bad is the background noise?" and
 JARVIS said "roughly 42% of the current audio is non-essential interference".
 Nothing measured anything: the number was invented and voiced - the twin of
 the 2026-10-09 volume answer (core/audio_check.py reads the OUTPUT side;

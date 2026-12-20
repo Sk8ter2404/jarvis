@@ -1,5 +1,5 @@
 """skills.sh_tuya smart_home_account - "which account are my smart devices
-on?" (live 2026-10-18 21:57 the model said it had "no way to check"). Tuya is
+on?" (a live turn the model said it had "no way to check"). Tuya is
 never contacted: the cloud is a fake and the wizard file is a temp copy.
 
     python -m unittest tests.skills.test_sh_tuya_account

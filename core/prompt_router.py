@@ -119,7 +119,7 @@ _SECTION_KEYWORDS: Dict[str, List[str]] = {
     "WEBCAM AWARENESS": [
         "camera", "webcam", "see me", "can you see", "pointed at me",
         "look at me", "how do i look",
-        # v3.0.11: the see_user line (live 2026-11-05 14:58:03 "what am I
+        # v3.0.11: the see_user line (a live turn "what am I
         # holding?" was invented, with no action run).
         "am i holding", "am i wearing", "in my hand", "i'm holding",
         "i'm wearing",
@@ -350,7 +350,7 @@ _SECTION_KEYWORDS: Dict[str, List[str]] = {
     "HOLO MODE": [
         "holo", "hologram", "hand menu", "arc reactor", "explode it",
         "put it back together", "back together", "reassemble",
-        # v3.0.26: "the holo HUD" misheard (live 11-17 17:12:54 "open hollow
+        # v3.0.26: "the holo HUD" misheard (a live turn "open hollow
         # hud" routed only TASK QUEUE, through "hud"). Whole phrases: a bare
         # "hollow" never pulls this section in. core/config.STT_REPLACEMENTS
         # rewrites them on voice turns; these catch a typed or unmapped one.
@@ -419,7 +419,7 @@ _SECTION_KEYWORDS: Dict[str, List[str]] = {
         "what was i looking at", "what was i watching",
     ],
     # 2026-10-05: "tell Claude ..." - a note for the developer, never a web
-    # search (live 00:30:42) and never a claimed relay (00:32:50).
+    # search (a live turn) and never a claimed relay (00:32:50).
     "DEVELOPER NOTES": [
         "tell claude", "let claude know", "note for claude",
         "message for claude", "remind claude", "leave claude",
@@ -1263,7 +1263,7 @@ _PREDICATE_ROUTES = {
     "TIMERS / REMINDERS": _bare_time_request,
     "PYTHON SANDBOX": is_arithmetic_request,
     "SELF-KNOWLEDGE": is_self_knowledge_request,
-    # 2026-10-05 (live 00:28:23): "click that Mr. Beast video and then go
+    # 2026-10-05 (a live turn): "click that Mr. Beast video and then go
     # back into wake word mode" named no UI AUTOMATION keyword, so the brain
     # had no click token and searched YouTube instead.
     "UI AUTOMATION": _ui_automation_request,
@@ -2332,7 +2332,7 @@ def is_owner_memory_request(user_text: str) -> bool:
 
 
 # ── Flat-decline re-check (v3.0.6 B4) ────────────────────────────────────
-# Live 2026-10-28 17:26:00 "How's the master sheet looking?" -> "I'm afraid
+# A live turn "How's the master sheet looking?" -> "I'm afraid
 # I've no way to check that, sir." and nothing else: no action, no way on.
 # The prompt teaches that sentence for a capability that does not exist, but
 # a router keyword miss reaches it too (the 09-05 STATUS READ-BACKS block, the
@@ -2437,7 +2437,7 @@ def decline_recheck(reply: str, user_text: str, action_names=()) -> str:
         if not (user_text or "").strip() or not is_flat_decline(reply):
             return ""
         # 2026-12-11: a trailed-off line ("yo can you uh what was i gonna
-        # ask") is no request - live 14:04 it got the note-for-Claude offer.
+        # ask") is no request - a live turn it got the note-for-Claude offer.
         from core import fast_paths
         if fast_paths.is_trailing_off(user_text):
             return ""

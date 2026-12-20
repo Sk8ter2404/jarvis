@@ -61,7 +61,7 @@ class AlarmSetFastPathTests(MonolithGlobalsTestCase):
                 ("_to_speakers", lambda: None), ("_volume_read", lambda: None),
                 ("_volume_write", lambda *a: True)):
             self._p(self.alarm, name, fn)
-        # Thu 2026-11-12 16:21:00 for the skill's own clock reads.
+        # Thu 2026-11-12 for the skill's own clock reads.
         fixed = _dt.datetime(2026, 11, 12, 16, 21, 0).timestamp()
         self._p(self.alarm, "time", types.SimpleNamespace(
             time=lambda: fixed, monotonic=_time.monotonic, sleep=_time.sleep))
@@ -291,7 +291,7 @@ class AlarmSetFastPathTests(MonolithGlobalsTestCase):
         self.assertFalse(self.alarm.asked_when_recently())
 
     def test_his_answer_with_the_ask_around_it_sets_the_alarm(self):
-        # Live 2026-11-16 09:18:46 set_alarm asked "What time should it ring,
+        # A live turn set_alarm asked "What time should it ring,
         # sir?"; 09:19:13 "Jarvis, go ahead and set it for one minute from
         # now." reached the brain, which set a one-line TIMER.
         for said, arg, secs in (
@@ -329,7 +329,7 @@ class AlarmSetFastPathTests(MonolithGlobalsTestCase):
         self.assertFalse(self.bc._run_alarm_set_shortcut("set it for 7"))
 
     def test_set_heard_as_send_or_sent_along_still_sets_it(self):
-        # Live 2026-11-16 09:20:33 / 11:12:39 / 11:12:51: all three went to
+        # A live turn: all three went to
         # the brain ("I haven't the slightest idea what you mean", a blocked
         # "I'll keep that in mind"); only the third try was heard right.
         for said, arg in (("Jarvis, send an alarm for 921.", "at 9:21"),

@@ -5,7 +5,7 @@ JARVIS holographic overlay — fullscreen arc-reactor HUD on the top monitor.
 Distinct from the existing corner HUD (hud/jarvis_hud.py): this overlay
 fills the entire top monitor with a large cinematic arc reactor — the
 "visually present the way MCU JARVIS was" overlay specified in
-jarvis_todo.md 2026-05-27 09:18 (holographic_overlay).
+jarvis_todo.md 2026-05-27 (holographic_overlay).
 
 Rendered elements:
   • Large center arc reactor (concentric rings, pulsing hub).
@@ -83,7 +83,7 @@ R_RING_NET    = 0.23
 R_RING_CREDIT = 0.21
 # now_doing ring — sits between the credits gauge (0.21) and the core (0.10)
 # so it doesn't fight the four cardinal status gauges for screen real estate.
-# jarvis_todo.md 2026-05-29 18:05 (now_doing realtime status ring).
+# jarvis_todo.md 2026-05-29 (now_doing realtime status ring).
 R_NOW_DOING   = 0.185
 R_CORE_FRAC   = 0.10
 R_HUB_FRAC    = 0.045
@@ -588,7 +588,7 @@ class HoloHUD:
         # ring between the credits gauge and the core. Color keys to state:
         # amber when JARVIS is actively engaged (listening/thinking/speaking
         # /executing) so the user can answer "are you working?" at a glance
-        # (jarvis_todo.md 2026-05-29 18:05).
+        # (jarvis_todo.md 2026-05-29).
         if now_doing.startswith("EXECUTING"):
             nd_color = AMBER_BRIGHT
         elif jarvis_state in ("listening", "thinking", "speaking"):

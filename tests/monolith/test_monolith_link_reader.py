@@ -124,7 +124,7 @@ class LinkReaderDispatchTests(_Base):
 
     def test_a_refusal_is_voiced_once_word_for_word(self):
         self._p(G, "safe_get", _REAL_SAFE_GET)       # the real guard, no stub
-        self._turn("http://192.168.6" "8.52/admin")
+        self._turn("http://192.0.2.52/admin")
         self.assertEqual(len(self.spoken), 1)
         self.assertIn("private or local address", self.spoken[0])
         self.assertEqual(self.canary, [])

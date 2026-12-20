@@ -54,7 +54,7 @@ _LEAD_RE = re.compile(
     r"|i(?: would|'d) like you to "
     r"|i need to |i want to |i wanna |i(?: would|'d) like to |let'?s )")
 
-# "send" is how speech-to-text heard "set" (live 2026-11-16 09:20:33 "send an
+# "send" is how speech-to-text heard "set" (a live turn "send an
 # alarm for 921"); only ever followed by an alarm and a time, like the rest.
 _VERB = (r"(?:set(?:ting)?(?: up)?|send|make|create|start|add|schedule|put on|"
          r"do|give me|i need|i want|i(?: would|'d) like|we need)(?: me)?")

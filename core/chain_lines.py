@@ -1,7 +1,7 @@
 """core/chain_lines.py - a follow-up round does not say the same line again
 (v3.0.11, CHAIN_LEAD_DEDUPE).
 
-Live 2026-11-05 14:58:15, :20 and :23: "Apologies, sir." was spoken three times
+A live turn, :20 and :23: "Apologies, sir." was spoken three times
 in one turn, once per follow-up round, because each round's reply opened with
 it. A lead sentence identical to one already spoken this turn is not spoken
 again; the rest of the reply is.

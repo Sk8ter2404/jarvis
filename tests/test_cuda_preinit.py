@@ -1,7 +1,7 @@
 """core/cuda_preinit.py - the CUDA driver starts BEFORE ctranslate2 loads,
 with no CUDA context (v2.0.180).
 
-THE CRASH (v2.0.179, 2026-10-04 20:40): Windows runs DLL thread-detach code
+THE CRASH (v2.0.179, 2026-10-04): Windows runs DLL thread-detach code
 in reverse initialisation order. 178 initialised the driver (via torch) long
 before ctranslate2.dll (#156 vs #252) and survived 94 decode-thread exits;
 179 read VRAM through NVML, so ctranslate2.dll came first (#200, driver #263)

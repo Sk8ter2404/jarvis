@@ -10,7 +10,7 @@ believe the user is actively at the desk. Reasons (any one is enough):
   • the owner spoke to JARVIS (an accepted MIC turn) within RECENT_VOICE_WINDOW.
 2026-10-02: an open CAD / slicer app (workshop mode) and the OS idle timer
 (GetLastInputInfo, which counts injected input) no longer count. Live
-2026-10-01 19:05 the "hour and a half" nudge fired for a block that held 38
+2026-10-01 the "hour and a half" nudge fired for a block that held 38
 minutes of empty room: the owner left at 18:27 while an autonomous session
 kept driving this PC's mouse and keyboard.
 
@@ -23,7 +23,7 @@ blocking, JARVIS volunteers one of NUDGE_LINES, e.g.
   "You've been at it for two and a half hours, sir. Hydration, perhaps?"
   "If I may, sir — your eyes will thank you for a thirty-second break."
 A line that names how long he has worked names the MEASURED block, rounded
-down to the half hour (2026-11-17: live 11-16 12:45 a 151-minute block got the
+down to the half hour (2026-11-17: a live turn a 151-minute block got the
 fixed "an hour and a half"), and no line is used twice in one day while
 another is unused (the day's picks persist in data/wellness_state.json, so a
 restart does not reset them: "your eyes will thank you" was said three times
@@ -37,7 +37,7 @@ Gates (all must allow before nudging):
   • No window matches CALL_WINDOW_HINTS (Teams / Zoom / Meet / Webex / Discord)
   • skill_bambu_monitor must not report an active print (gcode_state RUNNING)
   • the room must not be talking (bobert_companion._room_talk_recent: non-wake
-    speech captured in the last ROOM_TALK_HOLD_S; live 21:16:10 the nudge
+    speech captured in the last ROOM_TALK_HOLD_S; a live turn the nudge
     talked over people mid-conversation)
 
 Actions registered:

@@ -154,7 +154,7 @@ class SystemMonitorReportTests(unittest.TestCase):
 
 
 class SystemMonitorRamUsersTests(unittest.TestCase):
-    """Live 2026-10-28 15:59:28: "Jarvis, why is the ram so high?" at 92 %.
+    """A live turn: "Jarvis, why is the ram so high?" at 92 %.
     The routed SYSTEM HEALTH block teaches check_system, which named only the
     CPU offender ("Chrome is, as usual, the primary offender"). Driven through
     actions["check_system"], with the real system_pulse skill loaded beside
@@ -216,7 +216,7 @@ class SystemMonitorRamUsersTests(unittest.TestCase):
         self.assertNotIn("..", out)
 
     def test_v307_asked_below_the_alert_is_never_nominal(self):
-        # Live 2026-10-28 18:53 shape: asked at 70 %, check_system opened
+        # A live turn shape: asked at 70 %, check_system opened
         # "Systems nominal, sir." (cpu < 50, ram < 75).
         out = self._check(70, "why is my memory so high")
         self.assertTrue(out.startswith(
@@ -794,7 +794,7 @@ class SystemMonitorLoopTests(unittest.TestCase):
 
 class SystemMonitorRamEscalationTests(unittest.TestCase):
     """v3.0.10 (RAM_ALERT_ESCALATE_ONLY / RAM_ALERT_NAME_USERS /
-    RAM_ALERT_BOOT_QUIET_S). Live 2026-10-28 21:17 -> 2026-10-29 21:13 "Sir,
+    RAM_ALERT_BOOT_QUIET_S). A live turn -> 2026-10-29 "Sir,
     memory usage is at 91 percent. Things may start swapping shortly." every
     hour (8 copies folded into the 07:21 recap), always the bare percent, while
     the PC sat at 87-92 %."""
@@ -901,7 +901,7 @@ class SystemMonitorRamEscalationTests(unittest.TestCase):
                          t + self.HOUR)
 
     def test_live_96_6_then_98_6_speaks_the_critical_tier_once(self):
-        # Live 2026-10-29 20:09 96.6 %, then 98.6 / 98.9 / 99.2 % to 20:19.
+        # A live turn 96.6 %, then 98.6 / 98.9 / 99.2 % to 20:19.
         t = 1_700_000_000.0
         self.assertTrue(self.mod._ram_should_alert(96.6, t))
         self.mod._last_ram_alert_at[0] = t

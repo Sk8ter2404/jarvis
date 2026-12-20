@@ -16,7 +16,7 @@ real is listed, closed, clicked or typed; no LLM, audio or network).
       check; typing + Enter, and a refused click + Enter, still signed in;
       find_on_screen + a coordinate click got through; ordinary clicks were
       refused with a false "sign-in page" line.
-  R9  the live 00:24:21-00:25:42 sequence end to end, the bulk close in it.
+  R9  the a live turn:42 sequence end to end, the bulk close in it.
 
 The owner's words are paraphrased; the account is a placeholder.
 
@@ -430,7 +430,7 @@ class OverBlockTests(_SignIn):
 
 
 # ════════════════════════════════════════════════════════════════════════
-#  R9 - the live 00:24:21-00:25:42 sequence, the bulk close in it
+#  R9 - the a live turn:42 sequence, the bulk close in it
 # ════════════════════════════════════════════════════════════════════════
 @requires_monolith
 class LiveSequenceTests(_Desk2):

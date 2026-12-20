@@ -1,6 +1,6 @@
 """SELF-KNOWLEDGE: honest answers to 'how smart are you' (2026-10-01).
 
-Live 2026-10-01 20:56-20:58 the owner asked three times how smart JARVIS is
+A live turn the owner asked three times how smart JARVIS is
 next to Claude Opus 5.5 and other JARVIS-like assistants, and got a deflecting
 joke every time. Nothing in the prompt told the local brain what it runs on or
 what it is good and bad at, and the router made it worse: "how smart are you"

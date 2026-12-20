@@ -292,7 +292,7 @@ def is_web_player_session(info: dict, web_player_titles=()) -> bool:
 
 
 # ─── Music videos (2026-12-11) ─────────────────────────────────────────────
-# Live 14:06 "next song" refused with "what's playing in Chrome doesn't look
+# A live turn "next song" refused with "what's playing in Chrome doesn't look
 # like music" while the AC/DC video JARVIS himself had started played: a
 # YouTube video publishes the CHANNEL as the artist ("acdcVEVO") and no album,
 # so is_web_player_session said no. These markers say "a song" on YouTube:
@@ -383,7 +383,7 @@ def recent_started_titles(max_age_s, now=None) -> tuple:
 
 
 # ─── A clean "what's playing" (2026-12-11) ─────────────────────────────────
-# Live 14:08 "whats playing" read "AC/DC - Back In Black (Official 4K Video)
+# A live turn "whats playing" read "AC/DC - Back In Black (Official 4K Video)
 # by acdcVEVO". A bracket group made only of these words is packaging, not
 # part of the song's name ("(Live at Wembley)", "(feat. X)" stay).
 _PACKAGING_WORDS = frozenset({

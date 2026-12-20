@@ -1,6 +1,6 @@
 """core.dispatcher.named_close_target / forgot_close_target (2026-10-05).
 
-Live 00:24:21-00:25:43 (session_2026-10-05_00-21-55.log, paraphrased): the
+A live turn:43 (session_2026-10-05_00-21-55.log, paraphrased): the
 owner NAMED the window four times - "go ahead and close out File Explorer 2"
 (Parakeet's "2" for "too"), "close file explorer" twice, "close Google
 Chrome" - and every one was answered [ACTION: close_last_opened], which only

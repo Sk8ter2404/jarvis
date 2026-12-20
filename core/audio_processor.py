@@ -49,7 +49,7 @@ def _dprint(msg: str) -> None:
 def _safe_exc(prefix: str, exc: BaseException) -> str:
     """Format an exception WITHOUT calling its __str__ unprotected.
 
-    Discovered 2026-05-30 08:30: a numpy exception's __str__ method can
+    Discovered 2026-05-30: a numpy exception's __str__ method can
     SIGSEGV when the underlying ndarray ref-state is corrupted (which
     happens when near-silent audio chunks land in noisereduce after
     VAD_THRESHOLD relaxation). The faulthandler caught the crash at
@@ -747,7 +747,7 @@ _vad_state: dict = {
 # A gap between two inspected chunks longer than this is time the capture
 # loop was not listening, and it is not counted as silence (2026-11-17).
 # record_speech inspects a chunk every ~64 ms while it holds the mic; it does
-# not hold it while JARVIS speaks, thinks or transcribes. Live 11-17 16:02:53:
+# not hold it while JARVIS speaks, thinks or transcribes. A live turn:
 # "<the desk mic> has been completely silent for 40 seconds" was spoken 12 s
 # into listening, right after a 28 s turn and a 12 s recap - the mic he had
 # just been heard on. 2 s = the mic bus's own no-audio stall window, so a

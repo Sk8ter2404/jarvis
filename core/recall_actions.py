@@ -1,7 +1,7 @@
 """core/recall_actions.py - ground a "wait, what just happened?" turn in the
 actions that really ran (v3.0.10, RECALL_ACTION_GROUNDING).
 
-Live 2026-10-29 18:54:35 he asked JARVIS to say a line; the robot's speak
+A live turn he asked JARVIS to say a line; the robot's speak
 action ran and answered that the robot had said it. At 18:54:51 he asked,
 surprised, whether it had been sent to the robot ("... sent it over to the
 <robot>?"), and the model answered that it was "a bit of a

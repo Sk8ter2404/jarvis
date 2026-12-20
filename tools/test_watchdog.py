@@ -58,7 +58,7 @@ WHY ``TerminateProcess`` AND NOT ``os._exit`` (2026-10-13)
 On Windows ``os._exit`` is CRT ``_exit`` -> ``ExitProcess``, which takes the
 loader lock and runs every loaded DLL's DLL_PROCESS_DETACH before the process
 may die. The heavy tier loads CTranslate2/CUDA, WinRT and COM, and any of them
-can wedge that walk. The v2.0.191 release gate (started 2026-10-13 09:15:57)
+can wedge that walk. The v2.0.191 release gate (started 2026-10-13)
 tripped this watchdog, printed both dumps and "exiting 3" at 09:43:39 — and the
 python.exe was still alive ~26 h later: flat CPU, 5,520 MB private, the parent
 wrapper blocked on it the whole time. A ``Stop-Process`` by PID (i.e.

@@ -546,7 +546,7 @@ def _count_tasks_completed_today() -> int:
 
 # What the evening briefing (skills/daily_briefing/evening.py) already says:
 # the day's voice-interaction count, the tasks cleared and the print still
-# running. Live 11-16 23:49:34 / 23:50:21 both were queued while he was out
+# running. A live turn both were queued while he was out
 # and drained one after the other: "Good evening, sir. 21 voice interactions
 # logged today..." then "Sir, today 21 voice interactions reached me today."
 EVENING_OVERLAP = frozenset({"voice", "tasks", "in_flight"})

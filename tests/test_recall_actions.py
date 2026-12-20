@@ -1,6 +1,6 @@
 """core.recall_actions (v3.0.10, RECALL_ACTION_GROUNDING).
 
-Live 2026-10-29 18:54:51: 14 s after the robot's speak action ran ("The
+A live turn: 14 s after the robot's speak action ran ("The
 robot said it, sir."), sir asked whether it had been sent to the robot and
 JARVIS called it "a bit of a misinterpretation". A recall / surprise
 question now gets a prompt note listing the actions of the last minute.

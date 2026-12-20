@@ -393,12 +393,12 @@ class ScrubTests(unittest.TestCase):
     def test_secret_env_values_are_redacted(self):
         env = {"TELEGRAM_BOT_TOKEN": self.BOT_TOKEN,
                "NTFY_TOPIC": "jarvis-7f3k2q9x",
-               "BAMBU_ACCESS_CODE": "48213377",
+               "BAMBU_ACCESS_CODE": "12345678",
                "USERNAME": "someone"}
-        text = (f"token {self.BOT_TOKEN} topic jarvis-7f3k2q9x code 48213377 "
+        text = (f"token {self.BOT_TOKEN} topic jarvis-7f3k2q9x code 12345678 "
                 f"user someone")
         clean, _withheld = pp.scrub(text, env=env)
-        for secret in (self.BOT_TOKEN, "jarvis-7f3k2q9x", "48213377"):
+        for secret in (self.BOT_TOKEN, "jarvis-7f3k2q9x", "12345678"):
             self.assertNotIn(secret, clean)
         self.assertIn("someone", clean)   # not a secret-named variable
 

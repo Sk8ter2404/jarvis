@@ -2,7 +2,7 @@
 """
 JARVIS boot sequence — the "coming online" moment.
 
-Spec (jarvis_todo.md 2026-05-27 08:19 boot_sequence): invoked from
+Spec (jarvis_todo.md 2026-05-27 boot_sequence): invoked from
 bobert_companion.py on startup. Plays a 4–5 second arc-reactor power-up
 animation on the HUD (concentric rings filling) while JARVIS speaks a
 randomised MCU-style boot line, then quickly reports the inventory it

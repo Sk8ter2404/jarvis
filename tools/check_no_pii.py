@@ -26,6 +26,16 @@ environment and on a bare CI runner. Add new patterns as the owner's personal
 data surface grows — keep this file itself free of real secrets (the patterns
 below are deliberately partial / well-known formats, not live values).
 
+Also checked (v3.0.41, privacy cleanup): runs of ADJACENT string literals are
+joined before scanning, because Python joins them at compile time and a value
+split that way hides from every per-line rule; a data file (.json/.jsonl/.csv/
+.tsv/.txt) whose header says it holds live / real voice turns or session-log
+lines is an owner-speech fixture and fails as such (invent the fixture
+instead); and a commit author / committer must be a GitHub noreply address.
+100.64.0.0/24 and an "example" MagicDNS label are the placeholder tailnet
+values tests may use. Owner-specific values live only in the gitignored
+tools/pii_local.py.
+
 SINGLE SOURCE OF TRUTH — and the DIRECTION matters. ``core/bug_reporter.py``
 IMPORTS ``HARD``/``WARN`` from this module (its ``_gate_patterns()``) and applies
 them on top of its own built-in scrub rules, so a credential shape added HERE
@@ -38,10 +48,13 @@ again.
 """
 from __future__ import annotations
 
+import ast
+import io
 import os
 import re
 import subprocess
 import sys
+import tokenize
 
 _PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -209,6 +222,18 @@ def _user_path_allowed(m) -> bool:
     return name in _USER_PATH_OK or len(name) <= 1 or not name.strip(".")
 
 
+def _tailscale_addr_allowed(m) -> bool:
+    """100.64.0.0/24 is this gate's documentation range for CGNAT / tailnet
+    addresses in tests (the CGNAT analogue of RFC 5737's 192.0.2.0/24). A real
+    tailnet node is assigned from the rest of 100.64.0.0/10."""
+    return m.group(0).startswith("100.64.0.")
+
+
+def _tailscale_host_allowed(m) -> bool:
+    """A MagicDNS-shaped placeholder: a label spelled "example"."""
+    return "example" in m.group(0).lower().split(".")
+
+
 def _phone_allowed(m) -> bool:
     digits = re.sub(r"\D", "", m.group(0))
     if len(digits) == 11 and digits.startswith("1"):
@@ -272,9 +297,12 @@ HARD = [
         r"(?<![0-9A-Fa-f:\-])[0-9A-Fa-f]{2}([:\-])(?:[0-9A-Fa-f]{2}\1){4}"
         r"[0-9A-Fa-f]{2}(?![0-9A-Fa-f:\-])", _mac_allowed)),
     # Tailscale / CGNAT range 100.64.0.0/10 and MagicDNS names.
-    ("tailscale-address",  _rx(r"(?<![\d.])100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])"
-                              r"\.\d{1,3}\.\d{1,3}(?![\d.]*\d)")),
-    ("tailscale-host",     _rx(r"(?i)\b[a-z0-9\-]+(?:\.[a-z0-9\-]+)*\.ts\.net\b")),
+    ("tailscale-address",  _FilteredRx(
+        r"(?<![\d.])100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])"
+        r"\.\d{1,3}\.\d{1,3}(?![\d.]*\d)", _tailscale_addr_allowed)),
+    ("tailscale-host",     _FilteredRx(
+        r"(?i)\b[a-z0-9\-]+(?:\.[a-z0-9\-]+)*\.ts\.net\b",
+        _tailscale_host_allowed)),
     # A real person's profile folder: C:\Users\<name>, /Users/<name>,
     # /home/<name>. Reserved/placeholder names pass (Public, runner, ...).
     ("user-profile-path",  _FilteredRx(
@@ -435,8 +463,104 @@ def _binary_review_hits(files: list[str], root: str) -> list[tuple]:
     return hits
 
 
+# --- joined adjacent string literals ------------------------------------------
+# Python joins "a" "b" into "ab" at compile time. A value split that way never
+# matches a per-line rule ("http://192.168.6" "8.5/" hid a LAN address from this
+# gate for months), so every run of adjacent string literals is joined and
+# scanned as the one string the program sees.
+_ADJ_CANDIDATE_RE = re.compile(
+    r"""["'][ \t]*(?:#[^\n]*)?\n\s*[rRbBuU]{0,2}["']|["']\s+[rRbBuU]{0,2}["']""")
+
+
+def _joined_literal_groups(text: str):
+    """Yield (first_line, joined_value, [piece values]) for each run of two or
+    more adjacent plain string literals. Never raises."""
+    group: list = []
+
+    def flush():
+        if len(group) > 1:
+            try:
+                vals = [ast.literal_eval(t.string) for t in group]
+            except Exception:
+                return None
+            if all(isinstance(v, str) for v in vals) or all(isinstance(v, bytes) for v in vals):
+                if isinstance(vals[0], bytes):
+                    vals = [v.decode("latin-1") for v in vals]
+                return (group[0].start[0], "".join(vals), vals)
+        return None
+
+    try:
+        for tok in tokenize.generate_tokens(io.StringIO(text).readline):
+            if tok.type == tokenize.STRING:
+                group.append(tok)
+            elif tok.type in (tokenize.NL, tokenize.COMMENT):
+                continue
+            else:
+                got = flush()
+                if got:
+                    yield got
+                group = []
+        got = flush()
+        if got:
+            yield got
+    except (tokenize.TokenError, IndentationError, SyntaxError, ValueError):
+        return
+
+
+def _joined_literal_hits(path: str, text: str, rules: list) -> list[tuple]:
+    """[(label, line, snippet)] for rule hits that exist ONLY in the joined
+    value of adjacent string literals (the per-line scan cannot see them)."""
+    if not path.endswith(".py") or not _ADJ_CANDIDATE_RE.search(text):
+        return []
+    hits: list[tuple] = []
+    for line, joined, pieces in _joined_literal_groups(text):
+        for label, rx in rules:
+            if rx.search(joined) and not any(rx.search(p) for p in pieces):
+                hits.append(("joined-literal:" + label, line, ""))
+    return hits
+
+
+# --- owner-speech fixtures ----------------------------------------------------
+# A data file whose own header says it holds live / real voice turns or lines
+# lifted from session logs is a transcript of the owner's speech, however it is
+# named. Invented fixtures must say so ("invented", "synthetic") instead.
+_FIXTURE_EXT = {".json", ".jsonl", ".csv", ".tsv", ".txt"}
+_SPEECH_HEADER_RE = re.compile(
+    r"(?i)\b(?:live|real|actual|raw)\s+(?:owner\s+|user\s+)?(?:voice\s+|spoken\s+)?"
+    r"(?:turns?|utterances?|transcripts?|commands?)\b"
+    r"|\bsession\s+logs?\b"
+    r"|\b(?:extracted|lifted|copied|taken)\b[^\n]{0,60}\b(?:logs?|transcripts?)\b")
+
+
+def _speech_fixture_hits(path: str, raw: bytes) -> list[tuple]:
+    """[("owner-speech-fixture", 1, "")] when the file's first 1500 characters
+    describe real owner speech."""
+    if os.path.splitext(path)[1].lower() not in _FIXTURE_EXT:
+        return []
+    head = raw[:1500].decode("utf-8", errors="replace")
+    return [("owner-speech-fixture", 1, "")] if _SPEECH_HEADER_RE.search(head) else []
+
+
 # --- commit metadata (author / committer identity + message) -----------------
 _ZERO_SHA = "0" * 40
+
+
+def _identity_hits(text: str) -> list[tuple]:
+    """[("non-noreply-identity", line_no)] for every <address> in an author /
+    committer identity that is not a GitHub noreply address (or the Claude
+    co-author noreply / a reserved example domain). The history of a public
+    repo is permanent: commit as <id>+<user>@users.noreply.github.com."""
+    out: list[tuple] = []
+    for i, line in enumerate(text.splitlines(), 1):
+        for m in re.finditer(r"<([^<>\s]+@[^<>\s]+)>", line):
+            email = m.group(1).lower()
+            dom = email.rpartition("@")[2]
+            if (dom.endswith("noreply.github.com") or email == "noreply@anthropic.com"
+                    or "example" in dom.split(".")
+                    or dom.endswith((".test", ".invalid", ".localhost"))):
+                continue
+            out.append(("non-noreply-identity", i))
+    return out
 
 
 def _git_out(args: list[str]) -> str | None:
@@ -487,7 +611,11 @@ def _commit_metadata_hits(rev_args: list[str]) -> list[tuple] | None:
         sha, author, committer, body = parts
         for field, text in (("author", author), ("committer", committer),
                             ("message", body)):
-            for label, ln in _scan_blob(text, HARD):
+            found = _scan_blob(text, HARD)
+            if field != "message":
+                seen_lines = {ln for _l, ln in found}
+                found += [h for h in _identity_hits(text) if h[1] not in seen_lines]
+            for label, ln in found:
                 hits.append((sha[:7], field, label, ln))
     return hits
 
@@ -524,7 +652,10 @@ def _commit_msg_hits(msg_path: str) -> list[tuple] | None:
         ident = _git_out(["var", var])
         if ident is None:
             continue
-        hits += [(field, label, ln) for label, ln in _scan_blob(ident, HARD)]
+        found = _scan_blob(ident, HARD)
+        seen_lines = {ln for _l, ln in found}
+        found += [h for h in _identity_hits(ident) if h[1] not in seen_lines]
+        hits += [(field, label, ln) for label, ln in found]
     return hits
 
 
@@ -567,6 +698,9 @@ def _scan_file(path: str, rules: list) -> list[tuple]:
         for label, rx in rules:
             if rx.search(line):
                 hits.append((label, i, _redact(_mask(line, rules))))
+    if rules is HARD:
+        hits += _speech_fixture_hits(path, raw)
+    hits += _joined_literal_hits(path, text, rules)
     return hits
 
 

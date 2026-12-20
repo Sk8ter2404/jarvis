@@ -1,7 +1,7 @@
 """skills/audio_autoswitch: the device voice actions stamp the switch they
 just confirmed in words (2026-11-17, overhaul actions-09).
 
-Live 11-17 17:12:22 "switch the microphone to the ..." answered "Listening on
+A live turn "switch the microphone to the ..." answered "Listening on
 ... now, sir.", and 48 s later the monolith's own "Switched to ..., sir." for
 the same move was spoken again. The action now tells the monolith what it
 moved (bobert_companion._note_owner_audio_switch); the monolith side is

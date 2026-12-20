@@ -1,5 +1,5 @@
 """v3.0.11 lane V, monolith wiring: he makes up what he sees, and looking fails
-(live 2026-11-05 14:57-14:59).
+(a live turn).
 
 Against the REAL monolith with every action and LLM call stubbed: a camera ask
 runs see_user with his words and speaks the vision answer with no brain call; a

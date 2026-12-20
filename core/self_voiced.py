@@ -7,7 +7,7 @@ room take turns, core/dialogue.py) does ALL of its own talking inside the
 action, so the main path speaks nothing else for it: no prose, no quip, no
 verbatim result, no follow-up round.
 
-Live 2026-10-05 00:49-00:53 (v2.0.180): five owner turns asked for a chat
+A live turn (v2.0.180): five owner turns asked for a chat
 with the device. The brain answered "Right away, sir. [ACTION: <chat>, ...]",
 the skill refused before saying a word (its result: "... not started:
 <reason>."), and JARVIS then said NOTHING: the reply's own "Right away, sir."

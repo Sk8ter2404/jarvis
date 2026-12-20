@@ -6,7 +6,7 @@
     "would block". Now it does not run, in 'shadow' too, and JARVIS says why;
   * "open YouTube." -> [ACTION: youtube_search_direct, YouTube] (16:12:48,
     a random Short) opens the YouTube home page instead;
-  * AWAY_RECAP_ROUTE: "did you log anything while I was at school today?"
+  * AWAY_RECAP_ROUTE: "did you log anything while I was at work today?"
     (16:02:13) drains the speech queue with no brain call.
 
 Every action is a stub (nothing launches, nothing plays); no LLM, no audio.
@@ -104,7 +104,7 @@ class YouTubeHomeDispatchTests(_Base):
 
 @requires_monolith
 class AwayRecapShortcutTests(_Base):
-    ASK = "did you log anything while I was at school today?"
+    ASK = "did you log anything while I was at work today?"
 
     def setUp(self):
         super().setUp()

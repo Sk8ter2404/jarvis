@@ -3,9 +3,9 @@
 
 WHY THIS EXISTS
 ===============
-Live 00:30:42 "also tell Claude to ... do some research on the screen
+A live turn "also tell Claude to ... do some research on the screen
 visioning": the brain ran a web_search itself and summarised unrelated
-results. Live 00:32:48 "tell Claude that I want it to be able to watch
+results. A live turn "tell Claude that I want it to be able to watch
 everything ...": JARVIS said "I'll relay your instructions to him
 immediately" - and relayed nothing; there is no channel to Claude.
 

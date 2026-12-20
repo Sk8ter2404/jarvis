@@ -605,7 +605,7 @@ class BuildRecapBranchTests(unittest.TestCase):
     def test_many_voice_interactions_fallback(self):
         report = _empty_report(voice_count=12)
         out = self._run(report)
-        # Live 11-16 23:50:21: "Sir, today 21 voice interactions reached me
+        # A live turn: "Sir, today 21 voice interactions reached me
         # today." - "today" once.
         self.assertIn("Sir, 12 voice interactions reached me today.", out)
         self.assertEqual(out.count("today"), 1)
@@ -683,7 +683,7 @@ class CardAndFireTests(unittest.TestCase):
 
 
 class EveningOverlapTests(unittest.TestCase):
-    """Live 11-16 23:49:34 "Good evening, sir. 21 voice interactions logged
+    """A live turn "Good evening, sir. 21 voice interactions logged
     today..." then 23:50:21 "Sir, today 21 voice interactions reached me
     today. Shall I queue the same morning briefing for tomorrow?" - both had
     waited for him, and the recap said nothing the briefing had not."""

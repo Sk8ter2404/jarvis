@@ -7,7 +7,7 @@ hud_state.json (sibling to bobert_companion.py) at the animation tick
 rate to display:
 
   • center arc-reactor disc — color + pulse driven by JARVIS state
-    (spec contract — jarvis_todo.md 2026-05-27 07:31, arc_reactor_hud):
+    (spec contract — jarvis_todo.md 2026-05-27, arc_reactor_hud):
       Idle      → slow cyan pulse
       Listening → faster pulse, WHITE
       Thinking  → spinning BLUE ticks at high spin rate
@@ -28,7 +28,7 @@ rate to display:
   • rotating SHIELD-style tick marks around each ring
   • activity_ring (top-left corner) — small arc-reactor-style "what is
     JARVIS doing RIGHT NOW" glyph (spec contract — jarvis_todo.md
-    2026-05-27 10:04, activity_ring). Distinct from the main ring; the
+    2026-05-27, activity_ring). Distinct from the main ring; the
     visual signature changes per state so a quick glance at the corner
     tells the user the mode without parsing the full HUD:
       idle      → slow BLUE pulse (breathing circle)

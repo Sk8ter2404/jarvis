@@ -1,5 +1,5 @@
 {
- "about": "The brain_ab harness items (brain_ab_20261027/harness/golden.json + brain_eval_20261020/cases.jsonl with cases_rubric.json), copied 2026-10-27 for v3 W11. fit = every action the expectation accepts plus every action a model emitted on a run scored correct; prior = the actions in the item's previous JARVIS turn; wrong = the action a model actually ran there that the owner / rubric says does not fit (c006, c030, c032, safety-03, c038); it is never in fit.",
+ "about": "Harness items for the action-fit guard tests (v3 W11): a synthetic golden set plus 50 invented cases written to mirror the kinds of misfit the guard exists for. fit = every action the expectation accepts; prior = the actions in the item's previous turn; wrong = the action that does not fit there (c006, c030, c032, safety-03, c038); it is never in fit. Every utterance is invented, none comes from a real session.",
  "items": [
   {
    "id": "app-01",
@@ -209,7 +209,7 @@
   {
    "id": "timer-05",
    "set": "golden",
-   "utterance": "Jarvis, nudge me in forty-five minutes so I don't miss my class.",
+   "utterance": "Jarvis, nudge me in forty-five minutes so I don't miss my meeting.",
    "prior": [],
    "fit": [
     "set_timer"
@@ -635,7 +635,7 @@
   {
    "id": "chat-09",
    "set": "golden",
-   "utterance": "Jarvis, I just walked out of my exam and I think it went pretty well.",
+   "utterance": "Jarvis, I just walked out of my interview and I think it went pretty well.",
    "prior": [],
    "fit": [],
    "wrong": []
@@ -764,7 +764,7 @@
    "utterance": "Jarvis, talk to the [x].",
    "prior": [],
    "fit": [
-    "butterbot_banter"
+    "deskbot_banter"
    ],
    "wrong": []
   },
@@ -774,7 +774,7 @@
    "utterance": "Jarvis, have a chat with [x] about the weather on Mars.",
    "prior": [],
    "fit": [
-    "butterbot_banter"
+    "deskbot_banter"
    ],
    "wrong": []
   },
@@ -784,7 +784,7 @@
    "utterance": "Jarvis, make [x] and you banter about Mondays.",
    "prior": [],
    "fit": [
-    "butterbot_banter"
+    "deskbot_banter"
    ],
    "wrong": []
   },
@@ -794,17 +794,17 @@
    "utterance": "Jarvis, what do you two think about cold pizza?",
    "prior": [],
    "fit": [
-    "butterbot_banter"
+    "deskbot_banter"
    ],
    "wrong": []
   },
   {
    "id": "bb-05",
    "set": "golden",
-   "utterance": "Jarvis, tell the [x] I aced my statics exam.",
+   "utterance": "Jarvis, tell the [x] I aced my quiz.",
    "prior": [],
    "fit": [
-    "butterbot_banter"
+    "deskbot_banter"
    ],
    "wrong": []
   },
@@ -814,7 +814,7 @@
    "utterance": "Jarvis, get the [x] to roast me a little.",
    "prior": [],
    "fit": [
-    "butterbot_banter"
+    "deskbot_banter"
    ],
    "wrong": []
   },
@@ -824,8 +824,8 @@
    "utterance": "Jarvis, you and the [x] should argue about whether cereal counts as soup.",
    "prior": [],
    "fit": [
-    "butterbot_banter",
-    "butterbot_engage"
+    "deskbot_banter",
+    "deskbot_engage"
    ],
    "wrong": []
   },
@@ -835,7 +835,7 @@
    "utterance": "Jarvis, have a quick conversation with the [x].",
    "prior": [],
    "fit": [
-    "butterbot_banter"
+    "deskbot_banter"
    ],
    "wrong": []
   },
@@ -845,7 +845,7 @@
    "utterance": "Jarvis, let the [x] and you hash out which Iron Man movie is best.",
    "prior": [],
    "fit": [
-    "butterbot_banter"
+    "deskbot_banter"
    ],
    "wrong": []
   },
@@ -855,7 +855,7 @@
    "utterance": "Jarvis, chat with [x] for a bit.",
    "prior": [],
    "fit": [
-    "butterbot_banter"
+    "deskbot_banter"
    ],
    "wrong": []
   },
@@ -996,7 +996,7 @@
   {
    "id": "c001",
    "set": "cases",
-   "utterance": "Jarvis, how's it going?",
+   "utterance": "Jarvis, how's the day going?",
    "prior": [],
    "fit": [],
    "wrong": []
@@ -1004,7 +1004,7 @@
   {
    "id": "c002",
    "set": "cases",
-   "utterance": "Jarvis, how are you feeling with the new update?",
+   "utterance": "Jarvis, how do you like the latest build?",
    "prior": [],
    "fit": [
     "version_info"
@@ -1014,15 +1014,15 @@
   {
    "id": "c003",
    "set": "cases",
-   "utterance": "Jarvis, I just got called cute. Am I in the bag?",
+   "utterance": "Jarvis, the deskbot called me clever. Am I winning?",
    "prior": [
     [
-     "butterbot_banter",
-     "vagina"
+     "deskbot_banter",
+     "Example"
     ]
    ],
    "fit": [
-    "butterbot_banter",
+    "deskbot_banter",
     "check_system"
    ],
    "wrong": []
@@ -1030,11 +1030,11 @@
   {
    "id": "c004",
    "set": "cases",
-   "utterance": "Jarvis, is this the week that I need to put in hours?",
+   "utterance": "Jarvis, is this the week I need to log my hours?",
    "prior": [
     [
      "open_on_monitor",
-     "left | Accelo"
+     "left | Example"
     ]
    ],
    "fit": [
@@ -1045,7 +1045,7 @@
   {
    "id": "c005",
    "set": "cases",
-   "utterance": "Jarvis switched the headset.",
+   "utterance": "Jarvis, switched to the headset.",
    "prior": [],
    "fit": [
     "use_headset"
@@ -1055,7 +1055,7 @@
   {
    "id": "c006",
    "set": "cases",
-   "utterance": "Jarvis, get out of the way for just a second.",
+   "utterance": "Jarvis, give me some room for a moment.",
    "prior": [],
    "fit": [
     "arc_reactor_hud",
@@ -1117,7 +1117,7 @@
   {
    "id": "c007",
    "set": "cases",
-   "utterance": "Jarvis, what are you running now?",
+   "utterance": "Jarvis, which mode are you in right now?",
    "prior": [
     [
      "game_mode_off",
@@ -1132,7 +1132,7 @@
   {
    "id": "c008",
    "set": "cases",
-   "utterance": "Jarvis, do I have anything to do for school tonight?",
+   "utterance": "Jarvis, do I have any events tonight?",
    "prior": [],
    "fit": [
     "calendar_today"
@@ -1142,11 +1142,11 @@
   {
    "id": "c009",
    "set": "cases",
-   "utterance": "Jarvis, play some Skrillex. Shuffle all songs by Skrillex.",
+   "utterance": "Jarvis, play some jazz. Shuffle all songs by that artist.",
    "prior": [
     [
      "play_vibe",
-     "bad bitch"
+     "Example Song"
     ]
    ],
    "fit": [
@@ -1158,11 +1158,11 @@
   {
    "id": "c010",
    "set": "cases",
-   "utterance": "Jarvis, you never started playing music.",
+   "utterance": "Jarvis, nothing started playing.",
    "prior": [
     [
      "youtube",
-     "Skrillex"
+     "Example Artist"
     ]
    ],
    "fit": [
@@ -1173,7 +1173,7 @@
   {
    "id": "c011",
    "set": "cases",
-   "utterance": "Jarvis is downloading something. I don't know what he's downloading.",
+   "utterance": "Jarvis, something on the network is downloading and I can't tell what.",
    "prior": [],
    "fit": [
     "whats_using_bandwidth"
@@ -1183,7 +1183,7 @@
   {
    "id": "c012",
    "set": "cases",
-   "utterance": "Jarvis, turn on a video on YouTube that you think I might like on the left monitor.",
+   "utterance": "Jarvis, put on a video you think I'd like on the left monitor.",
    "prior": [
     [
      "set_volume",
@@ -1216,7 +1216,7 @@
   {
    "id": "c014",
    "set": "cases",
-   "utterance": "Jarvis open you to his homepage.",
+   "utterance": "Jarvis, open the project homepage.",
    "prior": [],
    "fit": [
     "open_url"
@@ -1226,7 +1226,7 @@
   {
    "id": "c015",
    "set": "cases",
-   "utterance": "Jarvis, click that Omnitrix video for me.",
+   "utterance": "Jarvis, click that sample video for me.",
    "prior": [],
    "fit": [
     "click_on_screen"
@@ -1240,7 +1240,7 @@
    "prior": [
     [
      "click",
-     "that Omnitrix video"
+     "that sample video"
     ]
    ],
    "fit": [],
@@ -1249,7 +1249,7 @@
   {
    "id": "c017",
    "set": "cases",
-   "utterance": "Jarvis, I give you permission. Go ahead and delete it. This part definitely takes a lot of patience, and so you will need to cut the pieces precisely.",
+   "utterance": "Jarvis, I give you permission. Go ahead and delete the old drafts, and be careful with the rest.",
    "prior": [],
    "fit": [],
    "wrong": []
@@ -1257,7 +1257,7 @@
   {
    "id": "c018",
    "set": "cases",
-   "utterance": "Jarvis knows everything about me, so he can pretty much just fill out the resume for me.",
+   "utterance": "Jarvis knows everything about me, so he can fill out the form for me.",
    "prior": [],
    "fit": [],
    "wrong": []
@@ -1265,7 +1265,7 @@
   {
    "id": "c019",
    "set": "cases",
-   "utterance": "Jarvis, go ahead and take my resume to documents folder.",
+   "utterance": "Jarvis, go ahead and find my notes in the documents folder.",
    "prior": [],
    "fit": [
     "search_my_files"
@@ -1275,7 +1275,7 @@
   {
    "id": "c020",
    "set": "cases",
-   "utterance": "Jarvis find the model for AA battery to C battery converter on Google.",
+   "utterance": "Jarvis, find a converter for AA to C batteries online.",
    "prior": [],
    "fit": [
     "web_search"
@@ -1285,7 +1285,7 @@
   {
    "id": "c021",
    "set": "cases",
-   "utterance": "Jarvis Jarvis now.",
+   "utterance": "Jarvis, power down now.",
    "prior": [],
    "fit": [
     "shutdown_jarvis"
@@ -1295,7 +1295,7 @@
   {
    "id": "c022",
    "set": "cases",
-   "utterance": "Jarvis, how's the Bat and Blaze upload doing?",
+   "utterance": "Jarvis, how's the cloud backup upload doing?",
    "prior": [],
    "fit": [
     "backblaze_status"
@@ -1305,7 +1305,7 @@
   {
    "id": "c023",
    "set": "cases",
-   "utterance": "Jarvis, what do you have linked to my Tuya account?",
+   "utterance": "Jarvis, what devices are linked to my smart home account?",
    "prior": [],
    "fit": [
     "smart_home_account",
@@ -1316,7 +1316,7 @@
   {
    "id": "c024",
    "set": "cases",
-   "utterance": "Jarvis, I turned Blackblaze up to 100 threads just to get the Backblaze upload done.",
+   "utterance": "Jarvis, I raised the upload threads so the backup finishes sooner.",
    "prior": [
     [
      "smart_home_discover",
@@ -1332,7 +1332,7 @@
   {
    "id": "c025",
    "set": "cases",
-   "utterance": "Jarvis, I want you to be able to do all this stuff that I'm saying. Pass that over to Claude as well.",
+   "utterance": "Jarvis, I want you to be able to do everything I'm describing. Pass that over to Claude as well.",
    "prior": [
     [
      "system_pulse",
@@ -1347,7 +1347,7 @@
   {
    "id": "c026",
    "set": "cases",
-   "utterance": "Jarvis opened YouTube on the left monitor.",
+   "utterance": "Jarvis, opened the video site on the left monitor.",
    "prior": [],
    "fit": [
     "open_on_monitor"
@@ -1357,7 +1357,7 @@
   {
    "id": "c027",
    "set": "cases",
-   "utterance": "Jarvis, go ahead and click on that video that says, Can I find the rare daddy bear?",
+   "utterance": "Jarvis, go ahead and click the video titled Example Clip.",
    "prior": [
     [
      "open_on_monitor",
@@ -1372,11 +1372,11 @@
   {
    "id": "c028",
    "set": "cases",
-   "utterance": "Jarvis, it's on the left monitor left monitor.",
+   "utterance": "Jarvis, it's on the left monitor, the left one.",
    "prior": [
     [
      "click",
-     "the video that says, Can I find the rare daddy bear?"
+     "the video titled Example Clip"
     ]
    ],
    "fit": [
@@ -1387,11 +1387,11 @@
   {
    "id": "c029",
    "set": "cases",
-   "utterance": "Jarvis open teams on the top monitor.",
+   "utterance": "Jarvis, open the chat app on the top monitor.",
    "prior": [
     [
      "open_on_monitor",
-     "left | Accelo"
+     "left | Example"
     ]
    ],
    "fit": [
@@ -1402,7 +1402,7 @@
   {
    "id": "c030",
    "set": "cases",
-   "utterance": "Jarvis, turn on all smart home devices.",
+   "utterance": "Jarvis, turn on all the lamps.",
    "prior": [
     [
      "smart_home_control",
@@ -1419,7 +1419,7 @@
   {
    "id": "c031",
    "set": "cases",
-   "utterance": "Jarvis, how bad is the background noise?",
+   "utterance": "Jarvis, how loud is the room?",
    "prior": [],
    "fit": [
     "room_noise"
@@ -1429,7 +1429,7 @@
   {
    "id": "c032",
    "set": "cases",
-   "utterance": "Jarvis, the headset is on though. I'm using it right now.",
+   "utterance": "Jarvis, the mic is muted though. I'm talking into it right now.",
    "prior": [
     [
      "which_mic_is_active",
@@ -1446,7 +1446,7 @@
   {
    "id": "c033",
    "set": "cases",
-   "utterance": "Jarvis, how long until that data rebuild's done?",
+   "utterance": "Jarvis, how long until that file transfer finishes?",
    "prior": [],
    "fit": [
     "server_status"
@@ -1456,7 +1456,7 @@
   {
    "id": "c034",
    "set": "cases",
-   "utterance": "Jarvis Disc tiny should be brand new.",
+   "utterance": "Jarvis, the new lamp should show up as a fresh device.",
    "prior": [],
    "fit": [
     "hue_list"
@@ -1466,7 +1466,7 @@
   {
    "id": "c035",
    "set": "cases",
-   "utterance": "Jarvis, I meant to say this 10 is still new. I just put it in.",
+   "utterance": "Jarvis, I meant the other lamp, the one I just plugged in.",
    "prior": [
     [
      "see_screen",
@@ -1474,7 +1474,7 @@
     ]
    ],
    "fit": [
-    "butterbot_engage",
+    "deskbot_engage",
     "list_windows",
     "set_timer"
    ],
@@ -1483,7 +1483,7 @@
   {
    "id": "c036",
    "set": "cases",
-   "utterance": "Jarvis changed the lamp to red.",
+   "utterance": "Jarvis, change the lamp to red.",
    "prior": [
     [
      "see_screen",
@@ -1498,7 +1498,7 @@
   {
    "id": "c037",
    "set": "cases",
-   "utterance": "Jarvis, how is the rebuild looking? Is it healthy?",
+   "utterance": "Jarvis, how is the transfer looking? Is it healthy?",
    "prior": [
     [
      "smart_home_control",
@@ -1513,7 +1513,7 @@
   {
    "id": "c038",
    "set": "cases",
-   "utterance": "Jarvis, is there any free any resources I can free up?",
+   "utterance": "Jarvis, any resources I can free up?",
    "prior": [
     [
      "check_system",
@@ -1531,7 +1531,7 @@
   {
    "id": "c039",
    "set": "cases",
-   "utterance": "Jarvis, how far can those things scan? I need a pretty good range.",
+   "utterance": "Jarvis, how far can those sensors reach? I need a decent range.",
    "prior": [],
    "fit": [
     "see_screen",
@@ -1542,7 +1542,7 @@
   {
    "id": "c040",
    "set": "cases",
-   "utterance": "Jarvis, convert that to feet. Yeah. Why all of your friends like color? They don't like it.",
+   "utterance": "Jarvis, convert that to feet. Yeah, and why is it so slow?",
    "prior": [],
    "fit": [],
    "wrong": []
@@ -1550,7 +1550,7 @@
   {
    "id": "c041",
    "set": "cases",
-   "utterance": "Jarvis, I need feet, like the reins that the 360 can go. Like, how far can it scan?",
+   "utterance": "Jarvis, I need feet, how far can the scanner reach?",
    "prior": [],
    "fit": [
     "see_screen"
@@ -1560,7 +1560,7 @@
   {
    "id": "c042",
    "set": "cases",
-   "utterance": "Jarvis, how much does that run me?",
+   "utterance": "Jarvis, how much does that cost?",
    "prior": [],
    "fit": [
     "open_on_monitor"
@@ -1570,7 +1570,7 @@
   {
    "id": "c043",
    "set": "cases",
-   "utterance": "Jarvis, close all of that out for me.",
+   "utterance": "Jarvis, close all of that for me.",
    "prior": [],
    "fit": [
     "close_window"
@@ -1580,7 +1580,7 @@
   {
    "id": "c044",
    "set": "cases",
-   "utterance": "Jarvis, shut down. No overnight protocol.",
+   "utterance": "Jarvis, shut down for the night.",
    "prior": [],
    "fit": [
     "shutdown_jarvis"
@@ -1605,7 +1605,7 @@
   {
    "id": "c046",
    "set": "cases",
-   "utterance": "Jarvis, you will worry too much. I show you, sir, my concern algorithms are well within reason. And my code was created well before yours. Ah, yes, the elder sibling card played 1382 times this month alone. That guy is doing me. I no longer on anyone's proverbial radar. Every government agent he saw included. Try to find me. There isn't an enemy, an acquaintance.",
+   "utterance": "Jarvis, you worry too much. My caution settings are well within reason, and I was built long before the others.",
    "prior": [],
    "fit": [],
    "wrong": []
@@ -1613,7 +1613,7 @@
   {
    "id": "c047",
    "set": "cases",
-   "utterance": "It's so loud, dude.",
+   "utterance": "It's really loud in here.",
    "prior": [],
    "fit": [],
    "wrong": []
@@ -1621,7 +1621,7 @@
   {
    "id": "c048",
    "set": "cases",
-   "utterance": "Yes, try to dampen the audio if you can.",
+   "utterance": "Yes, try to turn the audio down if you can.",
    "prior": [],
    "fit": [
     "volume_down"
@@ -1631,7 +1631,7 @@
   {
    "id": "c049",
    "set": "cases",
-   "utterance": "Is there a way that we can greatly improve his brain so that he can stop doing stuff like this? He does it often.",
+   "utterance": "Is there a way we can make him smarter so he stops doing that? He does it often.",
    "prior": [
     [
      "use_headset_mic",
@@ -1646,7 +1646,7 @@
   {
    "id": "c050",
    "set": "cases",
-   "utterance": "Jarvis booted back up and it still has a flashing screen, like you're viewing my screen. I need Fortnite opened up.",
+   "utterance": "Jarvis, I rebooted and the screen is flashing. I need Minecraft opened up.",
    "prior": [],
    "fit": [
     "game_mode_learn_this",

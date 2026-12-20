@@ -260,7 +260,7 @@ class VolumeRoutingRegressionTests(unittest.TestCase):
 
 
 class ReadThisPageRoutingTests(unittest.TestCase):
-    """Live 2026-10-01 20:45: "read this page for me and see if there's any
+    """A live turn: "read this page for me and see if there's any
     issues" ran see_screen with no SCREEN VISION section loaded - its keywords
     only knew "screen" phrasings, so the v2.0.159 reading rules in that section
     never reached the local brain on a "page" request."""
@@ -2029,7 +2029,7 @@ class ReleaseTimingRoutingTests(unittest.TestCase):
         self.assertEqual(t(None), "")
 
 
-# Live 2026-10-28 17:26:00 (session_2026-10-28_17-21-18.log).
+# A live turn (session_2026-10-28_17-21-18.log).
 LIVE_DECLINE_ASK = "How's the master sheet looking?"
 LIVE_DECLINE = "[intent:briefing] I'm afraid I've no way to check that, sir."
 
@@ -2100,7 +2100,7 @@ class DeclineRecheckTests(unittest.TestCase):
         self.assertEqual(pr.nearest_action(None, None), "")
 
     def test_a_trailed_off_line_gets_no_offer(self):
-        # Live 2026-12-11 14:04:52: a trailed-off line is no request, so a
+        # A live turn: a trailed-off line is no request, so a
         # decline of it never offers a note for Claude.
         self.assertEqual(
             pr.decline_recheck("I'm afraid I've no way to check that, sir.",
@@ -2112,7 +2112,7 @@ class DeclineRecheckTests(unittest.TestCase):
 
 
 class FreeMemoryRoutingTests(unittest.TestCase):
-    """2026-11-17: "clear the RAM" (live 2026-11-16 12:11:36 the model
+    """2026-11-17: "clear the RAM" (a live turn the model
     invented [ACTION: clear_ram], which had no handler) and how much memory
     the brain holds (live 11-16 "why is your brain model taking up so much?"
     / "how's the brain model holding up?" ran current_model, which only names

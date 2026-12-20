@@ -1,7 +1,7 @@
 """v3 W01: a stray [intent:x] / [mood:x] / [wry] is never spoken.
 
 _speak parses only LEADING tags; the model also writes them mid-reply (8 live
-lines 2026-10-19 19:43-19:59, 2026-10-26 20:06:52; replay c041 / c042), and
+lines 2026-10-19, 2026-10-26; replay c041 / c042), and
 the rest went to the synthesiser as words. Pure tests of core.speech_hygiene
 plus the monolith's own strip chain (the same one _speak runs).
 

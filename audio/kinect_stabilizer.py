@@ -8,7 +8,7 @@ Before this module nothing between the Kinect body frame and the mouse filtered
 the data, debounced on REAL sensor frames, or used the SDK's grip confidence.
 Each consumer (air-mouse, two-hand, gestures, pointing) re-derived "which body,
 which hand, is it raised, is it closed" on its own, per POLL, from one raw
-frame - and the live log of 2026-10-04 13:09-13:36 showed what that costs:
+frame - and the live log of 2026-10-04 showed what that costs:
 
   * two-hand mode engaged 51 times in 28 min, 48 of them gone within a second
     (up to 6 engages in ONE second), because "both hands raised and fully
